@@ -4,6 +4,7 @@ const { pool, query, testConnection, drainDatabase } = require('./db');
 const { AppError } = require('./lib/errors');
 const { logger } = require('./lib/logger');
 const { startRedis, closeRedis } = require('./lib/redis');
+const { invalidateReports } = require('./lib/report_cache');
 const sim = require('./sim');
 const { ensureAuditTable, ensureSettlementMetadata } = require('./d_service');
 const { ensureMiniappPaymentTables } = require('./miniapp_payments');
@@ -20,6 +21,14 @@ const miniappRoutes = require('./routes/miniapp');
 const PORT = Number(process.env.PORT || process.env.WEB_PORT || 5180);
 const log = logger.child({ module: 'http' });
 const SHUTDOWN_TIMEOUT_MS = 10_000;
+
+const REPORT_WRITES = new Set([
+  '/api/orders/new', '/api/orders/split-demo', '/api/miniapp/order',
+  '/api/orders/dispatch', '/api/orders/redispatch', '/api/orders/confirm',
+  '/api/orders/release', '/api/b/confirm', '/api/miniapp/order/cancel',
+  '/api/miniapp/payment/confirm', '/api/settle', '/api/d/settle-batch',
+  '/api/cost/param', '/api/cost/reset',
+]);
 
 function mergeRoutes(...maps) {
   const out = {};
@@ -71,7 +80,9 @@ const handle = withRequestContext(async (req, res, url) => {
     if (res.destroyed) return;
     await enforceAdminRoutePerm(query, req, POST_ADMIN_PERMS, path);
     const body = parseJsonChunks(chunks);
-    return json(res, 200, await fn(body, req, res));
+    const result = await fn(body, req, res);
+    if (REPORT_WRITES.has(path) && result?.ok !== false) await invalidateReports();
+    return json(res, 200, result);
   }
 
   // ---- 静态资源（同源统一托管） ----

@@ -2,6 +2,7 @@ const { query } = require('../db');
 const sim = require('../sim');
 const { normalizeBooking } = require('../dispatch_policy');
 const { AppError } = require('../lib/errors');
+const { readReport } = require('../lib/report_cache');
 const { parseOrderExtra } = require('../order_fulfillment');
 const { calcCostModel, getFullAnalytics } = require('../analytics');
 const {
@@ -160,9 +161,11 @@ const getRoutes = {
   '/api/report/export': async (url, res) => handleExportRequest(url, res, 'daily'),
 
   // D 岗三屏接口（D1 / D2 / D3 / 导出预览与下载）
-  '/api/d/d1-overview': async () => getD1Overview({ query, simState: sim.state }),
+  '/api/d/d1-overview': async () =>
+    readReport('d1-overview', {}, () => getD1Overview({ query, simState: sim.state })),
   '/api/d/d2-workbench': async (url) => getD2Workbench({ query, filter: url?.searchParams?.get('filter') || 'all' }),
-  '/api/d/d3-reconcile': async () => getD3Reconcile({ query, simState: sim.state }),
+  '/api/d/d3-reconcile': async () =>
+    readReport('d3-reconcile', {}, () => getD3Reconcile({ query, simState: sim.state })),
   '/api/d/export': async (url, res) => handleExportRequest(url, res, 'daily'),
 
   '/api/a/analytics': async (url) => {
@@ -170,7 +173,7 @@ const getRoutes = {
     if (url?.searchParams?.has('batteryDeltaPct')) overrides.batteryDeltaPct = Number(url.searchParams.get('batteryDeltaPct'));
     if (url?.searchParams?.has('dailySorties')) overrides.dailySorties = Number(url.searchParams.get('dailySorties'));
     if (url?.searchParams?.has('unitPrice')) overrides.unitPrice = Number(url.searchParams.get('unitPrice'));
-    return getFullAnalytics({ query, simState: sim.state, overrides });
+    return readReport('a-analytics', overrides, () => getFullAnalytics({ query, simState: sim.state, overrides }));
   },
 };
 

@@ -303,6 +303,8 @@ Compose 将 Redis 发布到 `127.0.0.1:6379`，用于本地开发。将 `.env` �
 
 显式关闭 Redis 时，验证码和限流由当前进程内存处理。启用 Redis 后若连接不可用，受保护的认证写入接口返回 `503`。生产环境继续关闭模拟短信。部署在同机 Nginx 后时，可在代理覆盖 `X-Real-IP` 的条件下设置 `TRUST_PROXY=true`，按可信来源 IP 限流。
 
+A 岗分析、D1 总览和 D3 对账在鉴权后使用最长 5 秒的 Redis 缓存。缓存键包含 A 岗敏感性参数和各报表的业务日期。下单、派单、结算和改参成功后，相关报表缓存统一失效。Redis 关闭或暂不可用时，报表直接查询 MySQL。连接恢复后的首次读取会先补做未完成的失效。
+
 ```powershell
 docker compose -f compose.redis.yml stop redis
 ```

@@ -1,6 +1,7 @@
 const { query, transaction } = require('../db');
 const { AppError } = require('../lib/errors');
 const { logger } = require('../lib/logger');
+const { invalidateReports } = require('../lib/report_cache');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const log = logger.child({ module: 'flight-loop' });
@@ -71,6 +72,7 @@ async function recordDelivery(d, order) {
       d.timer = 6;
     }
     logEvent('landing', 1, d.id, { phase: 'delivered', orderId: order.id }, taskId);
+    if (updated.affectedRows) void invalidateReports();
     delete d._arrival;
     delete d._arrivalRetryAt;
   } catch (e) {
@@ -904,6 +906,7 @@ async function injectFault(droneId) {
         try {
           const r = await redispatch(orphanedId);
           pushAlert('info', 'AUTO_RECOVER', `订单 ${orphanedId} 已在 2.2s 完成备选补派`, `由预备运力 ${r.drone} 自动接管航线继续执飞`, r.drone, orphanedId);
+          await invalidateReports();
         } catch (e) {
           o.reason = '补派挂起·待运力空闲撮合';
           if (o.status === 'pending') await updatePendingControl(o, { hold: false }).catch(reportStateWriteFailure);

@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto');
 const { query, transaction } = require('../db');
 const { AppError } = require('../lib/errors');
 const { logger } = require('../lib/logger');
+const { invalidateReports } = require('../lib/report_cache');
 const { calcCostModel } = require('../analytics');
 const { getOrderGroup, parseOrderExtra, summarizeFulfillment, deliveryDueAt } = require('../order_fulfillment');
 const { checkBooking, checkRoster, checkProfilePermission } = require('../dispatch_policy');
@@ -580,6 +581,7 @@ async function autoSplitIfOverweight(order) {
     null,
     order.id
   );
+  await invalidateReports();
 }
 
 async function tryDispatch() {
@@ -610,6 +612,7 @@ async function tryDispatch() {
 
     try {
       await assign(state.drones.get(best.drone), order, elapsed, mode);
+      await invalidateReports();
       return;
     } catch (e) {
       log.error({ err: e }, 'dispatch write failed');
@@ -809,6 +812,7 @@ async function maybeNewOrder() {
 
   try {
     await order._insertPromise;
+    await invalidateReports();
     state.events.unshift({ ts: new Date(), kind: 'dispatch', severity: 0, drone_id: null, payload: { new_order: order.id, from: a.id, to: b.id } });
   } catch (e) {
     log.error({ err: e }, 'automatic order write failed');
