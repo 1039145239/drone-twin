@@ -1,9 +1,88 @@
 const { corsHeaders, json } = require('../middleware/http_utils');
 
+const STATIC_DRONE_KEYS = [
+  'reviewStatus',
+  'model',
+  'maxPayloadKg',
+  'homeId',
+  'homeName',
+  'locationName',
+  'weeklySlots',
+  'opsDays',
+  'ageYears',
+  'batteryCycles',
+  'isAged',
+  'airspaceZone',
+  'radiusKm',
+  'unitCost',
+  'healthScore',
+  'lossScore',
+  'opsScore',
+  'lastMaint',
+  'insuranceExpiry',
+  'totalFlights',
+  'planMeta',
+  'task',
+];
+
+function pickKeys(obj, keys) {
+  const out = { id: obj.id };
+  for (const k of keys) out[k] = obj[k];
+  return out;
+}
+
+function omitKeys(obj, keys) {
+  const omit = new Set(keys);
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (!omit.has(k)) out[k] = v;
+  }
+  return out;
+}
+
+function buildTelemetryFrame(snap) {
+  return {
+    type: 'telemetry',
+    ts: snap.ts,
+    timeScale: snap.timeScale,
+    cruiseMps: snap.cruiseMps,
+    count: snap.count,
+    moving: snap.moving,
+    dispatched: snap.dispatched,
+    completed: snap.completed,
+    conflicts: snap.conflicts,
+    matchMetrics: snap.matchMetrics,
+    drones: (snap.drones || []).map((d) => omitKeys(d, STATIC_DRONE_KEYS)),
+  };
+}
+
+function buildStateFrame(snap) {
+  return {
+    type: 'state',
+    ts: snap.ts,
+    autoConfirmOrders: snap.autoConfirmOrders,
+    defaultDispatchMode: snap.defaultDispatchMode,
+    orders: snap.orders,
+    awaitingBOrders: snap.awaitingBOrders,
+    orderStats: snap.orderStats,
+    weatherMeltdown: snap.weatherMeltdown,
+    noflyZones: snap.noflyZones,
+    alerts: snap.alerts,
+    droneMeta: (snap.drones || []).map((d) => pickKeys(d, STATIC_DRONE_KEYS)),
+  };
+}
+
+function stateSignature(stateFrame) {
+  const { ts: _ts, ...rest } = stateFrame;
+  return JSON.stringify(rest);
+}
+
 function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser }) {
   const sseClients = new Set();
   const miniappSseClients = new Set();
   let lastSseFrameAt = 0;
+  let lastStateSig = '';
+  let lastStateSentAt = 0;
 
   function writeSseFrame(res, frame) {
     if (res.destroyed || res.writableNeedDrain) return;
@@ -25,7 +104,8 @@ function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser })
       'X-Accel-Buffering': 'no',
     });
     res.write('retry: 3000\n\n');
-    writeSseFrame(res, `data: ${JSON.stringify(sim.snapshot())}\n\n`);
+    const initialSnap = sim.snapshot();
+    writeSseFrame(res, `data: ${JSON.stringify(initialSnap)}\n\n`);
     sseClients.add(res);
     req.on('close', () => sseClients.delete(res));
   }
@@ -52,8 +132,18 @@ function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser })
       if (sseClients.size === 0 && miniappSseClients.size === 0) return;
       const snap = sim.snapshot();
       if (sseClients.size > 0) {
-        const payload = `data: ${JSON.stringify(snap)}\n\n`;
-        for (const c of sseClients) writeSseFrame(c, payload);
+        const now = Date.now();
+        const telemetryPayload = `event: telemetry\ndata: ${JSON.stringify(buildTelemetryFrame(snap))}\n\n`;
+        for (const c of sseClients) writeSseFrame(c, telemetryPayload);
+
+        const stateFrame = buildStateFrame(snap);
+        const sig = stateSignature(stateFrame);
+        if (sig !== lastStateSig || now - lastStateSentAt >= 5000) {
+          lastStateSig = sig;
+          lastStateSentAt = now;
+          const statePayload = `event: state\ndata: ${JSON.stringify(stateFrame)}\n\n`;
+          for (const c of sseClients) writeSseFrame(c, statePayload);
+        }
       }
       if (miniappSseClients.size > 0) {
         const miniPayload = `data: ${JSON.stringify({
@@ -89,4 +179,9 @@ function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser })
   };
 }
 
-module.exports = { createStreamHandlers };
+module.exports = {
+  createStreamHandlers,
+  buildTelemetryFrame,
+  buildStateFrame,
+  STATIC_DRONE_KEYS,
+};

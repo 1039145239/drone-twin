@@ -16,6 +16,26 @@
   let activeStreamPath = '/api/stream';
   let activeSnapPath = '/api/snapshot';
 
+  // 高/低频分离缓存：将 telemetry 高频帧与 state 低频帧合成完整标准 snapshot
+  let latestTelemetry = null;
+  let latestState = null;
+  const droneMetaById = new Map();
+
+  function synthesizeSnapshot() {
+    if (!latestTelemetry && !latestState) return null;
+    const baseState = latestState || {};
+    const baseTel = latestTelemetry || {};
+    const mergedDrones = (baseTel.drones || []).map((d) => {
+      const meta = droneMetaById.get(d.id);
+      return meta ? { ...meta, ...d } : d;
+    });
+    return {
+      ...baseState,
+      ...baseTel,
+      drones: mergedDrones,
+    };
+  }
+
   function emit(snap) {
     if (!snap || typeof snap !== 'object') return;
     lastMsgAt = Date.now();
@@ -28,8 +48,67 @@
     }
   }
 
+  function applyFullSnapshot(snap, broadcast = false) {
+    if (!snap || typeof snap !== 'object') return;
+    latestTelemetry = {
+      ts: snap.ts,
+      timeScale: snap.timeScale,
+      cruiseMps: snap.cruiseMps,
+      count: snap.count,
+      moving: snap.moving,
+      dispatched: snap.dispatched,
+      completed: snap.completed,
+      conflicts: snap.conflicts,
+      matchMetrics: snap.matchMetrics,
+      drones: snap.drones || [],
+    };
+    latestState = {
+      autoConfirmOrders: snap.autoConfirmOrders,
+      defaultDispatchMode: snap.defaultDispatchMode,
+      orders: snap.orders || [],
+      awaitingBOrders: snap.awaitingBOrders || [],
+      orderStats: snap.orderStats,
+      weatherMeltdown: snap.weatherMeltdown,
+      noflyZones: snap.noflyZones || [],
+      alerts: snap.alerts || [],
+    };
+    droneMetaById.clear();
+    for (const d of snap.drones || []) {
+      droneMetaById.set(d.id, d);
+    }
+    emit(snap);
+    if (broadcast && activeStreamPath === '/api/stream') bc?.postMessage(snap);
+  }
+
+  function applyTelemetryFrame(frame) {
+    if (!frame || typeof frame !== 'object') return;
+    const { type: _t, ...rest } = frame;
+    latestTelemetry = rest;
+    const snap = synthesizeSnapshot();
+    if (snap) {
+      emit(snap);
+      if (activeStreamPath === '/api/stream') bc?.postMessage(snap);
+    }
+  }
+
+  function applyStateFrame(frame) {
+    if (!frame || typeof frame !== 'object') return;
+    const { type: _t, ts: _ts, droneMeta, ...rest } = frame;
+    latestState = rest;
+    if (Array.isArray(droneMeta)) {
+      for (const m of droneMeta) {
+        if (m?.id) droneMetaById.set(m.id, m);
+      }
+    }
+    const snap = synthesizeSnapshot();
+    if (snap) {
+      emit(snap);
+      if (activeStreamPath === '/api/stream') bc?.postMessage(snap);
+    }
+  }
+
   if (bc) {
-    bc.onmessage = (ev) => emit(ev.data);
+    bc.onmessage = (ev) => applyFullSnapshot(ev.data, false);
   }
 
   function openLeaderEventSource() {
@@ -39,13 +118,25 @@
     leaderEs = new EventSource(url, { withCredentials: true });
     leaderEs.onmessage = (ev) => {
       try {
-        const snap = JSON.parse(ev.data);
-        emit(snap);
-        if (activeStreamPath === '/api/stream') bc?.postMessage(snap);
+        applyFullSnapshot(JSON.parse(ev.data), true);
       } catch (e) {
         console.warn('snapshot parse fail', e);
       }
     };
+    leaderEs.addEventListener('telemetry', (ev) => {
+      try {
+        applyTelemetryFrame(JSON.parse(ev.data));
+      } catch (e) {
+        console.warn('telemetry parse fail', e);
+      }
+    });
+    leaderEs.addEventListener('state', (ev) => {
+      try {
+        applyStateFrame(JSON.parse(ev.data));
+      } catch (e) {
+        console.warn('state parse fail', e);
+      }
+    });
     leaderEs.onerror = () => {
       // EventSource auto-reconnects unless closed
     };
@@ -72,7 +163,7 @@
         fallbackPending = true;
         fetch(apiOriginUrl(activeSnapPath), { cache: 'no-store', credentials: 'include' })
           .then((r) => (r.ok ? r.json() : null))
-          .then((snap) => { if (snap) emit(snap); })
+          .then((snap) => { if (snap) applyFullSnapshot(snap, false); })
           .catch(() => {})
           .finally(() => { fallbackPending = false; });
       }, 2000);
@@ -84,6 +175,9 @@
   function disconnect() {
     started = false;
     isLeader = false;
+    latestTelemetry = null;
+    latestState = null;
+    droneMetaById.clear();
     if (fallbackTimer) {
       clearInterval(fallbackTimer);
       fallbackTimer = null;
