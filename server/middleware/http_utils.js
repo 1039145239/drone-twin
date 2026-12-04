@@ -76,11 +76,15 @@ function serveStatic(req, res, rawPath) {
   if (urlPath === '/miniapp' || urlPath === '/miniapp/') urlPath = '/miniapp.html';
 
   const rel = urlPath.replace(/^\/+/, '');
-  const candidates = [nodePath.resolve(ROOT, rel), nodePath.resolve(ROOT, 'public', rel)];
+  const distDir = nodePath.resolve(ROOT, 'dist');
+  const bases = fs.existsSync(distDir)
+    ? [distDir, ROOT, nodePath.resolve(ROOT, 'public')]
+    : [ROOT, nodePath.resolve(ROOT, 'public')];
+  const candidates = bases.map((base) => ({ base, filePath: nodePath.resolve(base, rel) }));
   const tryNext = (idx) => {
     if (idx >= candidates.length) return sendText(res, 404, 'not found: ' + urlPath);
-    const filePath = candidates[idx];
-    if (filePath !== ROOT && !filePath.startsWith(ROOT + nodePath.sep)) {
+    const { base, filePath } = candidates[idx];
+    if (filePath !== base && !filePath.startsWith(base + nodePath.sep)) {
       return sendText(res, 403, 'forbidden');
     }
     fs.stat(filePath, (err, stat) => {

@@ -1,6 +1,6 @@
 ﻿// 四岗位面板：同一份世界状态，四个独立岗位视图
-import { createRoleAController } from './roleA.js?v=20261204-monitor';
-import { createRoleDController } from './roleD.js?v=20261204-auth1';
+import { createRoleAController } from './roleA.js';
+import { createRoleDController } from './roleD.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 

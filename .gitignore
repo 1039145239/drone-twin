@@ -14,3 +14,7 @@ npm-debug.log*
 Thumbs.db
 _probe.txt
 mysql-tmp/
+
+# Vite build artifacts
+dist/
+.vite/

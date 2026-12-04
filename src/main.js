@@ -1,7 +1,8 @@
 ﻿import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-import { createTerrain } from './geo/terrain.js?v=20261204-terrain1';
+import './streamBus.js';
+import { createTerrain } from './geo/terrain.js';
 import { createNetwork } from './scene/routes.js';
 import { createFleet } from './scene/fleet.js';
 import { createLabels } from './scene/labels.js';
@@ -11,8 +12,8 @@ import { createHouseAt } from './scene/house.js';
 import { createScenery } from './scene/scenery.js';
 import { createGlbBuildings } from './scene/glbBuildings.js';
 import { detectRoofs } from './geo/roofs.js';
-import { mountPanels } from './ui/panels.js?v=20261204-auth1';
-import { ensureAdminAuthenticated, bindUserBarEvents } from './ui/authAdmin.js?v=20261204-auth1';
+import { mountPanels } from './ui/panels.js';
+import { ensureAdminAuthenticated, bindUserBarEvents } from './ui/authAdmin.js';
 
 const canvas = document.getElementById('scene');
 const loading = document.getElementById('loading');
