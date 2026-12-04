@@ -14,7 +14,7 @@ const {
   pushAlert,
   dispatchConflict,
 } = require('./state');
-const { haversine } = require('./pathfinding');
+const { haversine, polygonMetrics, serializeZoneRow } = require('./pathfinding');
 const { readDispatchCostModel, preflightChecks, tryDispatch, maybeNewOrder } = require('./dispatch_engine');
 const { step, checkOperationalTimers, detectConflicts } = require('./physics_loop');
 
@@ -104,6 +104,88 @@ async function ensureProfileTable() {
 }
 
 let profileInitDone = false;
+let zonesInitDone = false;
+
+const DEFAULT_NOFLY_ZONES = [
+  { id: 'NFZ-01', name: '彭城坝高压线禁飞区', shape: 'circle', lon: 106.0126, lat: 31.4748, radiusM: 170, altMinM: 0, altMaxM: 300, active: false },
+  { id: 'NFZ-02', name: '学校集市临时禁飞区', shape: 'circle', lon: 106.0085, lat: 31.4712, radiusM: 140, altMinM: 0, altMaxM: 300, active: false },
+];
+
+function parseJsonSafe(val, fallback = null) {
+  if (val == null) return fallback;
+  if (typeof val === 'object') return val;
+  try {
+    return JSON.parse(val);
+  } catch {
+    return fallback;
+  }
+}
+
+function hydrateZoneRow(row) {
+  const extra = parseJsonSafe(row.extra, {}) || {};
+  if (extra.visible === false) return null;
+  const geom = parseJsonSafe(row.geometry, null);
+  const altMinM = Number(row.alt_min_m ?? 0);
+  const altMaxM = Number(row.alt_max_m ?? 300);
+  const isPoly = extra.shape === 'polygon' || (Array.isArray(geom) && geom.length >= 3);
+  if (isPoly && Array.isArray(geom)) {
+    const polygon = geom
+      .map((p) => (Array.isArray(p) ? { lat: Number(p[0]), lon: Number(p[1]) } : { lon: Number(p?.lon), lat: Number(p?.lat) }))
+      .filter((p) => Number.isFinite(p.lon) && Number.isFinite(p.lat));
+    if (polygon.length < 3) return null;
+    const m = polygonMetrics(polygon);
+    return {
+      id: row.id,
+      name: row.name,
+      shape: 'polygon',
+      polygon,
+      lon: Number.isFinite(Number(extra.lon)) ? Number(extra.lon) : m.lon,
+      lat: Number.isFinite(Number(extra.lat)) ? Number(extra.lat) : m.lat,
+      radiusM: Number.isFinite(Number(extra.radiusM)) ? Number(extra.radiusM) : m.radiusM,
+      areaSqM: Number.isFinite(Number(extra.areaSqM)) ? Number(extra.areaSqM) : m.areaSqM,
+      altMinM,
+      altMaxM,
+      active: Boolean(extra.active),
+      ...(extra.custom ? { custom: true } : {}),
+    };
+  }
+  const lon = Number(extra.lon ?? geom?.lon);
+  const lat = Number(extra.lat ?? geom?.lat);
+  if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
+  const radiusM = Number(extra.radiusM ?? geom?.radiusM ?? 150);
+  return {
+    id: row.id,
+    name: row.name,
+    shape: 'circle',
+    lon,
+    lat,
+    radiusM: Number.isFinite(radiusM) ? radiusM : 150,
+    altMinM,
+    altMaxM,
+    active: Boolean(extra.active),
+    ...(extra.custom ? { custom: true } : {}),
+  };
+}
+
+async function loadZones({ force = false } = {}) {
+  if (zonesInitDone && !force) return state.noflyZones;
+  let rows = await query("SELECT id, name, kind, geometry, alt_min_m, alt_max_m, extra FROM zone WHERE kind='no_fly' ORDER BY id");
+  let hydrated = rows.map(hydrateZoneRow).filter(Boolean);
+  if (!hydrated.length) {
+    for (const def of DEFAULT_NOFLY_ZONES) {
+      await query(
+        "INSERT IGNORE INTO zone (id, name, kind, geometry, alt_min_m, alt_max_m, extra) VALUES (?, ?, 'no_fly', ?, ?, ?, ?)",
+        serializeZoneRow(def)
+      );
+    }
+    rows = await query("SELECT id, name, kind, geometry, alt_min_m, alt_max_m, extra FROM zone WHERE kind='no_fly' ORDER BY id");
+    hydrated = rows.map(hydrateZoneRow).filter(Boolean);
+  }
+  state.noflyZones = hydrated;
+  state.nfzVersion = (state.nfzVersion || 0) + 1;
+  zonesInitDone = true;
+  return state.noflyZones;
+}
 
 async function refreshDispatchCostModel() {
   state.dispatchCostModel = await readDispatchCostModel();
@@ -113,6 +195,7 @@ async function loadStatic() {
   if (!profileInitDone) {
     try { await ensureProfileTable(); profileInitDone = true; } catch {}
   }
+  await loadZones();
 
   await refreshDispatchCostModel();
   const ports = await query('SELECT id,name,lon,lat,alt_m,role FROM vertiport');
@@ -950,6 +1033,7 @@ async function start() {
 module.exports = {
   setConfirmMode,
   loadDispatchControl,
+  loadZones,
   refreshDispatchCostModel,
   loadStatic,
   recordTelemetry,

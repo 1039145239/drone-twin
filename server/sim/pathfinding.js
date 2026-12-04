@@ -1,3 +1,4 @@
+const { query } = require('../db');
 const { state, pushAlert } = require('./state');
 
 function haversine(la1, lo1, la2, lo2) {
@@ -380,20 +381,65 @@ function nextWaypointsForTakeoff(d) {
   return { mode: 'to_dest', from: d.home, to: dest, fromId: d.home.id, toId: dest.id, payloadLoaded: true, order };
 }
 
-function manageZone(action, payload = {}) {
+function serializeZoneRow(z) {
+  const isPoly = z.shape === 'polygon' && Array.isArray(z.polygon) && z.polygon.length >= 3;
+  const geometry = isPoly
+    ? z.polygon.map((p) => ({ lon: Number(p.lon), lat: Number(p.lat) }))
+    : { shape: 'circle', lon: Number(z.lon), lat: Number(z.lat), radiusM: Number(z.radiusM || 150) };
+  const altMinM = Number.isFinite(Number(z.altMinM)) ? Math.round(Number(z.altMinM)) : 0;
+  const altMaxM = Number.isFinite(Number(z.altMaxM)) ? Math.round(Number(z.altMaxM)) : 300;
+  const extra = {
+    shape: isPoly ? 'polygon' : 'circle',
+    lon: Number(z.lon),
+    lat: Number(z.lat),
+    radiusM: Number(z.radiusM || 150),
+    ...(z.areaSqM != null ? { areaSqM: Number(z.areaSqM) } : {}),
+    active: Boolean(z.active),
+    custom: Boolean(z.custom),
+    visible: true,
+  };
+  return [z.id, z.name, JSON.stringify(geometry), altMinM, altMaxM, JSON.stringify(extra)];
+}
+
+async function upsertZoneRow(z) {
+  await query(
+    `INSERT INTO zone (id, name, kind, geometry, alt_min_m, alt_max_m, extra)
+     VALUES (?, ?, 'no_fly', ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       name = VALUES(name),
+       kind = VALUES(kind),
+       geometry = VALUES(geometry),
+       alt_min_m = VALUES(alt_min_m),
+       alt_max_m = VALUES(alt_max_m),
+       extra = VALUES(extra)`,
+    serializeZoneRow(z)
+  );
+}
+
+async function manageZone(action, payload = {}, opts = {}) {
+  const persist = opts.persist !== false;
   if (action === 'toggle') {
     const z = state.noflyZones.find((x) => x.id === payload.id);
     if (!z) throw Object.assign(new Error('空域不存在'), { statusCode: 404 });
-    z.active = !z.active;
+    const nextActive = !z.active;
+    if (persist) await upsertZoneRow({ ...z, active: nextActive });
+    z.active = nextActive;
     state.nfzVersion = (state.nfzVersion || 0) + 1;
     pushAlert(z.active ? 'warn' : 'info', 'GEOFENCE', `${z.name} 已${z.active ? '启用禁飞' : '解除管制'}`, `${z.shape === 'polygon' ? `多边形 ${z.polygon?.length || 0} 顶点` : `半径 ${z.radiusM}m`}，已同步至自动绕飞与手飞告警`);
     return { ok: true, zone: z, zones: state.noflyZones };
   }
   if (action === 'add') {
+    const existingIds = new Set(state.noflyZones.map((x) => x.id));
+    if (persist) {
+      const rows = await query('SELECT id FROM zone');
+      for (const r of rows) existingIds.add(r.id);
+    }
     let n = 1;
-    while (state.noflyZones.some((x) => x.id === 'NFZ-' + String(n).padStart(2, '0'))) n++;
+    while (existingIds.has('NFZ-' + String(n).padStart(2, '0'))) n++;
     const id = 'NFZ-' + String(n).padStart(2, '0');
     const name = String(payload.name || '').trim().slice(0, 48) || `自定义禁飞区 ${id}`;
+    const altMinM = Number.isFinite(Number(payload.altMinM)) ? Math.round(Number(payload.altMinM)) : 0;
+    const altMaxM = Number.isFinite(Number(payload.altMaxM)) ? Math.round(Number(payload.altMaxM)) : 300;
 
     let z;
     if (Array.isArray(payload.polygon) && payload.polygon.length >= 3) {
@@ -411,9 +457,12 @@ function manageZone(action, payload = {}) {
         lat: m.lat,
         radiusM: m.radiusM,
         areaSqM: m.areaSqM,
+        altMinM,
+        altMaxM,
         active: true,
         custom: true,
       };
+      if (persist) await upsertZoneRow(z);
       pushAlert('warn', 'GEOFENCE_ADD', `D岗新增自定义禁飞区 ${z.name}`, `任意多边形 · ${polygon.length} 个顶点 · 约 ${(m.areaSqM / 10000).toFixed(2)} 万㎡`);
     } else {
       const lon = Number(payload.lon);
@@ -426,9 +475,12 @@ function manageZone(action, payload = {}) {
         lon,
         lat,
         radiusM: Math.max(60, Math.min(600, Number(payload.radiusM || 150))),
+        altMinM,
+        altMaxM,
         active: true,
         custom: true,
       };
+      if (persist) await upsertZoneRow(z);
       pushAlert('warn', 'GEOFENCE_ADD', `D岗新增临时禁飞区 ${z.name}`, `经纬 ${z.lon.toFixed(4)}, ${z.lat.toFixed(4)} · 半径 ${z.radiusM}m`);
     }
     state.noflyZones.push(z);
@@ -440,15 +492,18 @@ function manageZone(action, payload = {}) {
     if (!z) throw Object.assign(new Error('空域不存在'), { statusCode: 404 });
     const name = String(payload.name || '').trim().slice(0, 48);
     if (!name) throw Object.assign(new Error('管控区域名称不能为空'), { statusCode: 400 });
-    const oldName = z.name;
-    z.name = name;
+    let nextRadiusM = z.radiusM;
     if (z.shape !== 'polygon' && payload.radiusM != null && payload.radiusM !== '') {
       const r = Number(payload.radiusM);
       if (!Number.isFinite(r) || r < 60 || r > 600) {
         throw Object.assign(new Error('管控半径需在 60 到 600 米之间'), { statusCode: 400 });
       }
-      z.radiusM = Math.round(r);
+      nextRadiusM = Math.round(r);
     }
+    if (persist) await upsertZoneRow({ ...z, name, radiusM: nextRadiusM });
+    const oldName = z.name;
+    z.name = name;
+    z.radiusM = nextRadiusM;
     state.nfzVersion = (state.nfzVersion || 0) + 1;
     pushAlert('info', 'GEOFENCE_UPDATE', `D岗更新管控空域 ${z.id}`, `${oldName} → ${z.name}${z.shape === 'polygon' ? '' : `（半径 ${z.radiusM}m）`}`);
     return { ok: true, zone: z, zones: state.noflyZones };
@@ -456,6 +511,7 @@ function manageZone(action, payload = {}) {
   if (action === 'remove') {
     const target = state.noflyZones.find((x) => x.id === payload.id);
     if (!target) throw Object.assign(new Error('空域不存在'), { statusCode: 404 });
+    if (persist) await query("DELETE FROM zone WHERE id=? AND kind='no_fly'", [payload.id]);
     state.noflyZones = state.noflyZones.filter((x) => x.id !== payload.id);
     state.nfzVersion = (state.nfzVersion || 0) + 1;
     pushAlert('info', 'GEOFENCE_REMOVE', `D岗移除管控空域 ${target.name}`, `${target.id} 已从空域管控清单删除`);
@@ -484,5 +540,7 @@ module.exports = {
   setupLeg,
   legAlt,
   nextWaypointsForTakeoff,
+  serializeZoneRow,
+  upsertZoneRow,
   manageZone,
 };

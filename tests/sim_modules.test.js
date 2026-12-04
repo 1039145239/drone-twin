@@ -31,27 +31,27 @@ describe('Sim Modular Architecture & Facade Compatibility', () => {
     assert.strictEqual(sim.snapshot, persistence.snapshot);
   });
 
-  it('supports manageZone add/toggle/update/remove and leg trajectory math without DB side effects', () => {
+  it('supports manageZone add/toggle/update/remove and leg trajectory math without DB side effects', async () => {
     state.noflyZones = [];
-    const added = sim.manageZone('add', {
+    const added = await sim.manageZone('add', {
       name: 'Test Polygon Zone',
       polygon: [
         { lon: 106.009, lat: 31.471 },
         { lon: 106.011, lat: 31.471 },
         { lon: 106.011, lat: 31.473 },
       ],
-    });
+    }, { persist: false });
     assert.equal(added.ok, true);
     assert.equal(added.zone.shape, 'polygon');
     assert.equal(state.noflyZones.length, 1);
 
-    const toggled = sim.manageZone('toggle', { id: added.zone.id });
+    const toggled = await sim.manageZone('toggle', { id: added.zone.id }, { persist: false });
     assert.equal(toggled.zone.active, false);
 
-    const updated = sim.manageZone('update', { id: added.zone.id, name: 'Renamed Zone' });
+    const updated = await sim.manageZone('update', { id: added.zone.id, name: 'Renamed Zone' }, { persist: false });
     assert.equal(updated.zone.name, 'Renamed Zone');
 
-    const removed = sim.manageZone('remove', { id: added.zone.id });
+    const removed = await sim.manageZone('remove', { id: added.zone.id }, { persist: false });
     assert.equal(removed.ok, true);
     assert.equal(state.noflyZones.length, 0);
 
