@@ -2,6 +2,8 @@ const { randomBytes, randomUUID, scryptSync, timingSafeEqual } = require('node:c
 const { transaction } = require('./db');
 const { writeAuditLog } = require('./d_service');
 const { AppError } = require('./lib/errors');
+const { readSession, evictSessionCache, normalizeSessionToken } = require('./lib/session_cache');
+const { accountSessionTokens, revokeAccountSessions, logoutSession } = require('./lib/session_mutations');
 const { CODE_TTL_MS, issueVerificationCode, consumeVerificationCode } = require('./lib/verification_codes');
 const { limitVerificationSend } = require('./middleware/rate_limit');
 const { parseOrderExtra } = require('./order_fulfillment');
@@ -256,18 +258,36 @@ function extractBearerToken(req) {
 async function resolveAuthUser(query, req) {
   const token = extractBearerToken(req);
   if (!token) return null;
+  const session = await readSession('miniapp', token, async () => {
+    const [row] = await query(
+      `SELECT s.token, TIMESTAMPDIFF(MICROSECOND, NOW(3), s.expires_at) DIV 1000 AS remaining_ms,
+              u.id, u.phone, u.name, u.village_name, u.role, u.cert_status, u.cert_real_name,
+              u.cert_id_masked, u.cert_reject_reason, u.cert_submitted_at,
+              u.cert_reviewed_by, u.cert_reviewed_at, u.created_at
+       FROM miniapp_session s JOIN miniapp_user u ON u.id=s.user_id
+       WHERE s.token=? AND s.expires_at>NOW(3)`,
+      [token]
+    );
+    if (!row) return null;
+    const { token: storedToken, remaining_ms, ...user } = row;
+    return { user, token: normalizeSessionToken(storedToken), remainingMs: Number(remaining_ms) };
+  });
+  if (!session || !miniappCanAuthenticate(session.user.id)) return null;
+  req.userId = session.user.id;
+  return { user: session.user, token: session.token };
+}
+
+function miniappCanAuthenticate(userId) {
+  return demoMiniappEnabled() || !demoUserIds.includes(userId);
+}
+
+async function liveMiniappSessionTokens(query, tokens) {
   const rows = await query(
-    `SELECT u.*
-     FROM miniapp_session s
-     JOIN miniapp_user u ON u.id = s.user_id
-     WHERE s.token = ? AND s.expires_at > NOW(3)
-     LIMIT 1`,
-    [token]
+    `SELECT s.token, u.id FROM miniapp_session s JOIN miniapp_user u ON u.id=s.user_id
+     WHERE s.token IN (${tokens.map(() => '?').join(',')}) AND s.expires_at>NOW(3)`,
+    tokens
   );
-  const user = rows[0];
-  if (!user || (!demoMiniappEnabled() && demoUserIds.includes(user.id))) return null;
-  req.userId = user.id;
-  return { user, token };
+  return new Set(rows.filter((row) => miniappCanAuthenticate(row.id)).map((row) => normalizeSessionToken(row.token)));
 }
 
 async function requireAuthUser(query, req) {
@@ -276,15 +296,21 @@ async function requireAuthUser(query, req) {
   return resolved;
 }
 
-async function createSession(query, userId) {
+async function createSession(userId, passwordHash) {
   const token = randomBytes(32).toString('hex');
   const now = new Date();
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
-  await query(
-    'INSERT INTO miniapp_session (token, user_id, created_at, expires_at) VALUES (?,?,?,?)',
-    [token, userId, now, expiresAt]
-  );
-  return { token, expiresAt: expiresAt.toISOString() };
+  const user = await transaction(async (tx) => {
+    const [locked] = await tx('SELECT * FROM miniapp_user WHERE id=? FOR UPDATE', [userId]);
+    if (!locked || locked.password_hash !== passwordHash) throw httpError('登录信息已变更，请重新登录', 401);
+    if (!miniappCanAuthenticate(locked.id)) throw httpError('该账号未启用', 403);
+    await tx(
+      'INSERT INTO miniapp_session (token, user_id, created_at, expires_at) VALUES (?,?,?,?)',
+      [token, userId, now, expiresAt]
+    );
+    return locked;
+  });
+  return { token, expiresAt: expiresAt.toISOString(), user };
 }
 
 async function getDemoAccounts(query) {
@@ -355,9 +381,8 @@ async function registerUser(query, body = {}) {
     summary: `小程序新用户注册：${name} (${maskPhone(phone)})`,
   });
 
-  const [userRow] = await query('SELECT * FROM miniapp_user WHERE id=?', [id]);
-  const session = await createSession(query, id);
-  return { ok: true, ...session, user: userDto(userRow), plots: [] };
+  const { user, ...session } = await createSession(id, passwordHash);
+  return { ok: true, ...session, user: userDto(user), plots: [] };
 }
 
 async function loginUser(query, body = {}) {
@@ -366,7 +391,7 @@ async function loginUser(query, body = {}) {
   const rows = await query('SELECT * FROM miniapp_user WHERE phone=? LIMIT 1', [phone]);
   const userRow = rows[0];
   if (!userRow) throw httpError('该手机号尚未注册', 404);
-  if (!demoMiniappEnabled() && demoUserIds.includes(userRow.id)) throw httpError('该账号未启用', 403);
+  if (!miniappCanAuthenticate(userRow.id)) throw httpError('该账号未启用', 403);
 
   if (mode === 'code') {
     requireDemoCode();
@@ -377,36 +402,37 @@ async function loginUser(query, body = {}) {
     }
   }
 
-  const session = await createSession(query, userRow.id);
+  const { user, ...session } = await createSession(userRow.id, userRow.password_hash);
   const plots = await query('SELECT * FROM farmer_plot WHERE user_id=? ORDER BY created_at ASC', [userRow.id]);
   return {
     ok: true,
     ...session,
-    user: userDto(userRow),
+    user: userDto(user),
     plots: plots.map(plotDto),
   };
 }
 
-async function resetPassword(query, body = {}) {
+async function resetPassword(_query, body = {}) {
   const phone = normalizePhone(body.phone);
   requireDemoCode();
   await consumeVerificationCode(phone, 'reset', body.code);
   const newHash = hashPassword(body.newPassword ?? body.password);
 
-  const rows = await query('SELECT id, name FROM miniapp_user WHERE phone=? LIMIT 1', [phone]);
-  const userRow = rows[0];
-  if (!userRow) throw httpError('该手机号尚未注册', 404);
-
-  await query('UPDATE miniapp_user SET password_hash=? WHERE id=?', [newHash, userRow.id]);
-  await query('DELETE FROM miniapp_session WHERE user_id=?', [userRow.id]);
+  const tokens = await transaction(async (tx) => {
+    const [user] = await tx('SELECT id FROM miniapp_user WHERE phone=? FOR UPDATE', [phone]);
+    if (!user) throw httpError('该手机号尚未注册', 404);
+    await tx('UPDATE miniapp_user SET password_hash=? WHERE id=?', [newHash, user.id]);
+    return revokeAccountSessions(tx, 'miniapp', user.id);
+  });
+  await evictSessionCache('miniapp', tokens);
   return { ok: true, message: '密码已重置，请使用新密码登录' };
 }
 
-async function logoutUser(query, req) {
+async function logoutUser(_query, req) {
   const token = extractBearerToken(req);
   if (token) {
-    await resolveAuthUser(query, req);
-    await query('DELETE FROM miniapp_session WHERE token=?', [token]);
+    const userId = await logoutSession('miniapp', token);
+    if (userId) req.userId = userId;
   }
   return { ok: true };
 }
@@ -442,13 +468,14 @@ async function applyCertification(query, userRow, body = {}) {
   if (!villageName) throw httpError('请填写所属村社或示范区', 400);
   const now = new Date();
 
-  await query(
+  const updated = await query(
     `UPDATE miniapp_user
      SET name=?, village_name=?, cert_status='pending', cert_real_name=?, cert_id_masked=?,
          cert_reject_reason='', cert_submitted_at=?, cert_reviewed_by=NULL, cert_reviewed_at=NULL
-     WHERE id=?`,
+     WHERE id=? AND cert_status<>'approved'`,
     [realName, villageName, realName, maskedId, now, userRow.id]
   );
+  if (!updated.affectedRows) throw httpError('您的账号已通过实名认证，无需重复申请', 409);
 
   await writeAuditLog({
     query,
@@ -532,7 +559,7 @@ async function judgeFarmerCert({ userId, decision, reason, actorRole }) {
   const actor = actorRole === 'D' ? 'D岗运营' : 'A岗运营';
   const now = new Date();
 
-  return transaction(async (tx) => {
+  const { farmer, tokens } = await transaction(async (tx) => {
     const [row] = await tx('SELECT * FROM miniapp_user WHERE id=? FOR UPDATE', [uid]);
     if (!row) throw httpError('用户不存在', 404);
     if (!row.cert_real_name || !row.cert_id_masked || row.cert_status === 'unverified') {
@@ -557,8 +584,10 @@ async function judgeFarmerCert({ userId, decision, reason, actorRole }) {
       meta: { userId: uid, decision, rejectReason, phone: maskPhone(row.phone) },
     });
     const [fresh] = await tx('SELECT * FROM miniapp_user WHERE id=?', [uid]);
-    return { ok: true, farmer: userDto(fresh) };
+    return { farmer: userDto(fresh), tokens: await accountSessionTokens(tx, 'miniapp', uid) };
   });
+  await evictSessionCache('miniapp', tokens);
+  return { ok: true, farmer };
 }
 
 async function assertOrderOwner(query, orderId, userRow) {
@@ -582,6 +611,7 @@ async function assertPaymentOwner(query, paymentId, userRow) {
 module.exports = {
   ensureMiniappUserTables,
   resolveAuthUser,
+  liveMiniappSessionTokens,
   requireAuthUser,
   getDemoAccounts,
   sendVerificationCode,

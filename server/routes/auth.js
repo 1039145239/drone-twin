@@ -34,9 +34,9 @@ const postRoutes = {
       loginAdminUser(query, body, res, (id, authenticate) => withAdminAccountLimit(res, id, authenticate))
     ),
   '/api/admin/auth/logout': async (body, req, res) => logoutAdminUser(query, req, res),
-  '/api/admin/auth/change-password': async (body, req) => {
+  '/api/admin/auth/change-password': async (body, req, res) => {
     const { user } = await requireAdminAuth(query, req);
-    return changeOwnAdminPassword(query, user, body);
+    return changeOwnAdminPassword(query, user, body, res);
   },
   '/api/admin/users/create': async (body) => createAdminUser(query, body),
   '/api/admin/users/update': async (body, req) => {

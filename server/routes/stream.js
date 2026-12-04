@@ -3,6 +3,8 @@ const { logger } = require('../lib/logger');
 const { corsHeaders } = require('../middleware/http_utils');
 
 const log = logger.child({ module: 'sse' });
+const SESSION_CHECK_MS = 1000;
+const STREAM_AUTH_LEASE_MS = 2 * SESSION_CHECK_MS;
 
 const STATIC_DRONE_KEYS = [
   'reviewStatus',
@@ -81,14 +83,18 @@ function stateSignature(stateFrame) {
   return JSON.stringify(rest);
 }
 
-function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser }) {
-  const sseClients = new Set();
-  const miniappSseClients = new Set();
+function createStreamHandlers({
+  sim, query, requireAdminAuth, resolveAuthUser, liveAdminSessionTokens, liveMiniappSessionTokens,
+}) {
+  const sseClients = new Map();
+  const miniappSseClients = new Map();
   let lastSseFrameAt = 0;
   let lastStateSig = '';
   let lastStateSentAt = 0;
   let stopping = false;
   let broadcastTimer;
+  let sessionTimer;
+  let checking = false;
 
   function writeSseFrame(res, frame) {
     if (res.destroyed || res.writableEnded || res.writableNeedDrain) return;
@@ -102,7 +108,7 @@ function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser })
     });
   }
 
-  function openStream(req, res, clients, initialFrame) {
+  function openStream(req, res, clients, token, initialFrame) {
     if (res.destroyed) return;
     if (stopping) throw new AppError('服务正在停止', 503);
     const data = JSON.stringify(initialFrame);
@@ -114,7 +120,7 @@ function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser })
     });
     res.write('retry: 3000\n\n');
     writeSseFrame(res, `data: ${data}\n\n`);
-    clients.add(res);
+    clients.set(res, { token, validUntil: Date.now() + STREAM_AUTH_LEASE_MS });
     res.once('close', () => clients.delete(res));
     res.on('error', (err) => {
       log.warn({ err, requestId: req.requestId }, 'SSE response failed');
@@ -123,8 +129,8 @@ function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser })
   }
 
   async function handleAdminStream(req, res) {
-    await requireAdminAuth(query, req, []);
-    openStream(req, res, sseClients, sim.snapshot());
+    const session = await requireAdminAuth(query, req, []);
+    openStream(req, res, sseClients, session.token, sim.snapshot());
   }
 
   async function handleMiniappStream(url, req, res) {
@@ -133,18 +139,61 @@ function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser })
     const authUser = await resolveAuthUser(query, fakeReq);
     if (!authUser) throw new AppError('请先登录小程序账号', 401, { code: 'UNAUTHORIZED' });
     req.userId = authUser.user.id;
-    openStream(req, res, miniappSseClients, { ts: Date.now(), drones: sim.snapshot().drones });
+    openStream(req, res, miniappSseClients, authUser.token, { ts: Date.now(), drones: sim.snapshot().drones });
+  }
+
+  function closeStream(clients, res) {
+    clients.delete(res);
+    const socket = res.socket;
+    res.end(() => socket?.end());
+  }
+
+  async function checkSessions(clients, liveTokens) {
+    const snapshot = [...clients];
+    if (!snapshot.length) return;
+    const started = Date.now();
+    let allowed;
+    try {
+      allowed = await liveTokens(query, [...new Set(snapshot.map(([, session]) => session.token))]);
+    } catch (err) {
+      log.warn({ err }, 'SSE session check failed');
+    }
+    for (const [res, session] of snapshot) {
+      if (!clients.has(res)) continue;
+      if (allowed?.has(session.token)) session.validUntil = started + STREAM_AUTH_LEASE_MS;
+      else closeStream(clients, res);
+    }
+  }
+
+  async function revalidateStreams() {
+    const now = Date.now();
+    for (const clients of [sseClients, miniappSseClients]) {
+      for (const [res, session] of clients) {
+        if (session.validUntil <= now) closeStream(clients, res);
+      }
+    }
+    if (checking) return;
+    checking = true;
+    try {
+      await Promise.all([
+        checkSessions(sseClients, liveAdminSessionTokens),
+        checkSessions(miniappSseClients, liveMiniappSessionTokens),
+      ]);
+    } finally {
+      checking = false;
+    }
   }
 
   function startSseBroadcast() {
     if (broadcastTimer) return;
+    sessionTimer = setInterval(() => void revalidateStreams(), SESSION_CHECK_MS);
     broadcastTimer = setInterval(() => {
       if (sseClients.size === 0 && miniappSseClients.size === 0) return;
       const snap = sim.snapshot();
       if (sseClients.size > 0) {
         const now = Date.now();
         const telemetryPayload = `event: telemetry\ndata: ${JSON.stringify(buildTelemetryFrame(snap))}\n\n`;
-        for (const c of sseClients) writeSseFrame(c, telemetryPayload);
+        for (const c of sseClients.keys()) writeSseFrame(c, telemetryPayload);
 
         const stateFrame = buildStateFrame(snap);
         const sig = stateSignature(stateFrame);
@@ -152,7 +201,7 @@ function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser })
           lastStateSig = sig;
           lastStateSentAt = now;
           const statePayload = `event: state\ndata: ${JSON.stringify(stateFrame)}\n\n`;
-          for (const c of sseClients) writeSseFrame(c, statePayload);
+          for (const c of sseClients.keys()) writeSseFrame(c, statePayload);
         }
       }
       if (miniappSseClients.size > 0) {
@@ -176,7 +225,7 @@ function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser })
             speedMps: d.speedMps,
           })),
         })}\n\n`;
-        for (const c of miniappSseClients) writeSseFrame(c, miniPayload);
+        for (const c of miniappSseClients.keys()) writeSseFrame(c, miniPayload);
       }
     }, 60);
   }
@@ -184,12 +233,9 @@ function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser })
   function stop() {
     stopping = true;
     clearInterval(broadcastTimer);
+    clearInterval(sessionTimer);
     for (const clients of [sseClients, miniappSseClients]) {
-      for (const res of clients) {
-        const socket = res.socket;
-        res.end(() => socket?.end());
-      }
-      clients.clear();
+      for (const res of clients.keys()) closeStream(clients, res);
     }
   }
 

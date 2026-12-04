@@ -1,7 +1,10 @@
 const { randomBytes, randomUUID, scryptSync, timingSafeEqual } = require('node:crypto');
+const { transaction } = require('./db');
 const { writeAuditLog } = require('./d_service');
 const { AppError } = require('./lib/errors');
 const { logger } = require('./lib/logger');
+const { readSession, evictSessionCache, normalizeSessionToken } = require('./lib/session_cache');
+const { accountSessionTokens, revokeAccountSessions, logoutSession } = require('./lib/session_mutations');
 
 const log = logger.child({ module: 'admin-auth' });
 
@@ -217,17 +220,34 @@ async function ensureAdminAuthTables(query) {
 async function resolveAdminSession(query, req) {
   const token = extractAdminToken(req);
   if (!token) return null;
-  const [sess] = await query('SELECT token, user_id, expires_at FROM admin_session WHERE token=?', [token]);
-  if (!sess) return null;
-  if (Number(sess.expires_at) <= Date.now()) {
-    await query('DELETE FROM admin_session WHERE token=?', [token])
-      .catch((err) => log.warn({ err, requestId: req.requestId }, 'expired session cleanup failed'));
-    return null;
-  }
-  const [row] = await query('SELECT * FROM admin_user WHERE id=?', [sess.user_id]);
-  if (!row || row.status !== 'active' || (!demoAdminEnabled() && demoAdminIds.includes(row.id))) return null;
-  req.userId = row.id;
-  return { token, user: formatAdminUser(row) };
+  const session = await readSession('admin', token, async () => {
+    const [row] = await query(
+      `SELECT s.token, s.expires_at, u.id, u.username, u.display_name, u.permissions,
+              u.is_super, u.status, u.created_at, u.updated_at
+       FROM admin_session s JOIN admin_user u ON u.id=s.user_id
+       WHERE s.token=? AND s.expires_at>? AND u.status='active'`,
+      [token, Date.now()]
+    );
+    const remainingMs = Number(row?.expires_at) - Date.now();
+    if (!row || !(remainingMs > 0)) return null;
+    return { token: normalizeSessionToken(row.token), user: formatAdminUser(row), remainingMs };
+  });
+  if (!session || !adminCanAuthenticate(session.user)) return null;
+  req.userId = session.user.id;
+  return { token: session.token, user: session.user };
+}
+
+function adminCanAuthenticate(user) {
+  return user.status === 'active' && (demoAdminEnabled() || !demoAdminIds.includes(user.id));
+}
+
+async function liveAdminSessionTokens(query, tokens) {
+  const rows = await query(
+    `SELECT s.token, u.id, u.status FROM admin_session s JOIN admin_user u ON u.id=s.user_id
+     WHERE s.token IN (${tokens.map(() => '?').join(',')}) AND s.expires_at>? AND u.status='active'`,
+    [...tokens, Date.now()]
+  );
+  return new Set(rows.filter(adminCanAuthenticate).map((row) => normalizeSessionToken(row.token)));
 }
 
 async function requireAdminAuth(query, req, requiredPerms = null) {
@@ -251,7 +271,7 @@ async function requireAdminAuth(query, req, requiredPerms = null) {
   return session;
 }
 
-async function loginAdminUser(query, body, res, limitAccount = (_id, authenticate) => authenticate()) {
+async function loginAdminUser(query, body, res, limitAccount = (_id, authenticate) => authenticate(), runTransaction = transaction) {
   const username = String(body?.username || '').trim();
   const password = String(body?.password || '');
   if (!username || !password) throw httpError('请输入账号与密码', 400);
@@ -261,7 +281,7 @@ async function loginAdminUser(query, body, res, limitAccount = (_id, authenticat
     if (!row || !verifyPassword(password, row.password_hash)) {
       throw httpError('账号或密码错误', 401);
     }
-    if (row.status !== 'active' || (!demoAdminEnabled() && demoAdminIds.includes(row.id))) {
+    if (!adminCanAuthenticate(row)) {
       throw httpError('该后台账号已被禁用，请联系超级管理员', 403);
     }
   });
@@ -270,7 +290,13 @@ async function loginAdminUser(query, body, res, limitAccount = (_id, authenticat
   const expiresAt = Date.now() + SESSION_TTL_MS;
   await query('DELETE FROM admin_session WHERE expires_at <= ?', [Date.now()])
     .catch((err) => log.warn({ err, requestId: res?.req?.requestId }, 'expired session cleanup failed'));
-  await query('INSERT INTO admin_session (token, user_id, expires_at) VALUES (?, ?, ?)', [token, row.id, expiresAt]);
+  const current = await runTransaction(async (tx) => {
+    const [locked] = await tx('SELECT * FROM admin_user WHERE id=? FOR UPDATE', [row.id]);
+    if (!locked || locked.password_hash !== row.password_hash) throw httpError('账号或密码错误', 401);
+    if (!adminCanAuthenticate(locked)) throw httpError('该后台账号已被禁用，请联系超级管理员', 403);
+    await tx('INSERT INTO admin_session (token, user_id, expires_at) VALUES (?, ?, ?)', [token, locked.id, expiresAt]);
+    return locked;
+  });
 
   if (res) {
     if (res.req) res.req.userId = row.id;
@@ -279,15 +305,15 @@ async function loginAdminUser(query, body, res, limitAccount = (_id, authenticat
   return {
     ok: true,
     token,
-    user: formatAdminUser(row),
+    user: formatAdminUser(current),
   };
 }
 
-async function logoutAdminUser(query, req, res) {
+async function logoutAdminUser(_query, req, res) {
   const token = extractAdminToken(req);
   if (token) {
-    await resolveAdminSession(query, req);
-    await query('DELETE FROM admin_session WHERE token=?', [token]);
+    const userId = await logoutSession('admin', token);
+    if (userId) req.userId = userId;
   }
   if (res) {
     res.setHeader('Set-Cookie', cookieHeader('', 0, req));
@@ -307,18 +333,22 @@ function getDemoAdminAccounts() {
   }));
 }
 
-async function changeOwnAdminPassword(query, actorUser, body) {
+async function changeOwnAdminPassword(_query, actorUser, body, res) {
   const oldPassword = String(body?.oldPassword || '');
   const newPassword = String(body?.newPassword || '');
   if (!oldPassword || !newPassword) throw httpError('请填写原密码与新密码', 400);
   if (newPassword.length < 6) throw httpError('新密码长度至少 6 位', 400);
 
-  const [row] = await query('SELECT * FROM admin_user WHERE id=?', [actorUser.id]);
-  if (!row || !verifyPassword(oldPassword, row.password_hash)) {
-    throw httpError('原密码不正确', 400);
-  }
-
-  await query('UPDATE admin_user SET password_hash=? WHERE id=?', [hashPassword(newPassword), row.id]);
+  const tokens = await transaction(async (tx) => {
+    const [row] = await tx('SELECT * FROM admin_user WHERE id=? FOR UPDATE', [actorUser.id]);
+    if (!row || !adminCanAuthenticate(row) || !verifyPassword(oldPassword, row.password_hash)) {
+      throw httpError('原密码不正确', 400);
+    }
+    await tx('UPDATE admin_user SET password_hash=? WHERE id=?', [hashPassword(newPassword), row.id]);
+    return revokeAccountSessions(tx, 'admin', row.id);
+  });
+  await evictSessionCache('admin', tokens);
+  res?.setHeader('Set-Cookie', cookieHeader('', 0, res.req));
   return { ok: true, message: '密码已修改' };
 }
 
@@ -375,7 +405,20 @@ async function createAdminUser(query, body) {
 async function updateAdminUser(query, actorUser, body) {
   const id = String(body?.id || '').trim();
   if (!id) throw httpError('缺少账号 ID', 400);
-  const [target] = await query('SELECT * FROM admin_user WHERE id=?', [id]);
+  const { target, updated, tokens, invalidate } = await transaction((tx) => applyAdminUserUpdate(tx, actorUser, id, body));
+  if (invalidate) await evictSessionCache('admin', tokens);
+  await writeAuditLog({
+    query,
+    actor: '超级管理员',
+    actionType: 'admin_user_update',
+    targetId: target.username,
+    summary: `调整账号 ${target.username} 权限为 ${updated.isSuper ? '超级管理员' : updated.permissions.join('/')}（${updated.status === 'active' ? '启用' : '禁用'}）`,
+  });
+  return { ok: true, user: updated };
+}
+
+async function applyAdminUserUpdate(query, actorUser, id, body) {
+  const [target] = await query('SELECT * FROM admin_user WHERE id=? FOR UPDATE', [id]);
   if (!target) throw httpError('目标账号不存在', 404);
 
   const nextDisplayName = body?.displayName !== undefined
@@ -415,41 +458,40 @@ async function updateAdminUser(query, actorUser, body) {
     [nextDisplayName, JSON.stringify(nextPerms), nextSuper ? 1 : 0, nextStatus, id]
   );
 
-  if (nextStatus !== 'active') {
-    await query('DELETE FROM admin_session WHERE user_id=?', [id]);
+  const previous = formatAdminUser(target);
+  const revoke = nextStatus !== previous.status || nextSuper !== previous.isSuper
+    || nextPerms.join(',') !== previous.permissions.join(',');
+  let tokens = [];
+  if (revoke) {
+    tokens = await revokeAccountSessions(query, 'admin', target.id);
+  } else if (nextDisplayName !== previous.displayName) {
+    tokens = await accountSessionTokens(query, 'admin', target.id);
   }
-
-  await writeAuditLog({
-    query,
-    actor: '超级管理员',
-    actionType: 'admin_user_update',
-    targetId: target.username,
-    summary: `调整账号 ${target.username} 权限为 ${nextSuper ? '超级管理员' : nextPerms.join('/')}（${nextStatus === 'active' ? '启用' : '禁用'}）`,
-  });
-
   const [updated] = await query('SELECT * FROM admin_user WHERE id=?', [id]);
-  return { ok: true, user: formatAdminUser(updated) };
+  return { target, updated: formatAdminUser(updated), tokens, invalidate: revoke || tokens.length > 0 };
 }
 
 async function resetAdminUserPassword(query, body) {
   const id = String(body?.id || '').trim();
   const newPassword = String(body?.newPassword || '');
   if (!id) throw httpError('缺少账号 ID', 400);
-  const [target] = await query('SELECT * FROM admin_user WHERE id=?', [id]);
-  if (!target) throw httpError('目标账号不存在', 404);
-
-  await query('UPDATE admin_user SET password_hash=? WHERE id=?', [hashPassword(newPassword), id]);
-  await query('DELETE FROM admin_session WHERE user_id=?', [id]);
+  const { username, tokens } = await transaction(async (tx) => {
+    const [target] = await tx('SELECT id, username FROM admin_user WHERE id=? FOR UPDATE', [id]);
+    if (!target) throw httpError('目标账号不存在', 404);
+    await tx('UPDATE admin_user SET password_hash=? WHERE id=?', [hashPassword(newPassword), id]);
+    return { username: target.username, tokens: await revokeAccountSessions(tx, 'admin', target.id) };
+  });
+  await evictSessionCache('admin', tokens);
 
   await writeAuditLog({
     query,
     actor: '超级管理员',
     actionType: 'admin_user_reset_pwd',
-    targetId: target.username,
-    summary: `重置后台账号 ${target.username} 登录密码`,
+    targetId: username,
+    summary: `重置后台账号 ${username} 登录密码`,
   });
 
-  return { ok: true, message: `已重置 ${target.username} 的密码并强制重新登录` };
+  return { ok: true, message: `已重置 ${username} 的密码并强制重新登录` };
 }
 
 module.exports = {
@@ -457,6 +499,7 @@ module.exports = {
   ALL_PERMS,
   ensureAdminAuthTables,
   resolveAdminSession,
+  liveAdminSessionTokens,
   requireAdminAuth,
   loginAdminUser,
   logoutAdminUser,

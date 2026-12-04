@@ -142,9 +142,8 @@ test('production demo gates exclude existing demo sessions and seed only the con
   const query = async (sql, values) => {
     queries.push({ sql, values });
     if (sql.startsWith('SELECT id FROM admin_user WHERE is_super')) return [{ id: 'ADM-SUPER-01' }];
-    if (sql.includes('SELECT token, user_id')) return [{ token: 'x', user_id: 'ADM-SUPER-01', expires_at: Date.now() + 1000 }];
-    if (sql.startsWith('SELECT * FROM admin_user WHERE id=')) return [{ id: 'ADM-SUPER-01', status: 'active' }];
-    if (sql.includes('FROM miniapp_session s')) return [{ id: 'U-DEMO-ZHANG' }];
+    if (sql.includes('FROM admin_session s')) return [{ token: 'x', id: 'ADM-SUPER-01', status: 'active', expires_at: Date.now() + 1000 }];
+    if (sql.includes('FROM miniapp_session s')) return [{ token: 'test-session-012345', id: 'U-DEMO-ZHANG', remaining_ms: 1000 }];
     return [];
   };
   assert.deepEqual(getDemoAdminAccounts(), []);
@@ -166,16 +165,16 @@ test('admin session and logout cookies follow TLS and the explicit secure settin
   setEnv(t, { COOKIE_SECURE: undefined, TRUST_PROXY: undefined });
   const salt = 'test-salt';
   const derived = scryptSync('a-test-password', salt, 64).toString('hex');
-  const query = async (sql) => sql.startsWith('SELECT * FROM admin_user WHERE username')
+  const query = async (sql) => sql.startsWith('SELECT * FROM admin_user WHERE')
     ? [{ id: 'ADM-TEST', status: 'active', password_hash: `${salt}:${derived}` }] : [];
   const body = { username: 'test-operator', password: 'a-test-password' };
   let cookie;
   const req = { headers: { 'x-forwarded-proto': 'https' }, socket: { remoteAddress: '127.0.0.1' } };
   const res = { req, setHeader: (_name, value) => { cookie = value; } };
-  await loginAdminUser(query, body, res);
+  await loginAdminUser(query, body, res, undefined, (run) => run(query));
   assert.doesNotMatch(cookie, /; Secure/);
   process.env.TRUST_PROXY = 'true';
-  await loginAdminUser(query, body, res);
+  await loginAdminUser(query, body, res, undefined, (run) => run(query));
   assert.match(cookie, /; Secure$/);
   assert.equal(req.userId, 'ADM-TEST');
   await logoutAdminUser(query, req, res);
@@ -198,8 +197,11 @@ test('stopping SSE closes both open streams and prevents a pending login from op
         beginAuth();
         await new Promise((resolve) => { finishAuth = resolve; });
       }
+      return { token: 'admin-test-token' };
     },
-    resolveAuthUser: async () => ({ user: { id: 'miniapp-test' } }),
+    resolveAuthUser: async () => ({ user: { id: 'miniapp-test' }, token: 'miniapp-test-token' }),
+    liveAdminSessionTokens: async (_query, tokens) => new Set(tokens),
+    liveMiniappSessionTokens: async (_query, tokens) => new Set(tokens),
   });
   const base = await listen(t, (req, res, url) => url.pathname === '/admin'
     ? stream.handleAdminStream(req, res) : stream.handleMiniappStream(url, req, res));

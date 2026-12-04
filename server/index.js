@@ -8,8 +8,8 @@ const { invalidateReports } = require('./lib/report_cache');
 const sim = require('./sim');
 const { ensureAuditTable, ensureSettlementMetadata } = require('./d_service');
 const { ensureMiniappPaymentTables } = require('./miniapp_payments');
-const { ensureMiniappUserTables, resolveAuthUser } = require('./miniapp_users');
-const { ensureAdminAuthTables } = require('./admin_auth');
+const { ensureMiniappUserTables, resolveAuthUser, liveMiniappSessionTokens } = require('./miniapp_users');
+const { ensureAdminAuthTables, liveAdminSessionTokens } = require('./admin_auth');
 const { corsHeaders, json, sendText, readRawBody, parseJsonChunks, serveStatic, withRequestContext } = require('./middleware/http_utils');
 const { GET_ADMIN_PERMS, POST_ADMIN_PERMS, enforceAdminRoutePerm, requireAdminAuth } = require('./middleware/auth');
 const { createStreamHandlers } = require('./routes/stream');
@@ -41,7 +41,9 @@ function mergeRoutes(...maps) {
   return out;
 }
 
-const stream = createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser });
+const stream = createStreamHandlers({
+  sim, query, requireAdminAuth, resolveAuthUser, liveAdminSessionTokens, liveMiniappSessionTokens,
+});
 const simOpsRoutes = createSimOpsRoutes({ getStreamStats: stream.getStreamStats });
 
 const routes = mergeRoutes(

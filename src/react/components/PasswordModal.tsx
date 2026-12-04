@@ -34,6 +34,8 @@ export function PasswordModal() {
         body: JSON.stringify({ oldPassword, newPassword }),
       });
       twinStore.closePasswordModal();
+      window.DroneStreamBus?.disconnect?.();
+      window.location.replace('/');
     } catch (err) {
       setError(err instanceof Error ? err.message : '修改失败');
     } finally {
