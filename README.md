@@ -289,6 +289,23 @@ server {
   - 后端定时自动清理 3 天前的 `telemetry_1s` 历史遥测（每小时执行一次）。
   - 导出每日运营/结算对账单：D 岗 `③ D3 日报与对账` 内直接下载 UTF-8 BOM CSV。
 
+#### 使用空库复现 CI
+
+GitHub Actions 每次运行启动独立的 MySQL 8.0.28，初始化空库后启动 `127.0.0.1:5180`。健康检查通过后运行现有测试。
+
+本地复现时，先用 MySQL 管理账号创建新的空测试库，并给测试用户授予该库的权限。在运行初始化、启动服务和测试的终端中使用同一组 `DB_HOST`、`DB_PORT`、`DB_NAME`、`DB_USER`、`DB_PASSWORD`。设置 `NODE_ENV=test`、`SEED_ADMIN_ACCOUNTS=true` 和 `DEMO_MINIAPP_ENABLED=true`，让现有登录测试使用演示账号。初始化脚本拒绝含表或视图的库，每次重新初始化都使用新的空库。
+
+```powershell
+npm.cmd ci
+npm.cmd ci --prefix server
+npm.cmd run check
+npm.cmd run build
+node scripts/init-test-db.js
+node server/index.js
+```
+
+服务启动后，在另一个带有相同数据库配置的终端运行 `npm.cmd test`。
+
 ### 6.2 常见问题
 - **页面提示 `API 未启动` 或请求失败**：检查统一单端口服务 `server/index.js`（`5180`）及 MySQL `3306` 是否在线。
 - **修改 React/TS 代码后页面未变化**：生产服务默认托管 `dist/`，修改前端后请重新运行 `npm run build`（或调试时运行 `npm run dev`）。

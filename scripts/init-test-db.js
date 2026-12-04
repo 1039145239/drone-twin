@@ -1,0 +1,57 @@
+const { readFile } = require('node:fs/promises');
+const { resolve } = require('node:path');
+const mysql = require(require.resolve('mysql2/promise', { paths: [resolve(__dirname, '../server')] }));
+
+const fixtures = ['schema_v2.sql', 'seed_v2.sql', 'config.sql'];
+
+async function initializeTestDatabase() {
+  const { DB_HOST = '127.0.0.1', DB_PORT = '3306', DB_NAME, DB_USER, DB_PASSWORD } = process.env;
+  if (!DB_NAME || !DB_USER || DB_PASSWORD === undefined) {
+    throw new Error('Set DB_NAME, DB_USER and DB_PASSWORD for an existing empty test database.');
+  }
+  const port = Number(DB_PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('DB_PORT must be a TCP port from 1 to 65535.');
+  }
+
+  const connection = await mysql.createConnection({
+    host: DB_HOST,
+    port,
+    database: DB_NAME,
+    user: DB_USER,
+    password: DB_PASSWORD,
+    charset: 'utf8mb4',
+    allowPublicKeyRetrieval: true,
+    multipleStatements: true,
+  });
+  try {
+    const [[{ tableCount }]] = await connection.query(
+      'SELECT COUNT(*) AS tableCount FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()'
+    );
+    if (Number(tableCount) !== 0) {
+      throw new Error('The selected test database already contains tables or views. Select a new empty database.');
+    }
+
+    for (const fixture of fixtures) {
+      const sql = await readFile(resolve(__dirname, '../db', fixture), 'utf8');
+      // Import into the database selected by the connection and omit the demo reset statements.
+      const statements = sql.replace(
+        /^(?:CREATE DATABASE IF NOT EXISTS drone_twin[^;\r\n]*|USE drone_twin|DROP TABLE IF EXISTS \w+|DELETE FROM \w+);[ \t]*\r?$/gim,
+        ''
+      );
+      try {
+        await connection.query(statements);
+      } catch (error) {
+        throw new Error(`${fixture}: ${error.message}`, { cause: error });
+      }
+    }
+    console.log(`Initialized empty MySQL test database ${DB_NAME} with ${fixtures.join(', ')}`);
+  } finally {
+    await connection.end();
+  }
+}
+
+initializeTestDatabase().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
