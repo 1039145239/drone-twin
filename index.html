@@ -34,17 +34,8 @@
         </div>
         <a href="/miniapp" target="_blank" style="padding:5px 12px;border-radius:99px;background:rgba(40,215,255,.16);border:1px solid rgba(40,215,255,.42);color:#8ceaff;text-decoration:none;font-weight:600;pointer-events:auto">📱 农户微信小程序</a>
       </div>
-
-      <div class="user-bar" id="user-bar" style="display:none">
-        <span class="ub-name" id="ub-name">--</span>
-        <span class="ub-perms" id="ub-perms"></span>
-        <button type="button" class="super-btn" id="ub-rbac-btn" style="display:none">⚙ 权限管理</button>
-        <button type="button" id="ub-pwd-btn">🔑 改密</button>
-        <button type="button" class="logout-btn" id="ub-logout-btn">退出</button>
-      </div>
     </div>
 
-    <div class="b-global-popup" id="b-global-popup"></div>
     <div class="meltdown-banner" id="meltdown-banner">⚠ 气象熔断 · 全部低空任务停飞返航</div>
     <div class="nfz-warn-banner" id="nfz-warn-banner">⚠ 手动飞行已进入禁飞区</div>
     <div class="role-switch-banner" id="role-switch-banner"></div>
@@ -102,38 +93,6 @@
 
     <div class="wb-modal" id="wb-modal">
       <div class="wb-box" id="wb-box"></div>
-    </div>
-    <div class="wb-modal" id="pwd-modal">
-      <div class="wb-box" id="pwd-box" style="width:min(400px,92vw)"></div>
-    </div>
-    <div class="wb-modal" id="rbac-modal">
-      <div class="wb-box" id="rbac-box" style="width:min(760px,94vw)"></div>
-    </div>
-
-    <div class="auth-gate" id="auth-gate">
-      <div class="auth-card">
-        <div class="auth-brand">
-          <h2>云翼农飞 <span>后台权限登录</span></h2>
-          <p>请登录后按岗位权限访问对应业务模块 · 未登录不加载任何调度与运营数据</p>
-        </div>
-        <form class="auth-form" id="auth-form">
-          <label>登录账号
-            <input id="auth-username" autocomplete="username" placeholder="请输入后台账号（如 admin / role_a / role_c）" required />
-          </label>
-          <label>登录密码
-            <input id="auth-password" type="password" autocomplete="current-password" placeholder="请输入密码" required />
-          </label>
-          <div class="auth-err" id="auth-error"></div>
-          <button class="auth-submit" id="auth-submit" type="submit">登录进入控制台</button>
-        </form>
-        <div class="auth-demo-wrap">
-          <div class="auth-demo-head">
-            <span>演示账号快捷填充（点击自动填入，再点登录）</span>
-            <span style="color:#69859e">统一库隔离认证</span>
-          </div>
-          <div class="auth-demo-grid" id="auth-demo-grid"></div>
-        </div>
-      </div>
     </div>
 
     <div class="drawer" id="drawer">

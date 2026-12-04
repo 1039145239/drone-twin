@@ -8,6 +8,23 @@ export interface AdminUser {
   permissions: AdminRole[];
 }
 
+export interface AdminUserRecord {
+  id: string;
+  username: string;
+  displayName: string;
+  isSuper: boolean;
+  permissions: AdminRole[];
+  status: 'active' | 'disabled' | string;
+}
+
+export interface DemoAccount {
+  username: string;
+  displayName: string;
+  hintPassword: string;
+  roleDesc: string;
+  isSuper: boolean;
+}
+
 export interface PlanMeta {
   orderId: string;
   fromName: string;
@@ -101,6 +118,36 @@ export interface OrderItem {
   extra?: Record<string, unknown>;
 }
 
+export interface AwaitingBOrder {
+  id: string;
+  taskId?: string | number | null;
+  from_port: string;
+  to_port: string;
+  fromName?: string;
+  toName?: string;
+  weight_kg: number;
+  droneId: string;
+  model?: string;
+  serviceType?: string;
+  source?: string;
+  receiverName?: string;
+  cargoName?: string;
+  routeDistM?: number;
+  estBatteryPct?: number;
+  batteryOk?: boolean;
+  batteryPct?: number;
+  healthOk?: boolean;
+  healthScore?: number;
+  windOk?: boolean;
+  windMps?: number;
+  nfzClear?: boolean;
+  operationOk?: boolean;
+  preflightOk?: boolean;
+  preflightBlockers?: string[];
+  remainSec: number;
+  timedOut: boolean;
+}
+
 export interface NoFlyZonePoint {
   lon: number;
   lat: number;
@@ -148,7 +195,7 @@ export interface TwinSnapshot {
   completed: number;
   drones: DroneSnapshot[];
   orders: OrderItem[];
-  awaitingBOrders?: Array<Record<string, unknown>>;
+  awaitingBOrders?: AwaitingBOrder[];
   orderStats?: {
     unconfirmed: number;
     pending: number;

@@ -20,13 +20,13 @@ import {
   scheduleSave,
   resetCost,
   openDroneDetailModal,
+  pickFromPool,
   sendCmd,
   getActiveBDrone,
 } from './panelState.js';
 import { renderC } from './roleC.js';
 import {
   renderB,
-  renderGlobalBPopup,
   updateBTelemetryInPlace,
   isManualKeysActive,
 } from './roleB.js';
@@ -55,17 +55,15 @@ export function mountPanels(root, authUser = null) {
 
   root.addEventListener('pointerdown', () => { state.uiLockUntil = Date.now() + 650; }, true);
   root.addEventListener('input', () => { state.uiLockUntil = Date.now() + 1400; }, true);
-  document.getElementById('b-global-popup')?.addEventListener('pointerdown', () => { state.uiLockUntil = Date.now() + 650; }, true);
 
   function draw(fromSnapshot = false) {
     try {
       const is2DBoard = state.role === 'A' || state.role === 'D';
       bottom.style.display = is2DBoard ? 'none' : 'flex';
-      renderGlobalBPopup(fromSnapshot);
       // 输入表单焦点、虚拟摇杆拖拽/操控中、A/D宽屏工作台或刚点按时，不重建 DOM，避免丢失焦点或打断交互
       const activeTag = document.activeElement?.tagName;
       const inForm = (activeTag === 'INPUT' || activeTag === 'SELECT') && root.contains(document.activeElement);
-      const wbOpen = document.getElementById('wb-modal')?.classList.contains('open');
+      const wbOpen = Boolean(document.querySelector('.wb-modal.open'));
       const isAView = state.role === 'A';
       const isDView = state.role === 'D';
       const isCForm = state.role === 'C' && state.cLiveFormOpen;
@@ -263,6 +261,16 @@ export function mountPanels(root, authUser = null) {
     } else {
       draw();
     }
+  });
+
+  window.addEventListener('twin:open-b-receipt', (e) => {
+    const droneId = e?.detail?.droneId;
+    if (state.role !== 'B') setRole('B');
+    if (droneId && state.selectedDrone !== droneId) pickFromPool(droneId);
+  });
+
+  window.addEventListener('twin:refresh-panel', () => {
+    refreshSnapshot().then(() => draw(false));
   });
 
   const ROLE_TITLES = {

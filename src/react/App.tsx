@@ -1,5 +1,11 @@
 import React, { Component, type ErrorInfo, type ReactNode } from 'react';
 import { useTwinSelector } from './store/twinStore';
+import { AuthGate } from './components/AuthGate';
+import { UserBar } from './components/UserBar';
+import { PasswordModal } from './components/PasswordModal';
+import { RbacModal } from './components/RbacModal';
+import { DroneDetailModal } from './components/DroneDetailModal';
+import { GlobalBPopup } from './components/GlobalBPopup';
 
 interface BoundaryState {
   hasError: boolean;
@@ -61,6 +67,12 @@ export function App() {
   return (
     <ReactErrorBoundary>
       <BridgeStatus />
+      <UserBar />
+      <GlobalBPopup />
+      <DroneDetailModal />
+      <PasswordModal />
+      <RbacModal />
+      <AuthGate />
     </ReactErrorBoundary>
   );
 }
