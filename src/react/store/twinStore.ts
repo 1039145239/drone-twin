@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { AdminRole, AdminUser, OrderItem, PortItem, TwinSnapshot } from '../../types/twin';
+import type { AdminRole, AdminUser, LedgerDevice, OrderItem, PortItem, TwinSnapshot } from '../../types/twin';
 
 export interface TwinStoreState {
   authUser: AdminUser | null;
@@ -10,9 +10,12 @@ export interface TwinStoreState {
   ports: PortItem[];
   selectedDroneId: string | null;
   bCamMode: 'chase' | 'fpv' | null;
+  selectedVillage: { id?: string; name?: string } | null;
   detailDroneId: string | null;
   passwordModalOpen: boolean;
   rbacModalOpen: boolean;
+  profileModalOpen: boolean;
+  profileModalTarget: LedgerDevice | null;
 }
 
 type Listener = () => void;
@@ -26,9 +29,12 @@ let state: TwinStoreState = {
   ports: [],
   selectedDroneId: null,
   bCamMode: null,
+  selectedVillage: null,
   detailDroneId: null,
   passwordModalOpen: false,
   rbacModalOpen: false,
+  profileModalOpen: false,
+  profileModalTarget: null,
 };
 
 let pendingAuthResolvers: Array<(user: AdminUser) => void> = [];
@@ -102,6 +108,22 @@ export const twinStore = {
   setBCamMode(bCamMode: 'chase' | 'fpv' | null) {
     if (state.bCamMode === bCamMode) return;
     state = { ...state, bCamMode };
+    emit();
+  },
+
+  setSelectedVillage(selectedVillage: { id?: string; name?: string } | null) {
+    state = { ...state, selectedVillage };
+    emit();
+  },
+
+  openProfileModal(target: LedgerDevice | null = null) {
+    state = { ...state, profileModalOpen: true, profileModalTarget: target };
+    emit();
+  },
+
+  closeProfileModal() {
+    if (!state.profileModalOpen) return;
+    state = { ...state, profileModalOpen: false, profileModalTarget: null };
     emit();
   },
 

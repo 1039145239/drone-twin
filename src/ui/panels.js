@@ -1,24 +1,15 @@
 // 四岗位面板协调器：同一份世界状态，四个独立岗位视图
-import { createRoleAController } from './roleA.js';
 import { createRoleDController } from './roleD.js';
 import {
   $,
   state,
   el,
-  fmt,
-  calcCost,
-  KIND_STATUS,
-  getSaveState,
   setDrawHook,
   setRefreshBottomHook,
-  setRefreshCostViewHook,
   drawAll,
   refreshAExtras,
-  refreshOrders,
   refreshSnapshot,
   refreshReport,
-  scheduleSave,
-  resetCost,
   openDroneDetailModal,
   pickFromPool,
 } from './panelState.js';
@@ -40,14 +31,8 @@ export function mountPanels(root, authUser = null) {
   const legacyLeft = $('#legacy-panel-left', root) || left;
   const legacyRight = $('#legacy-panel-right', root) || right;
   const legacyBottom = $('#legacy-panel-bottom', root) || bottom;
-  const boardA = $('#board-a', root);
-  const boardD = $('#board-d', root);
-  const roleA = createRoleAController({ state, refreshAExtras, scheduleSave, resetCost, drawAll });
-  setRefreshCostViewHook(roleA.refreshCostView);
+  const legacyBoardD = $('#legacy-board-d', root) || $('#board-d', root);
   const roleD = createRoleDController({ state, refreshSnapshot, drawAll });
-  setInterval(() => {
-    if (state.role === 'A') void roleA.refreshLive(boardA);
-  }, 2500);
 
   root.addEventListener('pointerdown', () => { state.uiLockUntil = Date.now() + 650; }, true);
   root.addEventListener('input', () => { state.uiLockUntil = Date.now() + 1400; }, true);
@@ -56,31 +41,26 @@ export function mountPanels(root, authUser = null) {
     try {
       const is2DBoard = state.role === 'A' || state.role === 'D';
       bottom.style.display = is2DBoard ? 'none' : 'flex';
-      if (state.role === 'C' || state.role === 'B') {
+      if (state.role === 'C' || state.role === 'B' || state.role === 'A') {
         legacyLeft.innerHTML = '';
         legacyRight.innerHTML = '';
         legacyBottom.innerHTML = '';
         return;
       }
-      // A/D 宽屏工作台保留期间由各自 controller 控制刷新
+      // D 岗宽屏工作台保留期间由 roleD controller 控制刷新
       const activeTag = document.activeElement?.tagName;
       const inForm = (activeTag === 'INPUT' || activeTag === 'SELECT') && root.contains(document.activeElement);
       const wbOpen = Boolean(document.querySelector('.wb-modal.open'));
-      const isAView = state.role === 'A';
       const isDView = state.role === 'D';
 
-      if (fromSnapshot && (inForm || wbOpen || isAView || isDView || Date.now() < state.uiLockUntil)) {
+      if (fromSnapshot && (inForm || wbOpen || isDView || Date.now() < state.uiLockUntil)) {
         if (!is2DBoard) renderBottom();
         return;
       }
 
       const lScroll = left.scrollTop;
       const rScroll = right.scrollTop;
-      if (state.role === 'A') {
-        roleA.renderBoard(boardA);
-      } else {
-        roleD.renderBoard(boardD);
-      }
+      roleD.renderBoard(legacyBoardD);
       left.scrollTop = lScroll;
       right.scrollTop = rScroll;
       if (!is2DBoard) renderBottom();
@@ -93,32 +73,7 @@ export function mountPanels(root, authUser = null) {
     if (!legacyBottom) return;
     legacyBottom.innerHTML = '';
     const snap = state.snapshot || {};
-    if (state.role === 'C' || state.role === 'B') return;
-
-    if (state.role === 'A') {
-      if (!state.cost || !state.cost.param) return;
-      const c = calcCost(state.cost.param);
-      const cell = el('div', 'bstat');
-      cell.append(el('b', c.margin >= 0 ? 'ok' : 'bad', fmt(c.margin, 1)));
-      cell.append(el('span', '', '单次盈亏(元)'));
-      legacyBottom.append(cell);
-
-      const cell2 = el('div', 'bstat');
-      cell2.append(el('b', '', fmt(c.breakeven)));
-      cell2.append(el('span', '', '保本架次'));
-      legacyBottom.append(cell2);
-
-      const status = el('div', 'save-state');
-      const map = { idle: '参数未改动', saving: '保存中…', saved: '已写入数据库', error: '保存失败，检查后端' };
-      status.textContent = map[getSaveState()] || '';
-      status.classList.toggle('bad', getSaveState() === 'error');
-      legacyBottom.append(status);
-
-      const btn = el('button', 'cmd inline', '还原基线');
-      btn.addEventListener('click', resetCost);
-      legacyBottom.append(btn);
-      return;
-    }
+    if (state.role === 'C' || state.role === 'B' || state.role === 'A') return;
 
     const rows = [
       ['订单总数', state.orders.length],
@@ -285,10 +240,7 @@ export function mountPanels(root, authUser = null) {
       }
     }
 
-    if (role === 'A') Promise.all([refreshAExtras(), roleA.loadMonitor()]).then(() => draw(false));
     if (role === 'D') roleD.loadDashboardData().then(() => draw(false));
-    if (role === 'C') refreshOrders().then(() => draw(false));
-    if (role === 'B') fetch('/api/b/maint-advice', { cache: 'no-store' }).then((r) => r.json()).then((j) => { state.bMaintAdvice = j.advice || []; draw(false); }).catch(() => {});
     draw();
   }
 

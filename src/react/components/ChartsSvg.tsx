@@ -1,0 +1,316 @@
+import React from 'react';
+import type { AnalyticsComparePoint } from '../../types/twin';
+
+export const fmt = (n: number | null | undefined, d = 0): string =>
+  Number(n || 0).toLocaleString('zh-CN', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+export function DonutSvg({
+  parts,
+  size = 112,
+  unit = '元',
+}: {
+  parts: Array<{ value: number; color: string }>;
+  size?: number;
+  unit?: string;
+}) {
+  const total = parts.reduce((s, p) => s + Number(p.value || 0), 0);
+  const r = size / 2 - 10;
+  const cx = size / 2;
+  const cy = size / 2;
+  let acc = 0;
+  const segs = parts
+    .filter((p) => p.value > 0)
+    .map((p, idx) => {
+      const a0 = (acc / Math.max(1, total)) * Math.PI * 2 - Math.PI / 2;
+      acc += p.value;
+      const a1 = (acc / Math.max(1, total)) * Math.PI * 2 - Math.PI / 2;
+      const large = a1 - a0 > Math.PI ? 1 : 0;
+      const x0 = cx + r * Math.cos(a0);
+      const y0 = cy + r * Math.sin(a0);
+      const x1 = cx + r * Math.cos(a1);
+      const y1 = cy + r * Math.sin(a1);
+      return (
+        <path
+          key={idx}
+          d={`M${x0.toFixed(1)} ${y0.toFixed(1)} A${r} ${r} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`}
+          stroke={p.color}
+          strokeWidth="14"
+          fill="none"
+        />
+      );
+    });
+  const txt = total >= 10000 ? `${(total / 10000).toFixed(1)}万` : String(Math.round(total));
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+      <circle cx={cx} cy={cy} r={r} stroke="rgba(120,170,210,.18)" strokeWidth="14" fill="none" />
+      {segs}
+      <text x={cx} y={cy - 1} textAnchor="middle" fill="#eaf5ff" fontSize="15" fontWeight="700">
+        {txt}
+      </text>
+      <text x={cx} y={cy + 14} textAnchor="middle" fill="#7f93a6" fontSize="9.5">
+        {unit}
+      </text>
+    </svg>
+  );
+}
+
+export function RadarSvg({
+  items,
+  size = 210,
+}: {
+  items: Array<{ label: string; score: number }>;
+  size?: number;
+}) {
+  const cx = size / 2;
+  const cy = size / 2;
+  const maxR = size * 0.34;
+  const n = items.length || 5;
+
+  const polyPts = items
+    .map((it, i) => {
+      const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+      const r = maxR * Math.max(0.15, Math.min(1, Number(it.score || 0) / 100));
+      return `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`;
+    })
+    .join(' ');
+
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+      {[0.4, 0.7, 1.0].map((k) => {
+        const pts = items
+          .map((_, i) => {
+            const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+            return `${(cx + maxR * k * Math.cos(a)).toFixed(1)},${(cy + maxR * k * Math.sin(a)).toFixed(1)}`;
+          })
+          .join(' ');
+        return <polygon key={k} points={pts} fill="none" stroke="rgba(120,170,210,0.22)" strokeWidth="1" />;
+      })}
+      {items.map((it, i) => {
+        const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+        const x2 = cx + maxR * Math.cos(a);
+        const y2 = cy + maxR * Math.sin(a);
+        const lx = cx + (maxR + 22) * Math.cos(a);
+        const ly = cy + (maxR + 18) * Math.sin(a);
+        return (
+          <g key={it.label}>
+            <line x1={cx} y1={cy} x2={x2.toFixed(1)} y2={y2.toFixed(1)} stroke="rgba(120,170,210,0.2)" strokeWidth="1" />
+            <text x={lx.toFixed(1)} y={ly.toFixed(1)} textAnchor="middle" dominantBaseline="middle" fill="#cfe6ff" fontSize="10.5">
+              {it.label} {it.score}
+            </text>
+          </g>
+        );
+      })}
+      <polygon points={polyPts} fill="rgba(40,215,255,0.24)" stroke="#28d7ff" strokeWidth="2" />
+    </svg>
+  );
+}
+
+export function BatteryCurveSvg({
+  curve,
+  curCycles = 80,
+  maxCycles = 300,
+  w = 380,
+  h = 150,
+}: {
+  curve: Array<{ cycles: number; capPct: number }>;
+  curCycles?: number;
+  maxCycles?: number;
+  w?: number;
+  h?: number;
+}) {
+  if (!curve.length) return null;
+  const padL = 32;
+  const padR = 14;
+  const padT = 16;
+  const padB = 24;
+  const cw = w - padL - padR;
+  const ch = h - padT - padB;
+  const xFor = (c: number) => padL + (Math.min(maxCycles, Math.max(0, c)) / Math.max(1, maxCycles)) * cw;
+  const yFor = (cap: number) => padT + (1 - Math.max(0, Math.min(1, (cap - 60) / 45))) * ch;
+
+  const pts = curve.map((pt) => `${xFor(pt.cycles).toFixed(1)},${yFor(pt.capPct).toFixed(1)}`).join(' ');
+  const curRatio = Math.min(1, curCycles / Math.max(1, maxCycles));
+  const curCap = Math.max(68, 100 - 28 * Math.pow(curRatio, 1.22));
+  const cx = xFor(curCycles);
+  const cy = yFor(curCap);
+  const warnX = xFor(maxCycles * 0.6);
+
+  return (
+    <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`}>
+      <line
+        x1={warnX.toFixed(1)}
+        y1={padT}
+        x2={warnX.toFixed(1)}
+        y2={h - padB}
+        stroke="rgba(255,176,32,0.55)"
+        strokeDasharray="4 3"
+      />
+      <text x={warnX.toFixed(1)} y={padT + 9} textAnchor="middle" fill="#ffb020" fontSize="9">
+        60%寿命预警线
+      </text>
+      <polyline fill="none" stroke="#2be08a" strokeWidth="2.4" points={pts} />
+      <circle
+        cx={cx.toFixed(1)}
+        cy={cy.toFixed(1)}
+        r="5"
+        fill={curRatio > 0.6 ? '#ffb020' : '#28d7ff'}
+        stroke="#fff"
+        strokeWidth="1.5"
+      />
+      <text x={Math.min(w - 60, Math.max(padL + 36, cx)).toFixed(1)} y={(cy - 9).toFixed(1)} textAnchor="middle" fill="#eaf6ff" fontSize="9.5">
+        当前 {curCycles}次 ({curCap.toFixed(1)}%)
+      </text>
+      <text x={padL} y={h - 6} fill="#849bb0" fontSize="9">
+        0次
+      </text>
+      <text x={w / 2} y={h - 6} textAnchor="middle" fill="#849bb0" fontSize="9">
+        {Math.round(maxCycles * 0.5)}次
+      </text>
+      <text x={w - padR} y={h - 6} textAnchor="end" fill="#849bb0" fontSize="9">
+        {maxCycles}次
+      </text>
+    </svg>
+  );
+}
+
+export function CompareChartSvg({
+  series,
+  mode = 'orders',
+  w = 240,
+  h = 130,
+}: {
+  series: AnalyticsComparePoint[];
+  mode?: 'orders' | 'profit';
+  w?: number;
+  h?: number;
+}) {
+  if (!series.length) return <div className="muted small">暂无对比数据</div>;
+  const isProfit = mode === 'profit';
+  const title = isProfit ? '毛利（元）' : '订单量（单）';
+  const padL = isProfit ? 45 : 30;
+  const padR = 16;
+  const padT = 12;
+  const padB = 24;
+  const cw = w - padL - padR;
+  const ch = h - padT - padB;
+  const predVals = series.map((s) => (isProfit ? s.predProfit : s.predOrders));
+  const actVals = series.map((s) => (isProfit ? s.actualProfit : s.actualOrders));
+  const values = [...predVals, ...actVals].filter(Number.isFinite);
+  const low = Math.min(0, ...values);
+  const high = Math.max(0, ...values);
+  const desiredStep = (high - low) / 3 || 1;
+  const magnitude = 10 ** Math.floor(Math.log10(desiredStep));
+  const step = Math.ceil(desiredStep / magnitude) * magnitude;
+  const firstTick = Math.floor(low / step);
+  const lastTick = Math.max(firstTick + 1, Math.ceil(high / step));
+  const xAt = (i: number) => padL + (i / Math.max(1, series.length - 1)) * cw;
+  const yAt = (value: number) => padT + ((lastTick - value / step) / (lastTick - firstTick)) * ch;
+  const tickFormat = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 });
+
+  const formatValue = (value: number) => {
+    if (!Number.isFinite(value)) return '待归期';
+    return isProfit
+      ? `${value < 0 ? '−' : ''}¥${fmt(Math.abs(value), 2)}`
+      : `${fmt(value, Number.isInteger(value) ? 0 : 2)} 单`;
+  };
+
+  const toPath = (vals: number[]) =>
+    vals
+      .map((v, i) => {
+        if (!Number.isFinite(v)) return '';
+        const command = Number.isFinite(vals[i - 1]) ? 'L' : 'M';
+        return `${command}${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`;
+      })
+      .join(' ');
+
+  return (
+    <>
+      <div className="small">
+        <b>{title}</b>
+      </div>
+      <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`${title}预测与实际趋势`}>
+        {Array.from({ length: lastTick - firstTick + 1 }, (_, i) => {
+          const tick = (firstTick + i) * step;
+          const y = yAt(tick).toFixed(1);
+          return (
+            <g key={tick}>
+              <line x1={padL} x2={w - padR} y1={y} y2={y} stroke={tick === 0 ? '#677f94' : '#33495c'} />
+              <text x={padL - 5} y={y} dominantBaseline="middle" textAnchor="end" fill="#9cafc0" fontSize="9">
+                {tickFormat.format(tick)}
+              </text>
+            </g>
+          );
+        })}
+        <path fill="none" stroke="#ffb020" strokeWidth="2" strokeDasharray="4 3" d={toPath(predVals)} />
+        <path fill="none" stroke="#28d7ff" strokeWidth="2.5" d={toPath(actVals)} />
+        {predVals.map((v, i) =>
+          Number.isFinite(v) ? (
+            <circle key={`p-${i}`} cx={xAt(i).toFixed(1)} cy={yAt(v).toFixed(1)} r="3" fill="#ffb020">
+              <title>{`${series[i].label} · 预测 ${formatValue(v)}`}</title>
+            </circle>
+          ) : null
+        )}
+        {actVals.map((v, i) =>
+          Number.isFinite(v) ? (
+            <circle key={`a-${i}`} cx={xAt(i).toFixed(1)} cy={yAt(v).toFixed(1)} r="3" fill="#28d7ff">
+              <title>{`${series[i].label} · 实际 ${formatValue(v)}`}</title>
+            </circle>
+          ) : null
+        )}
+        {series.map((s, i) => (
+          <text key={s.label} x={xAt(i).toFixed(1)} y={h - 6} textAnchor="middle" fill="#849bb0" fontSize="9">
+            {s.label}
+          </text>
+        ))}
+      </svg>
+      <div className="muted small">
+        {series.at(-1)?.label} · <span style={{ color: '#ffb020' }}>预测 {formatValue(predVals.at(-1) ?? NaN)}</span> ·{' '}
+        <span style={{ color: '#28d7ff' }}>实际 {formatValue(actVals.at(-1) ?? NaN)}</span>
+      </div>
+    </>
+  );
+}
+
+export function SensitivitySvg({
+  points,
+  w = 420,
+  h = 125,
+}: {
+  points: Array<{ demand: number; profit: number }>;
+  w?: number;
+  h?: number;
+}) {
+  if (!points.length) return null;
+  const padL = 24;
+  const padR = 14;
+  const padT = 16;
+  const padB = 24;
+  const cw = w - padL - padR;
+  const ch = h - padT - padB;
+  const maxD = Math.max(10, ...points.map((p) => p.demand));
+  const maxP = Math.max(100, ...points.map((p) => p.profit));
+  const minP = Math.min(0, ...points.map((p) => p.profit));
+  const pSpan = Math.max(1, maxP - minP);
+  const dPts = points
+    .map((p, i) => `${(padL + (i / (points.length - 1)) * cw).toFixed(1)},${(padT + (1 - p.demand / maxD) * ch).toFixed(1)}`)
+    .join(' ');
+  const pPts = points
+    .map((p, i) => `${(padL + (i / (points.length - 1)) * cw).toFixed(1)},${(padT + (1 - (p.profit - minP) / pSpan) * ch).toFixed(1)}`)
+    .join(' ');
+
+  return (
+    <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`}>
+      <polyline fill="none" stroke="#ffb020" strokeWidth="2.2" points={dPts} />
+      <polyline fill="none" stroke="#2be08a" strokeWidth="2.4" points={pPts} />
+      <text x={padL} y={h - 6} fill="#849bb0" fontSize="9">
+        0.7×低价引流
+      </text>
+      <text x={w / 2} y={h - 6} textAnchor="middle" fill="#2be08a" fontSize="9">
+        1.0×基准点
+      </text>
+      <text x={w - padR} y={h - 6} textAnchor="end" fill="#849bb0" fontSize="9">
+        1.35×溢价
+      </text>
+    </svg>
+  );
+}

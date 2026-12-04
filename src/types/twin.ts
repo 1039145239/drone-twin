@@ -193,6 +193,146 @@ export interface MaintAdviceItem {
   advice: string;
 }
 
+export interface LedgerDevice {
+  droneId: string;
+  model: string;
+  pilotName?: string;
+  pilotPhone?: string;
+  maxPayloadKg: number;
+  radiusKm: number;
+  homePort?: string;
+  weeklySlots: string;
+  airspaceZone?: string;
+  serviceTypes?: string;
+  preferredRoutes?: string;
+  unitCost?: number;
+  batteryCycles: number;
+  insuranceExpiry?: string;
+  lastMaint?: string;
+  completenessPct?: number;
+  healthScore: number;
+  reviewStatus: 'pending' | 'approved' | 'rejected' | string;
+  rejectReason?: string;
+  source?: string;
+}
+
+export interface FarmerRecord {
+  id: string;
+  name: string;
+  maskedPhone: string;
+  villageName: string;
+  certStatus: 'pending' | 'approved' | 'rejected' | 'unverified' | string;
+  certRealName?: string;
+  certIdMasked?: string;
+  certSubmittedAt?: string;
+  certReviewedBy?: string;
+  certRejectReason?: string;
+}
+
+export interface FarmerListResponse {
+  farmers: FarmerRecord[];
+  counts?: { pending?: number; total?: number };
+}
+
+export interface CostParam {
+  purchase_price: number;
+  amort_years?: number;
+  battery_price: number;
+  battery_cycles: number;
+  battery_count?: number;
+  insurance_year?: number;
+  annual_trips: number;
+  pilot_year: number;
+  revenue_trip: number;
+}
+
+export interface AnalyticsVillageStat {
+  id: string;
+  name: string;
+  orders: number;
+  delivered: number;
+  onTimeRate: number | null;
+  kg: number;
+  acres: number;
+  settledRevenue: number;
+  creditPending: number;
+  cost: number;
+  profit: number | null;
+}
+
+export interface AnalyticsComparePoint {
+  label: string;
+  predOrders: number;
+  actualOrders: number;
+  predProfit: number;
+  actualProfit: number;
+  undatedSorties?: boolean;
+}
+
+export interface AnalyticsPayload {
+  fixedTotal: number;
+  trips: number;
+  perTripCost: number;
+  revenueTrip: number;
+  suggestedPriceRange?: [number, number];
+  costBreakdown?: Array<{ label: string; value: number; color: string }>;
+  villageStats?: AnalyticsVillageStat[];
+  monthlySummary?: {
+    orders: number;
+    delivered: number;
+    receivable: number;
+    cashReceived: number;
+    settledRevenue: number;
+    deliveredSorties?: number;
+    flightCost: number;
+    undatedSorties?: number;
+    fixedShare: number;
+    profit: number | null;
+  };
+  compare?: {
+    daily?: AnalyticsComparePoint[];
+    weekly?: AnalyticsComparePoint[];
+  };
+  sensitivity?: {
+    model?: {
+      trips: number;
+      breakeven: number;
+      perTripCost: number;
+    };
+    elasticity?: Array<{ demand: number; profit: number }>;
+  };
+}
+
+export interface MonitorPayload {
+  status: 'normal' | 'abnormal' | 'waiting' | string;
+  todayNormal?: boolean;
+  conclusion?: string;
+  cards: Array<{ key: string; label: string; value: string | number; sub?: string; tone?: string }>;
+  todos?: Array<{ level: string; title: string; detail: string; actionType?: string; targetId?: string }>;
+}
+
+export interface HealthPayload {
+  droneId: string;
+  model: string;
+  pilotName: string;
+  reviewStatus: string;
+  tier: { level: string; score: number; color: string; reason: string };
+  radar: Array<{ label: string; score: number; wear: number }>;
+  batteryCurve: Array<{ cycles: number; capPct: number }>;
+  currentBatteryCycles: number;
+  maxBatteryCycles: number;
+  wearRecords: {
+    totalFlights: number;
+    opsDays: number;
+    cumDistKm: number | null;
+    faultCount: number;
+    alertCount: number;
+    mileageSince?: string;
+    platformAvailability: string;
+    pilotAdvice: string;
+  };
+}
+
 export interface PortItem {
   id: string;
   name: string;

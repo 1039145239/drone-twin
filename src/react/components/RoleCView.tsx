@@ -51,6 +51,17 @@ export function RoleCView() {
   const rightEl = typeof document !== 'undefined' ? document.getElementById('react-panel-right') : null;
   const bottomEl = typeof document !== 'undefined' ? document.getElementById('react-panel-bottom') : null;
 
+  // Refresh orders when switching back to Role C
+  useEffect(() => {
+    if (role !== 'C') return;
+    fetch('/api/orders?limit=25', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { orders?: OrderItem[] } | null) => {
+        if (d?.orders) twinStore.setOrders(d.orders);
+      })
+      .catch(() => {});
+  }, [role]);
+
   // Keep dispatch mode in sync with backend default if user hasn't manually overridden
   useEffect(() => {
     if (!userPickedMode && (snap?.defaultDispatchMode === 'auto' || snap?.defaultDispatchMode === 'confirm_b')) {

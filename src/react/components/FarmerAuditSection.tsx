@@ -1,0 +1,203 @@
+import React from 'react';
+import type { FarmerListResponse } from '../../types/twin';
+
+const CERT_BADGE: Record<string, [string, string]> = {
+  approved: ['ok', '已实名 · 可挂账'],
+  pending: ['warn', '待审核'],
+  rejected: ['bad', '已驳回'],
+  unverified: ['info', '未认证'],
+};
+
+function formatSubmitTime(iso?: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+interface FarmerAuditSectionProps {
+  data: FarmerListResponse | null;
+  filter: string;
+  actorRole: 'A' | 'D';
+  title?: string;
+  onFilterChange: (nextFilter: string) => void;
+  onJudged: () => Promise<void> | void;
+}
+
+export function FarmerAuditSection({
+  data,
+  filter,
+  actorRole,
+  title = '农户实名与挂账准入审核',
+  onFilterChange,
+  onJudged,
+}: FarmerAuditSectionProps) {
+  const farmers = data?.farmers || [];
+  const pendingList = farmers.filter((f) => f.certStatus === 'pending');
+  const filtered = farmers.filter((f) => filter === 'all' || f.certStatus === filter);
+
+  async function judgeFarmer(userId: string, decision: 'approved' | 'rejected') {
+    let reason = '';
+    if (decision === 'rejected') {
+      const promptRes = window.prompt('请填写驳回该农户实名与挂账申请的原因：', '身份证号或所属村社信息核验未通过');
+      if (promptRes === null) return;
+      reason = promptRes;
+    }
+    try {
+      const res = await fetch('/api/admin/farmer/judge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, decision, reason, actorRole }),
+      });
+      const result = (await res.json()) as { error?: string };
+      if (!res.ok || result.error) throw new Error(result.error || '审核失败');
+      await onJudged();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : '审核失败');
+    }
+  }
+
+  return (
+    <>
+      {pendingList.length > 0 && (
+        <div className="a-card" style={{ borderColor: 'rgba(255,176,32,0.55)', marginBottom: 12 }}>
+          <div className="panel-head">
+            <h3 className="panel-title" style={{ color: '#ffd27a' }}>
+              ⏳ 待审农户实名与挂账队列 ({pendingList.length} 人)
+            </h3>
+            <span className="muted small">来源：微信小程序实名认证申报 · 通过后该农户即可下单并解锁「先干活后挂账」</span>
+          </div>
+          {pendingList.map((f) => (
+            <div
+              key={f.id}
+              className="alert-card warn"
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
+            >
+              <div>
+                <b>
+                  {f.certRealName || f.name}（账号 {f.name}）· {f.maskedPhone}
+                </b>
+                <span>
+                  村社：{f.villageName} · 证件号：{f.certIdMasked || '—'} · 提交时间：{formatSubmitTime(f.certSubmittedAt)}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                <button type="button" className="ctrl small go" onClick={() => void judgeFarmer(f.id, 'approved')}>
+                  ✓ 通过挂账资格
+                </button>
+                <button type="button" className="ctrl small danger" onClick={() => void judgeFarmer(f.id, 'rejected')}>
+                  ✗ 驳回
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="a-card" style={{ marginTop: 12 }}>
+        <div className="panel-head">
+          <h3 className="panel-title">
+            {title} ({filtered.length}/{farmers.length})
+          </h3>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {[
+              ['all', '全部'],
+              ['pending', '待审核'],
+              ['approved', '已通过'],
+              ['rejected', '已驳回'],
+              ['unverified', '未认证'],
+            ].map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                className={`cmd tiny ${filter === k ? 'pressed' : ''}`}
+                onClick={() => onFilterChange(k)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div style={{ overflowX: 'auto' }}>
+          <table className="wb-table">
+            <thead>
+              <tr>
+                <th>用户/账号</th>
+                <th>手机号</th>
+                <th>所属村社</th>
+                <th>申报实名 / 证件</th>
+                <th>状态</th>
+                <th>审核人/备注</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.length ? (
+                filtered.map((f) => {
+                  const [cls, txt] = CERT_BADGE[f.certStatus] || ['info', f.certStatus];
+                  return (
+                    <tr key={f.id}>
+                      <td>
+                        <b>{f.name}</b>
+                        <div className="muted" style={{ fontSize: 10 }}>
+                          {f.id}
+                        </div>
+                      </td>
+                      <td>{f.maskedPhone}</td>
+                      <td>{f.villageName}</td>
+                      <td>
+                        {f.certRealName || '—'}
+                        <div className="muted" style={{ fontSize: 10 }}>
+                          {f.certIdMasked || '未提交证件'}
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`badge ${cls}`}>{txt}</span>
+                      </td>
+                      <td>
+                        {f.certReviewedBy || '—'}
+                        {f.certRejectReason && (
+                          <div className="muted" style={{ fontSize: 10, color: '#ff8a96' }}>
+                            {f.certRejectReason}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {f.certStatus === 'pending' && f.certRealName && f.certIdMasked ? (
+                          <>
+                            <button type="button" className="cmd tiny" onClick={() => void judgeFarmer(f.id, 'approved')}>
+                              通过
+                            </button>{' '}
+                            <button type="button" className="cmd tiny warn" onClick={() => void judgeFarmer(f.id, 'rejected')}>
+                              驳回
+                            </button>
+                          </>
+                        ) : f.certStatus === 'approved' ? (
+                          <button type="button" className="cmd tiny warn" onClick={() => void judgeFarmer(f.id, 'rejected')}>
+                            撤销/驳回
+                          </button>
+                        ) : f.certStatus === 'rejected' && f.certRealName && f.certIdMasked ? (
+                          <button type="button" className="cmd tiny" onClick={() => void judgeFarmer(f.id, 'approved')}>
+                            复核通过
+                          </button>
+                        ) : (
+                          <span className="muted small">待农户填报</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan={7} className="muted" style={{ textAlign: 'center', padding: 16 }}>
+                    暂无匹配农户账号
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </>
+  );
+}

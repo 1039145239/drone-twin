@@ -28,6 +28,10 @@ export function mountReactOverlay(container: HTMLElement | null) {
       const detail = (e as CustomEvent<{ id?: string | null; mode?: 'chase' | 'fpv' | null }>).detail;
       twinStore.setBCamMode(detail?.id ? (detail?.mode || 'chase') : null);
     });
+    window.addEventListener('twin:village-select', (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string; name?: string }>).detail;
+      if (detail) twinStore.setSelectedVillage(detail);
+    });
   }
 
   if (!rootInstance) {
