@@ -1,6 +1,6 @@
 # 云翼农飞 · 彭城坝低空物流调度数字孪生系统（Drone-Twin）
 
-基于 **Three.js + Node.js + MySQL 8.0** 构建的山地农业低空物流调度数字孪生平台，面向四川省阆中市彭城坝 `3.65 km²` 示范区，打通 **农户/飞手移动端（H5 + 微信小程序）** 与 **后台四岗协同工作台（A 数据分析 / B 装备作业 / C 调度撮合 / D 平台运营 + 超级管理员 RBAC 权限控制）** 的全链路实时闭环。
+基于 **React 19 + TypeScript + Vite + Three.js + Node.js + MySQL 8.0** 构建的山地农业低空物流调度数字孪生平台（当前版本 `v0.2.0`），面向四川省阆中市彭城坝 `3.65 km²` 示范区，打通 **农户/飞手移动端（H5 + 微信小程序）** 与 **后台四岗协同工作台（A 数据分析 / B 装备作业 / C 调度撮合 / D 平台运营 + 超级管理员 RBAC 权限控制）** 的全链路实时闭环。
 
 ---
 
@@ -9,10 +9,11 @@
 - **真实地形三维数字孪生**：基于 `z18` 卫星高清影像与 `z15` 高程地形分块构建（`public/tiles2/`），内置卫星拼缝自动色彩统一着色器与 `4×4` 无缝渲染。
 - **后台登录与模块级 RBAC 权限**：独立 `admin_user` / `admin_session` 体系，支持 `HttpOnly Cookie + Bearer` 双兼容鉴权、接口级 `401/403` 强拦截、超级管理员多选模块分配、倍速与全量实时数据表超管专属隔离。
 - **空域管控与安全飞行引擎**：
-  - D 岗支持在三维地图上**手绘任意形状多边形禁飞区**，支持改名、改半径、启停与删除。
+  - D 岗支持在三维地图上**手绘任意形状多边形禁飞区**，支持改名、改半径、启停、删除及 **MySQL `zone` 表持久化**。
   - **自动飞行自动绕飞**：基于可见图最短路径自动规划多航点绕飞，并在禁飞区变更时半空动态重规划；仅起降端点或母巢落入禁飞区时拦截。
   - **手动飞行入侵告警**：B 岗双摇杆手动接管进入禁飞区时触发顶部横幅、操控台红卡、FPV 越界标识与 `NFZ_INTRUSION` 告警。
-- **五约束智能撮合与计费结算**：覆盖作业半径、机型载荷、剩余电量、空域档期准入与经济毛利校验；打通 D2 批量核销与 D3 报表 CSV 导出。
+- **单端口同源架构与高低频 SSE 分离**：统一由 `server/index.js`（默认 `5180`）同源提供静态产物、REST API 与 SSE 实时流；`streamBus.js` 自动合成高频遥测帧与低频状态变更帧，兼顾 3D 流畅度与 React 面板渲染性能。
+- **五约束智能撮合与计费结算**：覆盖作业半径、机型载荷、剩余电量、空域档期准入与经济毛利校验；前后端与小程序共享 `shared/pricing.mjs` 统一定价规则，打通 D2 批量核销与 D3 报表 CSV 导出。
 - **双端协同（H5 `/miniapp` + 微信小程序 `miniprogram/`）**：独立用户与会话表，严格校验实名与挂账资质后下单、模拟支付、实时距离与 ETA 追踪，并支持飞手自主建档提审。
 
 ---
@@ -21,19 +22,27 @@
 
 ```text
 drone-twin/
-├── index.html                  # 后台四岗 3D 控制台与登录门户
-├── miniapp.html                # 农户/飞手端 H5（/miniapp）
-├── debug.html                  # 超管专属实时结构化数据监控表
-├── server.js                   # 前端静态资源与 /api/* 反向代理网关（默认 5180）
+├── index.html                  # 后台四岗 3D 控制台与登录门户入口（Vite 多页入口）
+├── miniapp.html                # 农户/飞手端 H5（/miniapp，Vite 多页入口）
+├── debug.html                  # 超管专属实时结构化数据监控表（Vite 多页入口）
+├── package.json                # 根目录工程脚本（dev/build/start/test/typecheck/check）
+├── vite.config.mjs             # Vite 8 多页构建与 React 插件配置（输出至 dist/）
+├── tsconfig.json               # TypeScript 严格模式配置（允许与 Three.js JS 混合编译）
+├── server.js                   # 兼容入口（转发至 server/index.js 单端口 5180 服务）
 ├── .env                        # 本地数据库与端口环境变量参考
 ├── AGENTS.md                   # 本地运行规范（禁止默认拉起内网穿透）
+├── shared/
+│   └── pricing.mjs             # 前后端与小程序共用统一定价与分账规则
 ├── db/
-│   ├── schema_v2.sql           # 核心业务表结构（vertiport/drone/order/task/settlement...）
-│   ├── seed_v2.sql             # 彭城坝基准点位、配置与规则数据
+│   ├── schema_v2.sql           # 核心业务表结构（25 张表与 12 架无人机全量对齐）
+│   ├── seed_v2.sql             # 彭城坝基准点位、12 架无人机、演示账号与规则数据
 │   └── config.sql              # 系统颜色、阈值与展示配置
 ├── server/
-│   ├── index.js                # 后端 HTTP/SSE API 主服务与 RBAC 鉴权路由（默认 5181）
-│   ├── sim.js                  # 无人机状态机仿真、五约束撮合、自动绕飞与禁飞区告警引擎
+│   ├── index.js                # 单端口 HTTP/SSE API 与静态/dist 统一服务入口（默认 5180）
+│   ├── middleware/             # 鉴权守卫（auth.js）与 HTTP 工具（http_utils.js）
+│   ├── routes/                 # 分域路由（auth / sim_ops / orders / miniapp / stream）
+│   ├── sim.js                  # 仿真门面导出层（聚合 server/sim/ 五个内聚模块）
+│   ├── sim/                    # state / pathfinding / dispatch_engine / physics_loop / persistence
 │   ├── admin_auth.js           # 后台账号、scrypt 密码与模块 RBAC 权限管理
 │   ├── miniapp_users.js        # 小程序用户、地块与实名认证审核模块
 │   ├── miniapp_payments.js     # 小程序支付与退款处理
@@ -41,21 +50,33 @@ drone-twin/
 │   ├── analytics.js            # A 岗成本模型、经营盈利与设备健康画像
 │   ├── dispatch_policy.js      # 预约时段、每周排班与准入校验规则
 │   ├── order_fulfillment.js    # 拆单合运与履约状态汇总
-│   ├── order_pricing.js        # 订单报价与架次收益分摊
+│   ├── order_pricing.js        # 订单报价与架次收益分摊（对齐 shared/pricing.mjs）
 │   ├── order_reporting.js      # 财务报表口径计算
 │   ├── db.js                   # MySQL 8 连接池与事务封装
 │   ├── test-db.js              # 数据库连通性自检脚本
-│   └── package.json            # 后端依赖清单（mysql2 ^3.26.0）
+│   └── package.json            # 后端依赖清单（mysql2）
 ├── src/
-│   ├── main.js                 # Three.js 场景入口、登录引导、手绘禁飞区与 3D 绕飞渲染
-│   ├── streamBus.js            # 跨标签页 BroadcastChannel + EventSource 实时流客户端
+│   ├── main.js                 # Three.js 场景入口、React 挂载引导与 3D 航线/无人机联动
+│   ├── streamBus.js            # 高低频 SSE 客户端与 Snapshot 合成总线
+│   ├── react/                  # 3D 桌面控制台 React 19 + TS 组件层
+│   │   ├── App.tsx             # 根应用与多区域 Portal 分发
+│   │   ├── mountReact.tsx      # Three.js 与 React 间 CustomEvent 桥接挂载
+│   │   ├── api/adminApi.ts     # 后台强类型 API 客户端
+│   │   ├── store/twinStore.ts  # 单一订阅状态仓（useSyncExternalStore）
+│   │   └── components/         # AuthGate、弹窗、RoleA/B/C/D 控制台及 SVG 图表组件
+│   ├── types/                  # TypeScript 契约类型定义（twin.ts、legacyModules.d.ts）
+│   ├── styles/                 # 桌面控制台与 /miniapp 抽离样式（tokens/layout/panels/modals/miniapp）
+│   ├── miniapp/                # H5 小程序模块化脚本（auth/main/orders/pilot/state/trackMap）
 │   ├── geo/                    # 地形分块、拼缝色彩统一、高程剖面与屋顶识别
 │   ├── scene/                  # 3D 机队、航网、村标、建筑、植被与大棚渲染
-│   └── ui/                     # 四岗控制台与鉴权（authAdmin.js/panels.js/roleA.js/roleD.js/farmerAudit.js）
+│   └── ui/                     # 3D 控制器与桥接层（cameraController/nfzController/panels/authAdmin）
+├── tests/                      # Node 原生 node:test 自动化回归测试套件（8 套件 24 用例）
+├── scripts/                    # 一键启动与更新检查脚本（start-all.ps1 / update.ps1）
 ├── miniprogram/                # 微信小程序原生工程（可直接导入微信开发者工具）
 ├── public/                     # 三维模型（.glb）、Three.js 与本地离线瓦片（tiles/、tiles2/）
 └── docs/
-    └── 系统标准操作规程-SOP.md # 平台各岗位标准操作规程（SOP）
+    ├── 系统标准操作规程-SOP.md # 平台各岗位标准操作规程（SOP）
+    └── 架构重构实施文档.md     # Phase 0–3 重构路线图与完成状态记录
 ```
 
 ---
@@ -65,7 +86,8 @@ drone-twin/
 | 组件 | 推荐版本 | 说明 |
 |---|---|---|
 | **操作系统** | Windows 10/11 或 Linux (Ubuntu 22.04+) | 前端浏览器需支持 WebGL2 |
-| **Node.js** | `v20+` / 推荐 `v24.9.0` | 后端仅依赖 `mysql2`；前端原生 ES Modules，**无需构建打包** |
+| **Node.js** | `v20+` / 推荐 `v24.9.0` | 支持原生 `node:test` 与 `--check` |
+| **前端工程** | Vite 8 + React 19 + TypeScript | 桌面端控制台通过 `npm run build` 打包至 `dist/` |
 | **MySQL** | `8.0.28+` | 需启用 `JSON` 字段与 `utf8mb4` 字符集 |
 | **浏览器** | Chrome / Edge 最新版 | 推荐分辨率 `≥ 1366×768` |
 
@@ -101,16 +123,20 @@ mysql -h 127.0.0.1 -P 3306 -u drone -pdrone123 drone_twin < db/config.sql
 
 ---
 
-### 步骤 2：配置环境变量与安装后端依赖
+### 步骤 2：安装依赖、构建前端与检查配置
 
-1. **安装后端依赖**（仅 `server/` 目录需要安装 `mysql2`）：
+1. **安装根目录前端构建依赖与后端依赖**：
 
 ```bash
-cd server
-npm install --omit=dev
+# 根目录：安装 Vite / React / TypeScript 并生成 dist/ 生产包
+npm install
+npm run build
+
+# 服务端：安装 mysql2
+cd server && npm install --omit=dev
 ```
 
-2. **检查环境变量**（参考根目录 `.env`；Node 启动时可通过系统环境变量覆盖）：
+2. **检查环境变量**（参考根目录 `.env`；`server/db.js` 会自动兜底加载，也可通过系统环境变量覆盖）：
 
 | 变量名 | 默认值 | 说明 |
 |---|---|---|
@@ -119,8 +145,8 @@ npm install --omit=dev
 | `DB_USER` | `drone` | MySQL 用户名 |
 | `DB_PASSWORD` | `drone123` | MySQL 密码 |
 | `DB_NAME` | `drone_twin` | 数据库名称 |
-| `API_PORT` | `5181` | 后端 API 与 SSE 实时流监听端口 |
-| `PORT` / `WEB_PORT` | `5180` | 前端静态网关（`server.js`）监听端口 |
+| `PORT` / `WEB_PORT` | `5180` | **统一同源单端口服务**（`server/index.js` 同时承载 `dist/` 静态资源、REST API 与 SSE） |
+| `API_PORT` | `5180` | 历史兼容环境变量（未显式分离时与 `PORT` 同端口） |
 
 3. **验证数据库连通性**：
 
@@ -134,65 +160,52 @@ node server/test-db.js
 
 ### 步骤 3：启动本地前后端服务
 
-> 请遵守 [AGENTS.md](file:///c:/npm/drone-twin/AGENTS.md) 规范：日常部署仅启动本地 MySQL（`3306`）、后端（`5181`）与前端（`5180`），**不要默认启动内网穿透或公网隧道**。
+> 请遵守 [AGENTS.md](file:///c:/npm/drone-twin/AGENTS.md) 规范：日常部署仅启动本地 MySQL（`3306`）与单端口统一服务（`5180`），**不要默认启动内网穿透或公网隧道**。
 
-#### 方式 A：命令行分别启动（通用 Windows / Linux）
+#### 方式 A：命令行启动（通用 Windows / Linux）
 
-1. **启动后端调度与接口服务（端口 `5181`）**：
+1. **生产 / 演示单端口启动（默认监听 `5180`）**：
 ```powershell
-# Windows PowerShell 示例
-Set-Location c:\npm\drone-twin\server
-C:\npm\tools\node-v24.9.0-win-x64\node.exe index.js
+# 在项目根目录执行
+npm start
+# 或直接运行 node server/index.js
 ```
 启动成功标志：
 ```text
 [api] MySQL 8.0.28 已连接
 [sim] 载入 10 个起降点 / 12 架无人机
-[api] http://127.0.0.1:5181
-[api] 实时流 http://127.0.0.1:5181/api/stream
+[api] http://127.0.0.1:5180
+[api] 实时流 http://127.0.0.1:5180/api/stream
 ```
 
-2. **启动前端静态与反向代理网关（端口 `5180`）**：
+2. **前端 React/TS 开发调试（可选，热更新）**：
 ```powershell
-Set-Location c:\npm\drone-twin
-C:\npm\tools\node-v24.9.0-win-x64\node.exe server.js
-```
-启动成功标志：
-```text
-[drone-twin] running at http://127.0.0.1:5180
+# 先启动 npm start 占住 5180 后端，再启动 Vite dev server（自动代理 /api 到 5180）
+npm run dev
 ```
 
-#### 方式 B：Windows 一键脚本（需核对脚本盘符路径）
-- 仓库提供 [启动数据库.bat](file:///c:/npm/drone-twin/启动数据库.bat)、[启动大屏.bat](file:///c:/npm/drone-twin/启动大屏.bat) 与 [scripts/start-all.ps1](file:///c:/npm/drone-twin/scripts/start-all.ps1)。
-- **注意**：使用前请先检查 `scripts/start-all.ps1` 中的 `$Root`、`$Node`、`$Mysqld`、`my.ini` 路径是否与当前部署盘符（如 `C:\npm\` vs `D:\DSH\`）一致。
+#### 方式 B：Windows 一键脚本
+- 仓库提供 [启动数据库.bat](file:///c:/npm/drone-twin/启动数据库.bat)、[启动大屏.bat](file:///c:/npm/drone-twin/启动大屏.bat) 与 [scripts/start-all.ps1](file:///c:/npm/drone-twin/scripts/start-all.ps1)（已支持按 `$PSScriptRoot` 自动探测本地工具目录）。
 
 #### 方式 C：生产环境进程守护与 Nginx 反向代理（Linux 推荐）
 
-1. **使用 PM2 托管进程**：
+1. **使用 PM2 托管统一单端口进程**：
 ```bash
-pm2 start server/index.js --name drone-api --cwd /opt/drone-twin/server
-pm2 start server.js --name drone-web --cwd /opt/drone-twin
+pm2 start server/index.js --name drone-twin --cwd /opt/drone-twin
 pm2 save
 ```
 
 2. **Nginx 反向代理配置示例**（如需 HTTPS 域名对外提供服务）：
-> 注意：`/api/stream` 与 `/api/miniapp/stream` 为 Server-Sent Events（SSE）长连接，必须关闭 `proxy_buffering`，并保证前端与 `/api` 同域以携带 `HttpOnly` 登录 Cookie。
+> 注意：`/api/stream` 与 `/api/miniapp/stream` 为 Server-Sent Events（SSE）长连接，必须关闭 `proxy_buffering`。当前为单端口同源架构，全部流量统一转发至 `127.0.0.1:5180` 即可。
 
 ```nginx
 server {
     listen 80;
     server_name your-domain.example.com;
 
-    # 前端静态文件与默认入口
-    location / {
-        proxy_pass http://127.0.0.1:5180;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-    }
-
-    # SSE 实时遥测流直连后端，关闭缓冲
+    # SSE 实时遥测流，关闭缓冲
     location ~ ^/api/(miniapp/)?stream$ {
-        proxy_pass http://127.0.0.1:5181;
+        proxy_pass http://127.0.0.1:5180;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
@@ -201,9 +214,9 @@ server {
         proxy_read_timeout 3600s;
     }
 
-    # 其他业务 API 转发后端
-    location /api/ {
-        proxy_pass http://127.0.0.1:5181;
+    # 静态产物（dist/）与全部业务 API 同源转发
+    location / {
+        proxy_pass http://127.0.0.1:5180;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
     }
@@ -216,7 +229,7 @@ server {
 
 1. 使用微信开发者工具导入 [miniprogram/](file:///c:/npm/drone-twin/miniprogram/project.config.json) 目录。
 2. 在 [miniprogram/app.js](file:///c:/npm/drone-twin/miniprogram/app.js) 与 [miniprogram/utils/api.js](file:///c:/npm/drone-twin/miniprogram/utils/api.js) 中核对接口地址 `apiBase`：
-   - 本地开发联调：`http://127.0.0.1:5181/api`（需在开发者工具「详情 → 本地设置」勾选 *不校验合法域名*）。
+   - 本地开发联调：`http://127.0.0.1:5180/api`（需在开发者工具「详情 → 本地设置」勾选 *不校验合法域名*）。
    - 线上真机预览：配置为已备案 HTTPS 域名 `https://your-domain.example.com/api`，并在微信小程序后台配置 `request` 合法域名。
 
 ---
@@ -224,7 +237,7 @@ server {
 ## 五、部署验收与初始账号
 
 ### 5.1 接口与页面验收清单
-1. **健康检查**：`GET http://127.0.0.1:5181/api/health` 返回 `{"ok":true,...}`。
+1. **健康检查**：`GET http://127.0.0.1:5180/api/health` 返回 `{"ok":true,...}`。
 2. **未登录拦截验证**：
    - 未登录访问 `GET http://127.0.0.1:5180/api/snapshot` 应返回 `401`。
    - 打开 `http://127.0.0.1:5180/` 应首先看到独立登录页 `#auth-gate`，不会泄露后台业务面板与实时数据。
@@ -255,19 +268,19 @@ server {
 
 ## 六、常用运维命令与故障排查
 
-### 6.1 运维操作
-- **查看前端/后端 JS 语法**：
+### 6.1 运维与验证命令
+- **全仓语法 + TypeScript 类型检查 / 构建 / 回归测试**：
   ```powershell
-  node --check server/index.js
-  node --check server/sim.js
-  node --check src/main.js
+  npm run check   # JS 语法检查 + tsc --noEmit
+  npm run build   # Vite 生产构建到 dist/
+  npm test        # 8 套件 24 条自动化测试
   ```
 - **日志与健康状态**：
   - 后端定时自动清理 3 天前的 `telemetry_1s` 历史遥测（每小时执行一次）。
   - 导出每日运营/结算对账单：D 岗 `③ D3 日报与对账` 内直接下载 UTF-8 BOM CSV。
 
 ### 6.2 常见问题
-- **页面提示 `API 未启动（127.0.0.1:5181）`**：检查 `server/index.js` 是否已启动以及 MySQL `3306` 是否在线。
-- **跨端口访问时 Cookie 登录失效**：请通过同域地址访问（`http://127.0.0.1:5180/` 不要混用 `localhost:5180` 与 `127.0.0.1:5181`），Cookie 按主机名绑定。
+- **页面提示 `API 未启动` 或请求失败**：检查统一单端口服务 `server/index.js`（`5180`）及 MySQL `3306` 是否在线。
+- **修改 React/TS 代码后页面未变化**：生产服务默认托管 `dist/`，修改前端后请重新运行 `npm run build`（或调试时运行 `npm run dev`）。
 - **三维底图未显示**：检查 `public/tiles2/`、`public/vendor/three/` 是否完整存在，并确认使用支持 WebGL2 的浏览器访问。
-- **详细业务与岗位操作**：请参阅 [docs/系统标准操作规程-SOP.md](file:///c:/npm/drone-twin/docs/系统标准操作规程-SOP.md)。
+- **详细业务与岗位操作**：请参阅 [docs/系统标准操作规程-SOP.md](file:///c:/npm/drone-twin/docs/系统标准操作规程-SOP.md) 与 [docs/架构重构实施文档.md](file:///c:/npm/drone-twin/docs/架构重构实施文档.md)。
