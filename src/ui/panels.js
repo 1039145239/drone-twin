@@ -24,7 +24,7 @@ import {
   sendCmd,
   getActiveBDrone,
 } from './panelState.js';
-import { renderC } from './roleC.js';
+import { twinStore } from '../react/mountReact.tsx';
 import {
   renderB,
   updateBTelemetryInPlace,
@@ -44,6 +44,9 @@ export function mountPanels(root, authUser = null) {
   const left = $('#panel-left', root);
   const right = $('#panel-right', root);
   const bottom = $('#panel-bottom', root);
+  const legacyLeft = $('#legacy-panel-left', root) || left;
+  const legacyRight = $('#legacy-panel-right', root) || right;
+  const legacyBottom = $('#legacy-panel-bottom', root) || bottom;
   const boardA = $('#board-a', root);
   const boardD = $('#board-d', root);
   const roleA = createRoleAController({ state, refreshAExtras, scheduleSave, resetCost, drawAll });
@@ -60,20 +63,25 @@ export function mountPanels(root, authUser = null) {
     try {
       const is2DBoard = state.role === 'A' || state.role === 'D';
       bottom.style.display = is2DBoard ? 'none' : 'flex';
+      if (state.role === 'C') {
+        legacyLeft.innerHTML = '';
+        legacyRight.innerHTML = '';
+        legacyBottom.innerHTML = '';
+        return;
+      }
       // 输入表单焦点、虚拟摇杆拖拽/操控中、A/D宽屏工作台或刚点按时，不重建 DOM，避免丢失焦点或打断交互
       const activeTag = document.activeElement?.tagName;
       const inForm = (activeTag === 'INPUT' || activeTag === 'SELECT') && root.contains(document.activeElement);
       const wbOpen = Boolean(document.querySelector('.wb-modal.open'));
       const isAView = state.role === 'A';
       const isDView = state.role === 'D';
-      const isCForm = state.role === 'C' && state.cLiveFormOpen;
       const activeB = state.role === 'B' ? getActiveBDrone() : null;
       const isBManualDom = state.role === 'B' && !!state.manualId && activeB?.id === state.manualId;
       const isBJoyBusy = state.role === 'B' && (state.manualJoyDragging || isManualKeysActive() || isBManualDom);
 
-      if (fromSnapshot && (inForm || wbOpen || isAView || isDView || isCForm || isBJoyBusy || Date.now() < state.uiLockUntil)) {
-        if (state.role === 'B' && right.querySelector('[data-b-tel]')) {
-          updateBTelemetryInPlace(right, Date.now() >= state.uiLockUntil ? left : null);
+      if (fromSnapshot && (inForm || wbOpen || isAView || isDView || isBJoyBusy || Date.now() < state.uiLockUntil)) {
+        if (state.role === 'B' && legacyRight.querySelector('[data-b-tel]')) {
+          updateBTelemetryInPlace(legacyRight, Date.now() >= state.uiLockUntil ? legacyLeft : null);
         }
         if (!is2DBoard) renderBottom();
         return;
@@ -83,10 +91,8 @@ export function mountPanels(root, authUser = null) {
       const rScroll = right.scrollTop;
       if (state.role === 'A') {
         roleA.renderBoard(boardA);
-      } else if (state.role === 'C') {
-        renderC(left, right);
       } else if (state.role === 'B') {
-        renderB(left, right);
+        renderB(legacyLeft, legacyRight);
       } else {
         roleD.renderBoard(boardD);
       }
@@ -99,26 +105,10 @@ export function mountPanels(root, authUser = null) {
   }
 
   function renderBottom() {
-    if (!bottom) return;
-    bottom.innerHTML = '';
+    if (!legacyBottom) return;
+    legacyBottom.innerHTML = '';
     const snap = state.snapshot || {};
-    if (state.role === 'C') {
-      const mm = snap.matchMetrics || { lastElapsedMs: 1, avgElapsedMs: 1 };
-      const stats = [
-        ['在飞架次', snap.moving ?? 0],
-        ['已派单', snap.dispatched ?? 0],
-        ['已完成', snap.completed ?? 0],
-        ['撮合耗时', `${mm.lastElapsedMs} ms`],
-        ['订单数', state.orders.length],
-      ];
-      for (const [k, v] of stats) {
-        const cell = el('div', 'bstat');
-        cell.append(el('b', '', String(v)));
-        cell.append(el('span', '', k));
-        bottom.append(cell);
-      }
-      return;
-    }
+    if (state.role === 'C') return;
 
     if (state.role === 'A') {
       if (!state.cost || !state.cost.param) return;
@@ -126,22 +116,22 @@ export function mountPanels(root, authUser = null) {
       const cell = el('div', 'bstat');
       cell.append(el('b', c.margin >= 0 ? 'ok' : 'bad', fmt(c.margin, 1)));
       cell.append(el('span', '', '单次盈亏(元)'));
-      bottom.append(cell);
+      legacyBottom.append(cell);
 
       const cell2 = el('div', 'bstat');
       cell2.append(el('b', '', fmt(c.breakeven)));
       cell2.append(el('span', '', '保本架次'));
-      bottom.append(cell2);
+      legacyBottom.append(cell2);
 
       const status = el('div', 'save-state');
       const map = { idle: '参数未改动', saving: '保存中…', saved: '已写入数据库', error: '保存失败，检查后端' };
       status.textContent = map[getSaveState()] || '';
-      status.classList.toggle('bad', saveState === 'error');
-      bottom.append(status);
+      status.classList.toggle('bad', getSaveState() === 'error');
+      legacyBottom.append(status);
 
       const btn = el('button', 'cmd inline', '还原基线');
       btn.addEventListener('click', resetCost);
-      bottom.append(btn);
+      legacyBottom.append(btn);
       return;
     }
 
@@ -168,11 +158,11 @@ export function mountPanels(root, authUser = null) {
       mkBtn('切换航线', 'reroute');
       mkBtn('故障复位', 'reset');
       mkBtn('紧急停止', 'estop', 'danger');
-      bottom.append(bar);
+      legacyBottom.append(bar);
 
       const tag = el('div', 'ctrl-tag');
       tag.textContent = active.id + ' · ' + (KIND_STATUS[active.status] || active.status);
-      bottom.append(tag);
+      legacyBottom.append(tag);
       return;
     }
 
@@ -185,7 +175,7 @@ export function mountPanels(root, authUser = null) {
       const cell = el('div', 'bstat');
       cell.append(el('b', '', String(v)));
       cell.append(el('span', '', k));
-      bottom.append(cell);
+      legacyBottom.append(cell);
     }
   }
 
@@ -213,6 +203,8 @@ export function mountPanels(root, authUser = null) {
       state.cfg = cfgRes.config || null;
       state.ports = (vpRes.vertiports || []).filter((p) => p.role !== 'standby');
       state.fleetSize = Number(cfgRes.config?.['fleet.size'] || 4);
+      twinStore.setOrders(state.orders);
+      twinStore.setPorts(state.ports);
       await Promise.all([
         canRole('D') ? refreshReport() : Promise.resolve(),
         canRole('A') ? refreshAExtras() : Promise.resolve(),

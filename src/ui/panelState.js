@@ -79,7 +79,10 @@ export async function refreshAExtras() {
 export async function refreshOrders() {
   try {
     const r = await fetch('/api/orders?limit=25', { cache: 'no-store' });
-    if (r.ok) state.orders = (await r.json()).orders || [];
+    if (r.ok) {
+      state.orders = (await r.json()).orders || [];
+      twinStore.setOrders(state.orders);
+    }
   } catch (e) {
     /* ignore */
   }
@@ -131,6 +134,7 @@ export async function reloadCost() {
   ]);
   if (!cost.ok || !analytics.ok) throw new Error('成本结果读取失败');
   [state.cost, state.analytics] = await Promise.all([cost.json(), analytics.json()]);
+  window.dispatchEvent(new CustomEvent('twin:refresh-open-match'));
   await Promise.all([refreshCostViewHook?.(), refreshOpenMatchHook?.()]);
 }
 

@@ -6,6 +6,7 @@ import { PasswordModal } from './components/PasswordModal';
 import { RbacModal } from './components/RbacModal';
 import { DroneDetailModal } from './components/DroneDetailModal';
 import { GlobalBPopup } from './components/GlobalBPopup';
+import { RoleCView } from './components/RoleCView';
 
 interface BoundaryState {
   hasError: boolean;
@@ -68,6 +69,7 @@ export function App() {
     <ReactErrorBoundary>
       <BridgeStatus />
       <UserBar />
+      <RoleCView />
       <GlobalBPopup />
       <DroneDetailModal />
       <PasswordModal />

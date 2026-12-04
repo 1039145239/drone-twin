@@ -179,8 +179,52 @@ export interface AlertItem {
 export interface ConflictItem {
   a: string;
   b: string;
+  dist?: number;
+  dv?: number;
   hDist?: number;
   vDist?: number;
+}
+
+export interface PortItem {
+  id: string;
+  name: string;
+  lon?: number;
+  lat?: number;
+  role?: string;
+}
+
+export interface MatchGateResult {
+  ok: boolean;
+  detail?: string;
+}
+
+export interface MatchCandidate {
+  drone: string;
+  reject?: string;
+  is_aged?: boolean;
+  dist_m?: number;
+  battery?: number;
+  unit_cost?: number;
+  est_margin?: number;
+  score: number;
+  gates?: Record<string, MatchGateResult>;
+}
+
+export interface OrderMatchPending {
+  order: {
+    id: string;
+    from_port: string;
+    to_port: string;
+    weight_kg: number;
+  };
+  candidates: MatchCandidate[];
+}
+
+export interface WeatherLandBatch {
+  batchNo: string;
+  done: number;
+  total: number;
+  remainSec: number;
 }
 
 export interface TwinSnapshot {
@@ -206,10 +250,10 @@ export interface TwinSnapshot {
   weatherMeltdown?: {
     active: boolean;
     reason?: string;
-    landBatches?: Array<{ done: number; total: number; remainSec: number }>;
+    landBatches?: WeatherLandBatch[];
   };
   noflyZones: NoFlyZone[];
-  alerts: AlertItem[];
+  alerts: Array<AlertItem & { level?: string }>;
   matchMetrics?: {
     lastElapsedMs: number;
     avgElapsedMs: number;

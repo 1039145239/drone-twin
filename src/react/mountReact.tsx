@@ -20,6 +20,14 @@ export function mountReactOverlay(container: HTMLElement | null) {
       const detail = (e as CustomEvent<{ role?: AdminRole }>).detail;
       if (detail?.role) twinStore.setRole(detail.role);
     });
+    window.addEventListener('twin:follow-changed', (e: Event) => {
+      const detail = (e as CustomEvent<{ mode?: 'chase' | 'fpv' | null }>).detail;
+      twinStore.setBCamMode(detail?.mode ?? null);
+    });
+    window.addEventListener('twin:follow', (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string | null; mode?: 'chase' | 'fpv' | null }>).detail;
+      twinStore.setBCamMode(detail?.id ? (detail?.mode || 'chase') : null);
+    });
   }
 
   if (!rootInstance) {

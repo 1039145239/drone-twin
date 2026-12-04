@@ -1,12 +1,15 @@
 import { useSyncExternalStore } from 'react';
-import type { AdminRole, AdminUser, TwinSnapshot } from '../../types/twin';
+import type { AdminRole, AdminUser, OrderItem, PortItem, TwinSnapshot } from '../../types/twin';
 
 export interface TwinStoreState {
   authUser: AdminUser | null;
   authGateOpen: boolean;
   role: AdminRole;
   snapshot: TwinSnapshot | null;
+  orders: OrderItem[];
+  ports: PortItem[];
   selectedDroneId: string | null;
+  bCamMode: 'chase' | 'fpv' | null;
   detailDroneId: string | null;
   passwordModalOpen: boolean;
   rbacModalOpen: boolean;
@@ -19,7 +22,10 @@ let state: TwinStoreState = {
   authGateOpen: false,
   role: 'C',
   snapshot: null,
+  orders: [],
+  ports: [],
   selectedDroneId: null,
+  bCamMode: null,
   detailDroneId: null,
   passwordModalOpen: false,
   rbacModalOpen: false,
@@ -77,10 +83,40 @@ export const twinStore = {
     emit();
   },
 
+  setOrders(orders: OrderItem[]) {
+    state = { ...state, orders };
+    emit();
+  },
+
+  setPorts(ports: PortItem[]) {
+    state = { ...state, ports };
+    emit();
+  },
+
   setSelectedDroneId(selectedDroneId: string | null) {
     if (state.selectedDroneId === selectedDroneId) return;
     state = { ...state, selectedDroneId };
     emit();
+  },
+
+  setBCamMode(bCamMode: 'chase' | 'fpv' | null) {
+    if (state.bCamMode === bCamMode) return;
+    state = { ...state, bCamMode };
+    emit();
+  },
+
+  pickDrone(droneId: string | null) {
+    if (!droneId || (state.selectedDroneId === droneId && state.bCamMode === 'chase')) {
+      state = { ...state, selectedDroneId: null, bCamMode: null };
+      emit();
+      window.dispatchEvent(new CustomEvent('twin:select', { detail: { id: null } }));
+      window.dispatchEvent(new CustomEvent('twin:follow', { detail: { id: null } }));
+      return;
+    }
+    state = { ...state, selectedDroneId: droneId, bCamMode: 'chase' };
+    emit();
+    window.dispatchEvent(new CustomEvent('twin:select', { detail: { id: droneId, fly: true } }));
+    window.dispatchEvent(new CustomEvent('twin:follow', { detail: { id: droneId, mode: 'chase' } }));
   },
 
   openDroneDetailModal(droneId: string) {

@@ -56,9 +56,18 @@
         <button class="role-tab" data-role="B">B 装备作业</button>
         <button class="role-tab" data-role="D">D 平台运营</button>
       </div>
-      <aside class="panel panel-left" id="panel-left"></aside>
-      <aside class="panel panel-right" id="panel-right"></aside>
-      <div class="panel panel-bottom" id="panel-bottom"></div>
+      <aside class="panel panel-left" id="panel-left">
+        <div id="react-panel-left" style="display:contents"></div>
+        <div id="legacy-panel-left" style="display:contents"></div>
+      </aside>
+      <aside class="panel panel-right" id="panel-right">
+        <div id="react-panel-right" style="display:contents"></div>
+        <div id="legacy-panel-right" style="display:contents"></div>
+      </aside>
+      <div class="panel panel-bottom" id="panel-bottom">
+        <div id="react-panel-bottom" style="display:contents"></div>
+        <div id="legacy-panel-bottom" style="display:contents"></div>
+      </div>
       <section class="board-a" id="board-a"></section>
       <section class="board-d" id="board-d"></section>
     </div>
