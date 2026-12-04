@@ -1,0 +1,78 @@
+const { describe, it, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { pool } = require('../server/db');
+const sim = require('../server/sim');
+const { state } = require('../server/sim/state');
+const pathfinding = require('../server/sim/pathfinding');
+const persistence = require('../server/sim/persistence');
+
+const EXPECTED_EXPORTS = [
+  'start', 'snapshot', 'state', 'setTimeScale', 'setConfirmMode', 'refreshDispatchCostModel',
+  'confirmOrder', 'addManualOrder', 'releaseOrderHold', 'cancelOrder', 'markPaymentSucceeded',
+  'scoreForOrder', 'dispatchManual', 'confirmByB', 'switchToAuto', 'createSplitOrder',
+  'injectFault', 'setWeatherMeltdown', 'createDroneProfile', 'updateProfile', 'judgeProfile',
+  'getPilotDevices', 'manageZone', 'getLedger', 'droneCommand', 'manualControl',
+  'injectConflict', 'resolveConflict', 'redispatch', 'injectAbort',
+  'planSafePath', 'segmentHitsActiveNoFly', 'pointInActiveNoFly',
+];
+
+const originalZones = state.noflyZones.map((z) => ({ ...z }));
+
+describe('Sim Modular Architecture & Facade Compatibility', () => {
+  after(async () => {
+    state.noflyZones = originalZones;
+    await pool.end();
+  });
+
+  it('preserves all 33 expected facade exports and shares the single state container', () => {
+    assert.deepEqual(Object.keys(sim).sort(), [...EXPECTED_EXPORTS].sort());
+    assert.strictEqual(sim.state, state);
+    assert.strictEqual(sim.planSafePath, pathfinding.planSafePath);
+    assert.strictEqual(sim.snapshot, persistence.snapshot);
+  });
+
+  it('supports manageZone add/toggle/update/remove and leg trajectory math without DB side effects', () => {
+    state.noflyZones = [];
+    const added = sim.manageZone('add', {
+      name: 'Test Polygon Zone',
+      polygon: [
+        { lon: 106.009, lat: 31.471 },
+        { lon: 106.011, lat: 31.471 },
+        { lon: 106.011, lat: 31.473 },
+      ],
+    });
+    assert.equal(added.ok, true);
+    assert.equal(added.zone.shape, 'polygon');
+    assert.equal(state.noflyZones.length, 1);
+
+    const toggled = sim.manageZone('toggle', { id: added.zone.id });
+    assert.equal(toggled.zone.active, false);
+
+    const updated = sim.manageZone('update', { id: added.zone.id, name: 'Renamed Zone' });
+    assert.equal(updated.zone.name, 'Renamed Zone');
+
+    const removed = sim.manageZone('remove', { id: added.zone.id });
+    assert.equal(removed.ok, true);
+    assert.equal(state.noflyZones.length, 0);
+
+    const drone = { lon: 106.005, lat: 31.472, alt: 0, speedCur: 0 };
+    pathfinding.setupLeg(drone, { lon: 106.005, lat: 31.472 }, { lon: 106.015, lat: 31.472 }, 20);
+    assert.ok(drone.legM > 800);
+    const mid = pathfinding.legPoint(drone, 0.5);
+    assert.ok(mid.lon > 106.005 && mid.lon < 106.015);
+    assert.ok(pathfinding.legAlt(drone, 0.5) >= 20);
+  });
+
+  it('builds a valid snapshot object matching downstream Three.js / API contract', () => {
+    const snap = sim.snapshot();
+    assert.equal(typeof snap.ts, 'number');
+    assert.equal(typeof snap.timeScale, 'number');
+    assert.equal(typeof snap.cruiseMps, 'number');
+    assert.ok(Array.isArray(snap.drones));
+    assert.ok(Array.isArray(snap.orders));
+    assert.ok(Array.isArray(snap.noflyZones));
+    assert.ok(Array.isArray(snap.alerts));
+    assert.ok(snap.orderStats && typeof snap.orderStats.total === 'number');
+    assert.ok(snap.matchMetrics && typeof snap.matchMetrics.avgElapsedMs === 'number');
+  });
+});

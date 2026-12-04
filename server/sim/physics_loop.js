@@ -1,0 +1,999 @@
+const { query, transaction } = require('../db');
+const {
+  state,
+  CRUISE_MPS,
+  BATTERY_PER_M,
+  CHARGE_PCT_PER_S,
+  CONFLICT_H,
+  CONFLICT_V,
+  pushAlert,
+  logEvent,
+  dispatchConflict,
+} = require('./state');
+const {
+  haversine,
+  bearing,
+  pointInActiveNoFly,
+  smoothstep01,
+  slewAngleDeg,
+  clearManualNfzState,
+  setupLeg,
+  legPoint,
+  legAlt,
+  nextWaypointsForTakeoff,
+} = require('./pathfinding');
+const {
+  flagConfirmationTimeout,
+  flagDeliveryTimeout,
+  redispatch,
+  updatePendingControl,
+} = require('./dispatch_engine');
+
+async function recordDelivery(d, order) {
+  if (!d.taskId || d._recordingArrival || (d._arrivalRetryAt || 0) > Date.now()) return;
+  const taskId = d.taskId;
+  if (d._arrival?.taskId !== taskId) d._arrival = { taskId, at: new Date() };
+  const arrivedAt = d._arrival.at;
+  d._recordingArrival = true;
+  try {
+    const updated = await query(
+      `UPDATE task t JOIN delivery_order o ON o.id=t.order_id
+       SET t.actual_arrive=?, t.status='arrived', o.status='delivered'
+       WHERE t.id=? AND o.id=? AND o.status IN ('assigned','in_flight')`,
+      [arrivedAt, taskId, order.id]
+    );
+    if (!updated.affectedRows) {
+      const [saved] = await query(
+        "SELECT t.actual_arrive FROM task t JOIN delivery_order o ON o.id=t.order_id WHERE t.id=? AND o.id=? AND o.status='delivered'",
+        [taskId, order.id]
+      );
+      if (!saved?.actual_arrive) throw new Error('订单或任务已变更');
+    }
+    flagDeliveryTimeout(order, arrivedAt.getTime());
+    order.status = 'delivered';
+    if (d.taskId === taskId && d.phase === 'enroute') {
+      d.phase = 'delivering';
+      d.stage = 'working';
+      d.timer = 6;
+    }
+    logEvent('landing', 1, d.id, { phase: 'delivered', orderId: order.id }, taskId);
+    delete d._arrival;
+    delete d._arrivalRetryAt;
+  } catch (e) {
+    d._arrivalRetryAt = Date.now() + 1000;
+    console.warn('[delivery] 送达写入失败:', order.id, e.message);
+  } finally {
+    delete d._recordingArrival;
+  }
+}
+
+// ---------------- 单个机体的推进 ----------------
+function addMileage(d, fromLat, fromLon) {
+  const travelled = haversine(fromLat, fromLon, d.lat, d.lon);
+  if (travelled <= 0) return;
+  d.mileageSince ??= new Date().toISOString();
+  d.cumDistM += travelled;
+}
+
+function step(d, dt) {
+  const ts = state.timeScale || 1;
+  const scaled = dt * ts;
+
+  switch (d.phase) {
+    case 'manual': {
+      // 手动手感使用实时 1x 物理速度 + 指数平滑加减速阻尼，松杆平稳悬停
+      const stale = Date.now() - (d.lastCmd || 0) > 450;
+      const tgtFwd = stale ? 0 : (d.manTargetFwd ?? d.speedCmd ?? 0);
+      const tgtLat = stale ? 0 : (d.manTargetLat ?? 0);
+      const tgtClb = stale ? 0 : (d.manTargetClimb ?? d.climbCmd ?? 0);
+      const tgtYaw = stale ? 0 : (d.manTargetYaw ?? 0);
+
+      const alpha = 1 - Math.exp(-8.5 * dt);
+      d.manFwd = (d.manFwd || 0) + (tgtFwd - (d.manFwd || 0)) * alpha;
+      d.manLat = (d.manLat || 0) + (tgtLat - (d.manLat || 0)) * alpha;
+      d.manClimb = (d.manClimb || 0) + (tgtClb - (d.manClimb || 0)) * alpha;
+      d.manYawRate = (d.manYawRate || 0) + (tgtYaw - (d.manYawRate || 0)) * alpha;
+
+      if (Math.abs(d.manFwd) < 0.02 && tgtFwd === 0) d.manFwd = 0;
+      if (Math.abs(d.manLat) < 0.02 && tgtLat === 0) d.manLat = 0;
+      if (Math.abs(d.manClimb) < 0.02 && tgtClb === 0) d.manClimb = 0;
+      if (Math.abs(d.manYawRate) < 0.1 && tgtYaw === 0) d.manYawRate = 0;
+
+      if (d.manYawRate) {
+        d.heading = (((d.heading + d.manYawRate * dt) % 360) + 360) % 360;
+      }
+
+      const rad = (d.heading * Math.PI) / 180;
+      const northM = (d.manFwd * Math.cos(rad) - d.manLat * Math.sin(rad)) * dt;
+      const eastM = (d.manFwd * Math.sin(rad) + d.manLat * Math.cos(rad)) * dt;
+      const { lat, lon } = d;
+      d.lat += northM / 110574;
+      d.lon += eastM / (111320 * Math.cos((d.lat * Math.PI) / 180));
+
+      const stepM = Math.hypot(northM, eastM);
+      const climbStepM = Math.abs(d.manClimb * dt);
+      addMileage(d, lat, lon);
+      d.alt = Math.max(0, Math.min(150, d.alt + d.manClimb * dt));
+      d.speedCur = Math.hypot(d.manFwd, d.manLat);
+      d.vz = d.manClimb;
+      d.accelNorm = Math.max(-1, Math.min(1, d.manFwd / 12));
+      d.bankNorm = Math.max(-1, Math.min(1, d.manLat / 10));
+      d.battery = Math.max(0, d.battery - (stepM + climbStepM * 0.4) * BATTERY_PER_M);
+      const hitZone = pointInActiveNoFly(d.lat, d.lon);
+      d.offRoute = !!hitZone;
+      d.nfzZone = hitZone ? { id: hitZone.id, name: hitZone.name } : null;
+      if (hitZone) {
+        if (d._lastManualNfzId !== hitZone.id) {
+          d._lastManualNfzId = hitZone.id;
+          pushAlert(
+            'critical',
+            'NFZ_INTRUSION',
+            `手动飞行闯入禁飞区：${d.id}`,
+            `已进入「${hitZone.name}」(${hitZone.id})，请立即操纵驶离禁飞空域！`,
+            d.id,
+            d.orderId || null,
+            true
+          );
+        }
+      } else if (d._lastManualNfzId) {
+        d._lastManualNfzId = null;
+      }
+      if (d.alt <= 0.25 && tgtClb <= 0) {
+        d.alt = 0;
+      }
+      break;
+    }
+    case 'idle':
+    case 'awaiting_b':
+    case 'fault':
+      if (d.phase === 'idle' || d.phase === 'awaiting_b') {
+        d.lon = d.home.lon;
+        d.lat = d.home.lat;
+        d.alt = 0;
+      }
+      if (d.phase === 'fault') {
+        d.alt = Math.max(0, d.alt - 25 * scaled);
+      }
+      d.speedCur = 0;
+      d.simSpeedCur = 0;
+      d.vz = 0;
+      d.accelNorm = 0;
+      d.bankNorm = 0;
+      d.offRoute = false;
+      break;
+
+    case 'loading':
+      d.timer -= scaled;
+      d.speedCur = (d.speedCur || 0) * Math.exp(-8 * scaled);
+      d.simSpeedCur = (d.simSpeedCur || 0) * Math.exp(-8 * scaled);
+      d.accelNorm = 0;
+      d.bankNorm = 0;
+      if (d.alt > 12) {
+        const nextAlt = d.alt + (12 - d.alt) * Math.min(1, scaled * 4);
+        d.vz = (nextAlt - d.alt) / Math.max(dt, 0.02);
+        d.alt = nextAlt;
+      } else {
+        d.vz = 0;
+      }
+      if (d.timer <= 0) {
+        d.phase = 'takeoff';
+        d.takeoffAlt0 = d.alt || 0;
+        d.takeoffAlt1 = 30;
+        d.takeoffDur = d.stage === 'to_dest' && d.takeoffAlt0 > 4 ? 2.6 : 4.5;
+        d.timer = d.takeoffDur;
+      }
+      break;
+
+    case 'takeoff': {
+      if (d.timer > 0) d.timer -= scaled;
+      const dur = d.takeoffDur || 4.5;
+      const u = Math.max(0, Math.min(1, 1 - Math.max(0, d.timer) / dur));
+      const alt0 = d.takeoffAlt0 ?? 0;
+      const alt1 = d.takeoffAlt1 ?? 30;
+      const nextAlt = alt0 + (alt1 - alt0) * smoothstep01(u);
+      d.vz = (nextAlt - d.alt) / Math.max(dt, 0.02);
+      d.alt = nextAlt;
+
+      const plan = nextWaypointsForTakeoff(d);
+      if (plan) {
+        const tgtBrg = bearing(d.lat, d.lon, plan.to.lat, plan.to.lon);
+        // 起飞升空过 20% 后平稳转向目标航向
+        if (u > 0.2) {
+          d.heading = slewAngleDeg(d.heading, tgtBrg, 195 * scaled);
+        }
+      }
+      // 起飞后段自然前倾准备平飞，避免速度突跳
+      const creep = u > 0.65 ? ((u - 0.65) / 0.35) * 4.5 : 0;
+      d.simSpeedCur = creep;
+      d.speedCur = creep * ts;
+      d.accelNorm = u > 0.55 ? 0.55 : 0;
+      d.bankNorm = 0;
+
+      if (d.timer <= 0) {
+        if (!plan) { d.phase = 'idle'; d.stage = null; d.speedCur = 0; d.simSpeedCur = 0; break; }
+        d.stage = plan.mode;
+        d.fromId = plan.fromId;
+        d.toId = plan.toId;
+        d.payloadLoaded = plan.payloadLoaded;
+        setupLeg(d, plan.from, plan.to, plan.mode === 'to_pickup' ? 17 : 20);
+        d.phase = 'enroute';
+        if (plan.order && plan.order.status !== 'in_flight') {
+          plan.order.status = 'in_flight';
+          query("UPDATE delivery_order SET status='in_flight' WHERE id=? AND status='assigned'", [plan.order.id]).catch(() => {});
+        }
+      }
+      break;
+    }
+
+    case 'enroute':
+    case 'returning': {
+      if (d.phase === 'enroute' && d.stage === 'to_dest' && d.prog >= 1) {
+        const order = state.orders.find((o) => o.id === d.orderId);
+        if (order) void recordDelivery(d, order);
+        break;
+      }
+      if (d.paused) {
+        d.speedCur = (d.speedCur || 0) * Math.exp(-8 * dt);
+        d.simSpeedCur = (d.simSpeedCur || 0) * Math.exp(-8 * dt);
+        d.vz = 0;
+        d.accelNorm = 0;
+        d.bankNorm = 0;
+        break;
+      }
+      if ((d.nfzVersion || 0) !== (state.nfzVersion || 0) && d.to) {
+        setupLeg(d, { lon: d.lon, lat: d.lat }, d.to, d.altEnd ?? 20, { allowStartInside: true, preserveAlt: true });
+        if (d.detourActive) {
+          pushAlert('info', 'NFZ_REROUTE', `${d.id} 自动避让重规划航线`, `检测到空域变更，已切换 ${d.waypoints.length} 点绕飞路径`, d.id, d.orderId || null, false);
+        }
+      }
+      const legM = Math.max(1, d.legM || 1);
+      const distDone = d.prog * legM;
+      const distRem = Math.max(0, (1 - d.prog) * legM);
+      const accelDist = Math.min(legM * 0.25, 110);
+      const brakeDist = Math.min(legM * 0.28, 130);
+      const fAcc = distDone < accelDist ? 0.24 + 0.76 * smoothstep01(distDone / Math.max(1, accelDist)) : 1;
+      const fBrk = distRem < brakeDist ? 0.16 + 0.84 * smoothstep01(distRem / Math.max(1, brakeDist)) : 1;
+      const targetSimSpeed = CRUISE_MPS * Math.min(fAcc, fBrk);
+      const prevSimSpeed = d.simSpeedCur || 0;
+      const curSimSpeed = prevSimSpeed + (targetSimSpeed - prevSimSpeed) * Math.min(1, scaled * 6.5);
+      d.simSpeedCur = curSimSpeed;
+      d.speedCur = curSimSpeed * ts;
+      d.accelNorm = Math.max(-1, Math.min(1, ((targetSimSpeed - prevSimSpeed) / CRUISE_MPS) * 2.4 + (fBrk < 0.96 ? -(1 - fBrk) * 0.9 : fAcc < 0.96 ? (1 - fAcc) * 0.65 : 0)));
+      d.bankNorm = 0;
+
+      const stepM = curSimSpeed * scaled;
+      const frac = legM > 1 ? stepM / legM : 1;
+      d.prog = Math.min(1, d.prog + frac);
+      d.battery = Math.max(0, d.battery - stepM * BATTERY_PER_M);
+
+      const pt = legPoint(d, d.prog);
+      const lookProg = Math.min(1, d.prog + Math.min(0.035, 22 / legM));
+      const lookPt = legPoint(d, lookProg);
+      if (lookProg > d.prog + 1e-5) {
+        const tgtBrg = bearing(pt.lat, pt.lon, lookPt.lat, lookPt.lon);
+        d.heading = slewAngleDeg(d.heading, tgtBrg, 220 * scaled);
+      }
+      const { lat, lon } = d;
+      d.lon = pt.lon;
+      d.lat = pt.lat;
+      addMileage(d, lat, lon);
+      const nextAlt = legAlt(d, d.prog);
+      d.vz = (nextAlt - d.alt) / Math.max(dt, 0.02);
+      d.alt = nextAlt;
+      const autoHitZone = pointInActiveNoFly(d.lat, d.lon);
+      d.offRoute = !!autoHitZone;
+      d.nfzZone = autoHitZone ? { id: autoHitZone.id, name: autoHitZone.name } : null;
+
+      // 低电量自动返航：留不够回程电量就放弃当前任务
+      if (d.phase === 'enroute') {
+        const home = d.home;
+        const distHome = haversine(d.lat, d.lon, home.lat, home.lon);
+        const need = distHome * BATTERY_PER_M * 1.25 + 5;
+        if (d.battery < need) {
+          d.toId = home.id;
+          setupLeg(d, { lon: d.lon, lat: d.lat }, home, 22);
+          d.phase = 'returning';
+          d.stage = 'returning';
+          // 弃单：订单退回池子并挂起，等人工改派
+          if (d.orderId) {
+            const o = state.orders.find((x) => x.id === d.orderId);
+            if (o) {
+              o.status = 'pending';
+              o.hold = true;
+              o.aborted = true;
+              o.reason = '低电量弃单';
+              query("UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('assigned','in_flight')", [o.id]).catch(() => {});
+            }
+          }
+          logEvent('low_battery', 2, d.id, {
+            battery: Math.round(d.battery),
+            need: Math.round(need),
+            aborted: d.orderId,
+          });
+        }
+      }
+
+      if (d.prog >= 1) {
+        if (d.phase === 'enroute' && d.stage === 'to_pickup') {
+          // 抵达起运点柔和降高装货，准备飞往终点
+          d.phase = 'loading';
+          d.stage = 'to_dest';
+          d.timer = 2.4;
+        } else if (d.phase === 'enroute') {
+          const order = state.orders.find((o) => o.id === d.orderId);
+          if (order) void recordDelivery(d, order);
+        } else {
+          d.phase = 'landing';
+          d.stage = null;
+          d.landingAlt0 = Math.max(4, d.alt);
+          d.landingDur = 4.2;
+          d.timer = d.landingDur;
+        }
+      }
+      break;
+    }
+
+    case 'delivering':
+      d.timer -= scaled;
+      d.speedCur = (d.speedCur || 0) * Math.exp(-7 * scaled);
+      d.accelNorm = 0;
+      {
+        const nextAlt = d.alt + (15 - d.alt) * Math.min(1, scaled * 3.5);
+        d.vz = (nextAlt - d.alt) / Math.max(dt, 0.02);
+        d.alt = nextAlt;
+      }
+      if (d.timer <= 0) {
+        const back = d.home;
+        d.toId = back.id;
+        d.payloadLoaded = false;
+        d.hatchLocked = true;
+        setupLeg(d, { lon: d.lon, lat: d.lat }, back, 22);
+        d.speedCur = 2.5;
+        d.phase = 'returning';
+        d.stage = 'returning';
+      }
+      break;
+
+    case 'landing': {
+      d.timer -= scaled;
+      d.speedCur = (d.speedCur || 0) * Math.exp(-7 * dt);
+      d.accelNorm = 0;
+      const dur = d.landingDur || Math.max(1, (d.landingAlt0 || d.alt) / 25);
+      const u = Math.max(0, Math.min(1, 1 - Math.max(0, d.timer) / dur));
+      const alt0 = d.landingAlt0 ?? d.alt;
+      const nextAlt = alt0 * (1 - smoothstep01(u));
+      d.vz = (nextAlt - d.alt) / Math.max(dt, 0.02);
+      d.alt = nextAlt;
+      if (d.timer <= 0) {
+        d.alt = 0;
+        d.vz = 0;
+        d.speedCur = 0;
+        d.battery = Math.max(5, d.battery - 2);
+        d.payloadLoaded = false;
+        d.hatchLocked = true;
+        if (d.landedAway) {
+          d.phase = 'landed';
+        } else {
+          d.phase = d.battery < 50 ? 'charging' : 'idle';
+        }
+        if (d.taskId) {
+          query('UPDATE task SET status=? WHERE id=?', ['done', d.taskId]).catch(() => {});
+          query('UPDATE drone SET total_flights = total_flights + 1, current_task_id = NULL WHERE id=?', [d.id]).catch(() => {});
+          const prof = state.profiles.get(d.id);
+          if (prof) {
+            prof.totalFlights = (prof.totalFlights || 0) + 1;
+            prof.batteryCycles = (prof.batteryCycles || 0) + 1;
+            query('UPDATE drone_profile SET battery_cycles=? WHERE drone_id=?', [prof.batteryCycles, d.id]).catch(() => {});
+          }
+          state.stats.completed++;
+        }
+        d.taskId = null;
+        d.orderId = null;
+        d.fromId = null;
+        d.toId = null;
+        d.from = null;
+        d.to = null;
+        d.dirty = true;
+      }
+      break;
+    }
+
+    case 'landed':
+      d.alt = 0;
+      d.speedCur = 0;
+      d.vz = 0;
+      d.accelNorm = 0;
+      break;
+
+    case 'hovering':
+      d.speedCur = 0;
+      d.vz = 0;
+      d.accelNorm = 0;
+      break;
+
+    case 'charging':
+      d.battery = Math.min(100, d.battery + CHARGE_PCT_PER_S * scaled);
+      d.lon = d.home.lon;
+      d.lat = d.home.lat;
+      d.alt = 0;
+      d.speedCur = 0;
+      d.vz = 0;
+      d.accelNorm = 0;
+      if (d.battery >= 100) d.phase = 'idle';
+      break;
+  }
+}
+
+function checkOperationalTimers(now) {
+  for (const o of state.orders) {
+    if (o.status === 'awaiting_b') flagConfirmationTimeout(o, now);
+    if (o.status === 'assigned' || o.status === 'in_flight') {
+      const drone = state.drones.get(o.assignedDrone);
+      const arrival = drone?.orderId === o.id && drone._arrival?.taskId === drone.taskId ? drone._arrival : null;
+      flagDeliveryTimeout(o, arrival?.at.getTime() ?? now);
+    }
+  }
+  if (state.weatherMeltdown.active && state.weatherMeltdown.landBatches.length) {
+    const elapsedSec = Math.max(0, (now - state.weatherMeltdown.startedAt) / 1000);
+    for (const b of state.weatherMeltdown.landBatches) {
+      b.done = Math.min(b.total, Math.floor(elapsedSec / 6) + (b.total > 0 ? 1 : 0));
+      b.remainSec = Math.max(0, (b.total - b.done) * 6);
+    }
+  }
+  if (!state._lastOrphanCheck || now - state._lastOrphanCheck >= 5000) {
+    state._lastOrphanCheck = now;
+    if (!state.weatherMeltdown.active) {
+      const busyPhases = new Set(['loading', 'takeoff', 'enroute', 'manual', 'awaiting_b', 'delivering']);
+      const activeOrderIds = new Set(
+        [...state.drones.values()]
+          .filter((d) => d.orderId && busyPhases.has(d.phase))
+          .map((d) => d.orderId)
+      );
+      for (const o of state.orders) {
+        if (activeOrderIds.has(o.id)) {
+          if (o._orphanSeenAt) delete o._orphanSeenAt;
+          continue;
+        }
+        if ((o.status === 'assigned' || o.status === 'in_flight') && !o.hold) {
+          if (!o._orphanSeenAt) {
+            o._orphanSeenAt = now;
+          } else if (now - o._orphanSeenAt >= 4000) {
+            delete o._orphanSeenAt;
+            for (const d of state.drones.values()) {
+              if (d.orderId === o.id) {
+                d.orderId = null;
+                d.taskId = null;
+                d.stage = null;
+              }
+            }
+            o.status = 'pending';
+            o.assignedDrone = null;
+            o.reason = '异常脱管·自动重排队';
+            query(
+              'UPDATE delivery_order SET status=? WHERE id=? AND status IN (?,?)',
+              ['pending', o.id, 'assigned', 'in_flight']
+            ).catch(() => {});
+            pushAlert('warn', 'ORPHAN_RECOVER', `订单 ${o.id} 脱管自愈`, '执飞机体异常停滞，已自动恢复为待派单状态', null, o.id);
+          }
+        }
+      }
+    }
+  }
+}
+
+// ---- 手动接管（带操控互斥锁 + 双摇杆连续矢量速度） ----
+function manualControl(droneId, cmd) {
+  const d = state.drones.get(droneId);
+  if (!d) throw new Error('机体不存在: ' + droneId);
+  if (d.phase === 'awaiting_b' || d._confirming || d._assigning) {
+    throw dispatchConflict('接单安检完成后才能手动操控');
+  }
+  const holder = cmd.holder || 'B-default';
+
+  const zeroManualTargets = () => {
+    d.speedCmd = 0;
+    d.climbCmd = 0;
+    d.manTargetFwd = 0;
+    d.manTargetLat = 0;
+    d.manTargetClimb = 0;
+    d.manTargetYaw = 0;
+    d.manFwd = 0;
+    d.manLat = 0;
+    d.manClimb = 0;
+    d.manYawRate = 0;
+    d.bankNorm = 0;
+  };
+
+  if (cmd.on === false) {
+    if (d.manualHolder && d.manualHolder !== holder && !cmd.force) {
+      throw new Error(`机体正由席位 ${d.manualHolder} 接管`);
+    }
+    d.manual = false;
+    d.manualHolder = null;
+    clearManualNfzState(d);
+    zeroManualTargets();
+
+    // 若交还前该机仍携带有未完结订单，自动无缝恢复该航段继续执飞
+    const activeOrder = d.orderId ? state.orders.find((o) => o.id === d.orderId) : null;
+    if (activeOrder && activeOrder.status !== 'delivered' && activeOrder.status !== 'cancelled') {
+      const targetPort = d.stage === 'to_pickup'
+        ? state.ports.get(activeOrder.from_port)
+        : state.ports.get(activeOrder.to_port);
+      if (targetPort) {
+        d.toId = targetPort.id;
+        setupLeg(d, { lon: d.lon, lat: d.lat }, targetPort, d.stage === 'to_pickup' ? 17 : 20);
+        d.phase = 'enroute';
+        if (activeOrder.status !== 'in_flight') {
+          activeOrder.status = 'in_flight';
+          query("UPDATE delivery_order SET status='in_flight' WHERE id=? AND status='assigned'", [activeOrder.id]).catch(() => {});
+        }
+        logEvent('takeoff', 1, d.id, { cmd: 'manual_release_resume', holder, order: activeOrder.id });
+        return { ok: true, manual: false, resumedOrder: activeOrder.id };
+      }
+    }
+
+    if (d.alt > 2 && d.stage === 'returning' && d.home) {
+      d.toId = d.home.id;
+      setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22);
+      d.phase = 'returning';
+    } else {
+      d.phase = d.alt > 2 ? 'hovering' : 'idle';
+    }
+    logEvent('takeoff', 1, d.id, { cmd: 'manual_release', holder });
+    return { ok: true, manual: false };
+  }
+
+  if (cmd.on === true) {
+    if (d.phase === 'charging' || d.phase === 'loading') throw new Error('该机正在充电或装货，不能接管');
+    if (d.phase === 'fault') throw new Error('该机处于故障状态，请先复位');
+    if (d.manual && d.manualHolder && d.manualHolder !== holder) {
+      throw new Error(`互斥锁保护：${d.id} 正由 ${d.manualHolder} 操控中`);
+    }
+    d.manual = true;
+    d.manualHolder = holder;
+    d.phase = 'manual';
+    zeroManualTargets();
+    d.lastCmd = Date.now();
+    logEvent('takeoff', 1, d.id, { cmd: 'manual_takeover', holder });
+    return { ok: true, manual: true, holder };
+  }
+
+  if (!d.manual) return { ok: false, note: '未接管' };
+  if (d.manualHolder && d.manualHolder !== holder) return { ok: false, note: '操控互斥锁占用' };
+  if (Number.isFinite(cmd.heading) && cmd.yawRate == null) {
+    d.heading = ((cmd.heading % 360) + 360) % 360;
+  }
+  const fwd = cmd.vz !== undefined ? Number(cmd.vz) : Number(cmd.speed || 0);
+  const lat = cmd.vx !== undefined ? Number(cmd.vx) : 0;
+  const clb = cmd.climb !== undefined ? Number(cmd.climb) : 0;
+  const yaw = cmd.yawRate !== undefined ? Number(cmd.yawRate) : 0;
+  d.manTargetFwd = Math.max(-10, Math.min(12, Number.isFinite(fwd) ? fwd : 0));
+  d.manTargetLat = Math.max(-10, Math.min(10, Number.isFinite(lat) ? lat : 0));
+  d.manTargetClimb = Math.max(-6, Math.min(6, Number.isFinite(clb) ? clb : 0));
+  d.manTargetYaw = Math.max(-120, Math.min(120, Number.isFinite(yaw) ? yaw : 0));
+  d.speedCmd = d.manTargetFwd;
+  d.climbCmd = d.manTargetClimb;
+  d.lastCmd = Date.now();
+  return { ok: true, manual: true };
+}
+
+// ---- 冲突检测：水平 < 50 m 且高度差 < 30 m ----
+const conflictSeen = new Map();
+
+function detectConflicts() {
+  const flying = [...state.drones.values()].filter((d) => d.alt > 5);
+  const list = [];
+  for (let i = 0; i < flying.length; i++) {
+    for (let j = i + 1; j < flying.length; j++) {
+      const a = flying[i];
+      const b = flying[j];
+      const dist = haversine(a.lat, a.lon, b.lat, b.lon);
+      const dv = Math.abs(a.alt - b.alt);
+      if (dist < CONFLICT_H && dv < CONFLICT_V) {
+        list.push({ a: a.id, b: b.id, dist: Math.round(dist), dv: Math.round(dv) });
+      }
+    }
+  }
+
+  for (const c of list) {
+    const key = [c.a, c.b].sort().join('|');
+    const last = conflictSeen.get(key) || 0;
+    if (Date.now() - last > 30000) {
+      conflictSeen.set(key, Date.now());
+      logEvent('conflict', 3, c.a, { other: c.b, dist: c.dist });
+    }
+  }
+
+  state.conflicts = list;
+  return list;
+}
+
+// ---- 冲突处置：降高 / 侧向避让 / 悬停等待 ----
+function resolveConflict(aId, bId, action) {
+  const a = state.drones.get(aId);
+  const b = state.drones.get(bId);
+  if (!a || !b) throw new Error('机体不存在');
+
+  const low = a.alt <= b.alt ? a : b;
+
+  if (action === 'descend') {
+    low.alt = Math.max(8, low.alt - 40);
+    low.climbCmd = 0;
+    logEvent('reroute', 2, low.id, { action: 'descend', reason: 'conflict', with: low === a ? b.id : a.id });
+  } else if (action === 'avoid') {
+    const mover = (a.prog || 0) >= (b.prog || 0) ? a : b;
+    const rad = ((mover.heading || 0) * Math.PI) / 180;
+    const perp = rad + Math.PI / 2;
+    const m = 70;
+    mover.lat += (m * Math.cos(perp)) / 110574;
+    mover.lon += (m * Math.sin(perp)) / (111320 * Math.cos((mover.lat * Math.PI) / 180));
+    logEvent('reroute', 2, mover.id, { action: 'avoid', reason: 'conflict' });
+  } else if (action === 'hold') {
+    for (const d of [a, b]) {
+      d.speedCmd = 0;
+      d.climbCmd = 0;
+    }
+    logEvent('delay', 1, a.id, { action: 'hold', reason: 'conflict' });
+  } else {
+    throw new Error('未知处置动作: ' + action);
+  }
+
+  detectConflicts();
+  return { ok: true, action, conflicts: state.conflicts };
+}
+
+// ---- 演示用：把一架在飞的机电池打到 8%，触发低电量弃单 ----
+function injectAbort() {
+  const flying = [...state.drones.values()].filter((d) => d.phase === 'enroute');
+  if (!flying.length) throw new Error('当前没有在途的机，稍后再试');
+  const d = flying[0];
+  d.battery = 8;
+  return { ok: true, drone: d.id, order: d.orderId || null };
+}
+
+// ---- 演示用：注入一次近距离冲突（两架机悬停在同一片空域） ----
+function injectConflict() {
+  const ds = [...state.drones.values()].filter((d) => !['charging', 'loading', 'awaiting_b'].includes(d.phase)
+    && !d._assigning && !d._confirming);
+  if (ds.length < 2) throw new Error('可用机体不足两架');
+  const [a, b] = ds;
+  const base = state.ports.get('P04') || [...state.ports.values()][0];
+
+  for (const d of [a, b]) {
+    d.manual = true;
+    d.phase = 'manual';
+    d.speedCmd = 0;
+    d.climbCmd = 0;
+    d.lastCmd = Date.now();
+    d.alt = 60;
+  }
+  a.lon = base.lon;
+  a.lat = base.lat;
+  b.lon = base.lon + 0.00032; // ≈ 30 m 东
+  b.lat = base.lat + 0.00009; // ≈ 10 m 北
+  detectConflicts();
+  return { ok: true, pair: [a.id, b.id] };
+}
+
+// ---- 地面指令：返航 / 原地降落 ----
+async function droneCommand(droneId, cmd, opts = {}) {
+  const d = state.drones.get(droneId);
+  if (!d) throw new Error('机体不存在: ' + droneId);
+  if (d._assigning && cmd !== 'estop') throw new Error('机体正在接受调度');
+  if (d.phase === 'awaiting_b') {
+    if (cmd === 'land') return { ok: true, note: '已在地面' };
+    if (cmd !== 'return' && cmd !== 'estop') throw dispatchConflict('请先完成 B 岗安检');
+  }
+
+  if ((d.manual || d.phase === 'manual') && opts.source === 'C' && cmd !== 'estop') {
+    throw new Error(`互斥锁保护：${d.id} 正由 B岗驾驶中·锁定，平台无权抢控`);
+  }
+
+  const clearManualState = () => {
+    d.manual = false;
+    d.manualHolder = null;
+    clearManualNfzState(d);
+    d.speedCmd = 0;
+    d.climbCmd = 0;
+    d.manFwd = 0;
+    d.manLat = 0;
+    d.manClimb = 0;
+    d.manYawRate = 0;
+    d.manTargetFwd = 0;
+    d.manTargetLat = 0;
+    d.manTargetClimb = 0;
+    d.manTargetYaw = 0;
+    d.bankNorm = 0;
+  };
+
+  if (cmd === 'return') {
+    if (d.phase === 'idle' || d.phase === 'charging') {
+      return { ok: true, note: '已在机巢' };
+    }
+    const waitingForB = d.phase === 'awaiting_b';
+    clearManualState();
+    const orphanedId = d.orderId;
+    if (orphanedId) {
+      d.orderId = null;
+      d.taskId = null;
+      const o = state.orders.find((x) => x.id === orphanedId);
+      if (o && ['assigned', 'in_flight', 'awaiting_b'].includes(o.status)) {
+        o.status = 'pending';
+        o.hold = false;
+        o.assignedDrone = null;
+        o.reason = '返航撤单·重新排队';
+        query(
+          'UPDATE delivery_order SET status=?, dispatch_hold=0 WHERE id=? AND status <> ?',
+          ['pending', orphanedId, 'delivered']
+        ).catch(() => {});
+      }
+    }
+    if (waitingForB && d.alt <= 1) {
+      d.phase = 'idle';
+      d.stage = null;
+      return { ok: true, phase: 'idle', note: '已撤回待安检任务' };
+    }
+    d.toId = d.home.id;
+    setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22);
+    d.phase = 'returning';
+    d.landedAway = false;
+    logEvent('reroute', 1, d.id, { cmd: 'return' });
+    return { ok: true, phase: 'returning' };
+  }
+
+  if (cmd === 'land') {
+    if (d.phase === 'landing' || d.phase === 'landed' || d.alt <= 1) {
+      clearManualState();
+      if (d.alt <= 1) d.phase = 'idle';
+      return { ok: true, note: '已在地面' };
+    }
+    clearManualState();
+    d.phase = 'landing';
+    d.landingAlt0 = Math.max(2, d.alt);
+    d.landingDur = Math.max(1.5, d.alt / 18);
+    d.timer = d.landingDur;
+    d.landedAway = true;
+    logEvent('landing', 3, d.id, { cmd: 'emergency_land' });
+    return { ok: true, phase: 'landing' };
+  }
+
+  if (cmd === 'pause') {
+    d.paused = true;
+    d.speedCmd = 0;
+    logEvent('delay', 1, d.id, { cmd: 'pause' });
+    return { ok: true, phase: d.phase, note: '已暂停（空中悬停）' };
+  }
+
+  if (cmd === 'resume') {
+    d.paused = false;
+    logEvent('takeoff', 1, d.id, { cmd: 'resume' });
+    return { ok: true, phase: d.phase, note: '已恢复飞行' };
+  }
+
+  if (cmd === 'estop') {
+    const apart = d.alt;
+    const orphanedId = d.orderId;
+    if (orphanedId) {
+      d.orderId = null;
+      d.taskId = null;
+      const o = state.orders.find((x) => x.id === orphanedId);
+      if (o && ['assigned', 'in_flight', 'awaiting_b'].includes(o.status)) {
+        o.status = 'pending';
+        o.hold = false;
+        o.assignedDrone = null;
+        o.reason = '急停迫降·重新排队';
+        query(
+          'UPDATE delivery_order SET status=?, dispatch_hold=0 WHERE id=? AND status <> ?',
+          ['pending', orphanedId, 'delivered']
+        ).catch(() => {});
+      }
+    }
+    d.manual = false;
+    d.manualHolder = null;
+    clearManualNfzState(d);
+    d.paused = false;
+    d.phase = 'landing';
+    d.landingAlt0 = Math.max(2, apart);
+    d.landingDur = Math.max(1.2, apart / 20);
+    d.timer = d.landingDur;
+    d.landedAway = true;
+    logEvent('landing', 3, d.id, { cmd: 'emergency_stop' });
+    return { ok: true, phase: 'landing', note: '紧急停止：原地降落' };
+  }
+
+  if (cmd === 'reset') {
+    d.manual = false;
+    d.manualHolder = null;
+    clearManualNfzState(d);
+    d.paused = false;
+    d.landedAway = false;
+    d.speedCmd = 0;
+    d.climbCmd = 0;
+    d.alt = 0;
+    d.phase = 'idle';
+    d.stage = null;
+    d.payloadLoaded = false;
+    d.hatchLocked = true;
+    d.taskId = null;
+    d.orderId = null;
+    d.fromId = null;
+    d.toId = null;
+    d.from = null;
+    d.to = null;
+    await query('UPDATE drone SET status=?, current_task_id=NULL WHERE id=?', ['idle', d.id]).catch(() => {});
+    logEvent('takeoff', 1, d.id, { cmd: 'fault_reset' });
+    return { ok: true, phase: 'idle', note: '故障已复位，回到待命' };
+  }
+
+  if (cmd === 'reroute') {
+    const ports = [...state.ports.values()].filter((p) => p.role !== 'standby' && p.id !== d.toId);
+    const target = ports[Math.floor(Math.random() * ports.length)];
+    if (!target) throw new Error('无可切换航线');
+    d.from = { lon: d.lon, lat: d.lat };
+    d.to = { lon: target.lon, lat: target.lat };
+    d.toId = target.id;
+    d.legM = haversine(d.from.lat, d.from.lon, d.to.lat, d.to.lon);
+    d.prog = 0;
+    d.heading = bearing(d.from.lat, d.from.lon, d.to.lat, d.to.lon);
+    if (d.phase !== 'manual') d.phase = 'returning';
+    logEvent('reroute', 1, d.id, { cmd: 'switch_route', to: target.id });
+    return { ok: true, phase: d.phase, note: '航线已切换到 ' + target.id };
+  }
+
+  throw new Error('未知指令: ' + cmd);
+}
+
+// ---- 运力爽约：注入单机故障 + 3 秒内自动启用预备机体补派 ----
+async function injectFault(droneId) {
+  let d = droneId ? state.drones.get(droneId) : null;
+  if (droneId && !d) throw Object.assign(new Error('设备不存在'), { statusCode: 404 });
+  if (!d) {
+    d = [...state.drones.values()].find((x) => x.phase === 'enroute' || x.phase === 'loading' || x.phase === 'takeoff') ||
+        [...state.drones.values()][0];
+  }
+  if (!d) throw new Error('无可用测试机体');
+  if (d.phase === 'fault' || d._faulting) return { ok: true, faultDrone: d.id, alreadyFaulted: true };
+  const orphanedId = d.orderId;
+  const title = `机体 ${d.id} 突发故障离线`;
+  const detail = orphanedId ? `关联订单 ${orphanedId} 将在 3s 内自动从预备队列补派` : '已锁定为故障停运状态，等待维修复位';
+  d._faulting = true;
+  try {
+    await transaction(async (tx) => {
+      await tx("UPDATE drone SET status='fault', current_task_id=NULL WHERE id=?", [d.id]);
+      await tx('INSERT INTO event_log (ts,drone_id,task_id,kind,severity,payload) VALUES (?,?,?,?,?,?)', [
+        new Date(), d.id, d.taskId, 'drone_fault', 3, JSON.stringify({ title, detail, orderId: orphanedId }),
+      ]);
+    });
+  } finally {
+    delete d._faulting;
+  }
+  d.phase = 'fault';
+  d.manual = false;
+  d.manualHolder = null;
+  d.speedCmd = 0;
+  d.orderId = null;
+  d.taskId = null;
+  pushAlert('critical', 'DRONE_FAULT', title, detail, d.id, orphanedId, false);
+
+  if (orphanedId) {
+    const o = state.orders.find((x) => x.id === orphanedId);
+    if (o && ['assigned', 'in_flight', 'awaiting_b'].includes(o.status)) {
+      o.status = 'pending';
+      o.hold = true;
+      o.assignedDrone = null;
+      o.reason = '原机故障·自动补派中';
+      query(
+        'UPDATE delivery_order SET status=?, dispatch_hold=1 WHERE id=? AND status <> ?',
+        ['pending', orphanedId, 'delivered']
+      ).catch(() => {});
+      setTimeout(async () => {
+        try {
+          const r = await redispatch(orphanedId);
+          pushAlert('info', 'AUTO_RECOVER', `订单 ${orphanedId} 已在 2.2s 完成备选补派`, `由预备运力 ${r.drone} 自动接管航线继续执飞`, r.drone, orphanedId);
+        } catch (e) {
+          o.reason = '补派挂起·待运力空闲撮合';
+          if (o.status === 'pending') await updatePendingControl(o, { hold: false }).catch(() => {});
+          pushAlert('warn', 'AUTO_RECOVER_FAIL', `订单 ${orphanedId} 补派挂起`, e.message, null, orphanedId);
+        }
+      }, 2200);
+    }
+  }
+  return { ok: true, faultDrone: d.id, orphanedOrder: orphanedId || null };
+}
+
+// ---- 气象突变熔断：全场停飞返航 + 吊运转陆运 / 农飞顺延 ----
+async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时强对流预警') {
+  state.weatherMeltdown.active = !!active;
+  state.weatherMeltdown.reason = active ? reason : '';
+  if (!active) {
+    state.weatherMeltdown.landBatches = [];
+    for (const o of state.orders) {
+      if (o.status === 'weather_postponed') {
+        o.status = 'pending';
+        o.hold = o.confirmStatus !== 'confirmed';
+        o.reason = null;
+        await query(
+          'UPDATE delivery_order SET status=?, dispatch_hold=? WHERE id=? AND status <> ?',
+          ['pending', Number(o.hold), o.id, 'delivered']
+        ).catch(() => {});
+      }
+    }
+    pushAlert('info', 'WEATHER_CLEAR', '气象预警解除 · 恢复低空通航', '运力池已重新开放撮合派单');
+    return { ok: true, active: false };
+  }
+
+  state.weatherMeltdown.startedAt = Date.now();
+  let recalled = 0;
+  for (const d of state.drones.values()) {
+    if (d.phase === 'enroute' || d.phase === 'takeoff' || d.phase === 'loading' || d.phase === 'awaiting_b') {
+      if (d.alt > 2) {
+        d.toId = d.home.id;
+        setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22);
+        d.phase = 'returning';
+        d.stage = 'returning';
+      } else {
+        d.phase = 'idle';
+        d.stage = null;
+      }
+      d.orderId = null;
+      d.taskId = null;
+      recalled++;
+    }
+  }
+
+  const liftAffected = [];
+  const agriAffected = [];
+  for (const o of state.orders) {
+    if (['pending', 'assigned', 'in_flight', 'awaiting_b'].includes(o.status)) {
+      const svc = o.extra?.serviceType || 'lift';
+      o.assignedDrone = null;
+      if (svc === 'lift') {
+        o.status = 'land_transfer';
+        o.landBatch = '班线01 · 立即转运';
+        liftAffected.push(o.id);
+        await query(
+          'UPDATE delivery_order SET status=? WHERE id=? AND status <> ?',
+          ['cancelled', o.id, 'delivered']
+        ).catch(() => {});
+      } else {
+        o.status = 'weather_postponed';
+        o.reason = '气象顺延·待复飞改期';
+        agriAffected.push(o.id);
+        await query(
+          'UPDATE delivery_order SET status=?, dispatch_hold=1 WHERE id=? AND status <> ?',
+          ['pending', o.id, 'delivered']
+        ).catch(() => {});
+      }
+      o.hold = true;
+    }
+  }
+  state.weatherMeltdown.totalAffected = liftAffected.length + agriAffected.length;
+  state.weatherMeltdown.landBatches = liftAffected.length
+    ? [{ batchNo: '村镇接驳班线 01', departText: '立即转运', total: liftAffected.length, done: 0, remainSec: liftAffected.length * 6, orders: liftAffected }]
+    : [];
+
+  pushAlert(
+    'critical',
+    'WEATHER_MELTDOWN',
+    '气象熔断 · 全部低空任务停飞',
+    `已安全召回 ${recalled} 架机；${liftAffected.length} 单吊运转为陆运接驳，${agriAffected.length} 单农飞自动顺延`,
+    null,
+    null
+  );
+  return { ok: true, active: true, recalled, liftAffected: liftAffected.length, agriAffected: agriAffected.length };
+}
+
+module.exports = {
+  recordDelivery,
+  addMileage,
+  step,
+  checkOperationalTimers,
+  manualControl,
+  detectConflicts,
+  resolveConflict,
+  injectAbort,
+  injectConflict,
+  droneCommand,
+  injectFault,
+  setWeatherMeltdown,
+};

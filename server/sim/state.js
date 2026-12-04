@@ -1,0 +1,113 @@
+const { query } = require('../db');
+
+const CRUISE_MPS = 11;          // 拟真巡航速度 11 m/s（约 39.6 km/h，符合 10~12 m/s 规范）
+const DEFAULT_TIME_SCALE = 1;   // 默认 1x 拟真现实速度
+const AUTO_GEN_ORDERS = false;  // 关闭自动生成假订单，仅响应真实下单
+const BATTERY_PER_M = 100 / 9000; // 满电 9000 m 航程（15 min @10m/s）
+const CHARGE_PCT_PER_S = 1.5;   // 仿真充电：约 33 s 充满（真实 30 min，演示压缩）
+const DISPATCH_CONFIG_KEY = 'dispatch.confirmation';
+
+const REFRESH_MS = 3000;
+const DISPATCH_MS = 1200;
+const MAX_FLYING = 7;   // 同时在飞上限，留出预备运力
+const B_CONFIRM_MS = 15000;
+const B_MIN_HEALTH = 65;
+const NEW_ORDER_MS = 45000;
+const CONFLICT_H = 50;
+const CONFLICT_V = 30;
+
+const state = {
+  timeScale: DEFAULT_TIME_SCALE,
+  autoConfirmOrders: true,      // C 岗订单确认闸门：默认自动确认并撮合，可切手动确认
+  defaultDispatchMode: 'auto',  // 'auto' 自动飞行 | 'confirm_b' 派给 B 岗确认
+  dispatchCostModel: null,
+  ports: new Map(),
+  drones: new Map(),
+  profiles: new Map(),
+  reviewingDrones: new Set(),
+  orders: [],
+  events: [],
+  alerts: [],
+  routes: [],
+  noflyZones: [
+    { id: 'NFZ-01', name: '彭城坝高压线禁飞区', lon: 106.0126, lat: 31.4748, radiusM: 170, active: false },
+    { id: 'NFZ-02', name: '学校集市临时禁飞区', lon: 106.0085, lat: 31.4712, radiusM: 140, active: false },
+  ],
+  nfzVersion: 0,
+  weatherMeltdown: { active: false, startedAt: null, reason: '', totalAffected: 0, landBatches: [] },
+  loadedAt: 0,
+  lastTickAt: 0,
+  lastPersistAt: 0,
+  lastTelemetryAt: 0,
+  lastDispatch: 0,
+  lastOrderGen: 0,
+  stats: { dispatched: 0, completed: 0, lastElapsedMs: 0, totalMatchMs: 0, matchCount: 0 },
+};
+
+function rnd(a, b) { return a + Math.random() * (b - a); }
+function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+function setTimeScale(scale) {
+  const n = Number(scale);
+  if (![1, 2, 3].includes(n)) throw new Error('倍速仅支持 1x / 2x / 3x');
+  state.timeScale = n;
+  return { ok: true, timeScale: state.timeScale, cruiseMps: CRUISE_MPS };
+}
+
+function dispatchConflict(message) {
+  return Object.assign(new Error(message), { statusCode: 409 });
+}
+
+// ---- 事件：内存 + 落库（回放要用） ----
+function logEvent(kind, severity, droneId, payload, taskId = state.drones.get(droneId)?.taskId ?? null) {
+  const ev = { ts: new Date(), kind, severity, drone_id: droneId, task_id: taskId, payload };
+  state.events.unshift(ev);
+  if (state.events.length > 60) state.events.pop();
+  query(
+    'INSERT INTO event_log (ts,drone_id,task_id,kind,severity,payload) VALUES (?,?,?,?,?,?)',
+    [ev.ts, droneId, taskId, kind, severity, JSON.stringify(payload || {})]
+  ).catch(() => {});
+}
+
+function pushAlert(level, kind, title, detail, droneId = null, orderId = null, persistEvent = true) {
+  const item = {
+    id: 'ALT' + String(Date.now()).slice(-6) + Math.floor(Math.random() * 90 + 10),
+    ts: Date.now(),
+    level, // 'critical' | 'warn' | 'info'
+    kind,
+    title,
+    detail,
+    droneId,
+    orderId,
+  };
+  state.alerts.unshift(item);
+  if (state.alerts.length > 30) state.alerts.pop();
+  if (persistEvent) {
+    logEvent(kind.toLowerCase(), level === 'critical' ? 3 : level === 'warn' ? 2 : 1, droneId, { title, detail, orderId });
+  }
+  return item;
+}
+
+module.exports = {
+  CRUISE_MPS,
+  DEFAULT_TIME_SCALE,
+  AUTO_GEN_ORDERS,
+  BATTERY_PER_M,
+  CHARGE_PCT_PER_S,
+  DISPATCH_CONFIG_KEY,
+  REFRESH_MS,
+  DISPATCH_MS,
+  MAX_FLYING,
+  B_CONFIRM_MS,
+  B_MIN_HEALTH,
+  NEW_ORDER_MS,
+  CONFLICT_H,
+  CONFLICT_V,
+  state,
+  rnd,
+  pick,
+  setTimeScale,
+  dispatchConflict,
+  logEvent,
+  pushAlert,
+};
