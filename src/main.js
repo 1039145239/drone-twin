@@ -22,6 +22,13 @@ import { mountReactOverlay, twinStore } from './react/mountReact.tsx';
 const canvas = document.getElementById('scene');
 const loading = document.getElementById('loading');
 
+window.addEventListener('error', (event) => {
+  if (event.message) console.error('[desktop] runtime error', event.error ?? event.message);
+});
+window.addEventListener('unhandledrejection', (event) => {
+  console.error('[desktop] unhandled rejection', event.reason);
+});
+
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -656,7 +663,7 @@ conflictGeo.setDrawRange(0, 0);
 scene.add(conflictLines);
 let lastConflicts = [];
 
-renderer.setAnimationLoop(() => {
+function renderFrame() {
   const dt = Math.min(clock.getDelta(), 0.05);
   if (network) network.update(clock.elapsedTime);
 
@@ -703,7 +710,17 @@ renderer.setAnimationLoop(() => {
   if (typeof window.__d3dMirrorCb === 'function') {
     window.__d3dMirrorCb(renderer.domElement);
   }
+}
+
+canvas.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault();
+  renderer.setAnimationLoop(null);
 });
+canvas.addEventListener('webglcontextrestored', () => {
+  clock.getDelta();
+  renderer.setAnimationLoop(renderFrame);
+});
+renderer.setAnimationLoop(renderFrame);
 
 (async function bootstrap() {
   mountReactOverlay(document.getElementById('react-root'));

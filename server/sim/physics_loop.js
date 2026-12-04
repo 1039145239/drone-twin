@@ -1,4 +1,18 @@
 const { query, transaction } = require('../db');
+const { AppError } = require('../lib/errors');
+const { logger } = require('../lib/logger');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const log = logger.child({ module: 'flight-loop' });
+const pendingRecoveries = new Set();
+
+function drainPendingRecoveries() {
+  return Promise.all(pendingRecoveries);
+}
+
+function reportStateWriteFailure(err) {
+  log.warn({ err }, 'flight state write failed');
+}
 const {
   state,
   CRUISE_MPS,
@@ -61,7 +75,7 @@ async function recordDelivery(d, order) {
     delete d._arrivalRetryAt;
   } catch (e) {
     d._arrivalRetryAt = Date.now() + 1000;
-    console.warn('[delivery] 送达写入失败:', order.id, e.message);
+    log.warn({ err: e, orderId: order.id }, 'delivery write failed');
   } finally {
     delete d._recordingArrival;
   }
@@ -219,7 +233,7 @@ function step(d, dt) {
         d.phase = 'enroute';
         if (plan.order && plan.order.status !== 'in_flight') {
           plan.order.status = 'in_flight';
-          query("UPDATE delivery_order SET status='in_flight' WHERE id=? AND status='assigned'", [plan.order.id]).catch(() => {});
+          query("UPDATE delivery_order SET status='in_flight' WHERE id=? AND status='assigned'", [plan.order.id]).catch(reportStateWriteFailure);
         }
       }
       break;
@@ -302,7 +316,7 @@ function step(d, dt) {
               o.hold = true;
               o.aborted = true;
               o.reason = '低电量弃单';
-              query("UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('assigned','in_flight')", [o.id]).catch(() => {});
+              query("UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('assigned','in_flight')", [o.id]).catch(reportStateWriteFailure);
             }
           }
           logEvent('low_battery', 2, d.id, {
@@ -377,13 +391,13 @@ function step(d, dt) {
           d.phase = d.battery < 50 ? 'charging' : 'idle';
         }
         if (d.taskId) {
-          query('UPDATE task SET status=? WHERE id=?', ['done', d.taskId]).catch(() => {});
-          query('UPDATE drone SET total_flights = total_flights + 1, current_task_id = NULL WHERE id=?', [d.id]).catch(() => {});
+          query('UPDATE task SET status=? WHERE id=?', ['done', d.taskId]).catch(reportStateWriteFailure);
+          query('UPDATE drone SET total_flights = total_flights + 1, current_task_id = NULL WHERE id=?', [d.id]).catch(reportStateWriteFailure);
           const prof = state.profiles.get(d.id);
           if (prof) {
             prof.totalFlights = (prof.totalFlights || 0) + 1;
             prof.batteryCycles = (prof.batteryCycles || 0) + 1;
-            query('UPDATE drone_profile SET battery_cycles=? WHERE drone_id=?', [prof.batteryCycles, d.id]).catch(() => {});
+            query('UPDATE drone_profile SET battery_cycles=? WHERE drone_id=?', [prof.batteryCycles, d.id]).catch(reportStateWriteFailure);
           }
           state.stats.completed++;
         }
@@ -472,7 +486,7 @@ function checkOperationalTimers(now) {
             query(
               'UPDATE delivery_order SET status=? WHERE id=? AND status IN (?,?)',
               ['pending', o.id, 'assigned', 'in_flight']
-            ).catch(() => {});
+            ).catch(reportStateWriteFailure);
             pushAlert('warn', 'ORPHAN_RECOVER', `订单 ${o.id} 脱管自愈`, '执飞机体异常停滞，已自动恢复为待派单状态', null, o.id);
           }
         }
@@ -484,7 +498,7 @@ function checkOperationalTimers(now) {
 // ---- 手动接管（带操控互斥锁 + 双摇杆连续矢量速度） ----
 function manualControl(droneId, cmd) {
   const d = state.drones.get(droneId);
-  if (!d) throw new Error('机体不存在: ' + droneId);
+  if (!d) throw new AppError('机体不存在: ' + droneId, 404);
   if (d.phase === 'awaiting_b' || d._confirming || d._assigning) {
     throw dispatchConflict('接单安检完成后才能手动操控');
   }
@@ -506,7 +520,7 @@ function manualControl(droneId, cmd) {
 
   if (cmd.on === false) {
     if (d.manualHolder && d.manualHolder !== holder && !cmd.force) {
-      throw new Error(`机体正由席位 ${d.manualHolder} 接管`);
+      throw new AppError(`机体正由席位 ${d.manualHolder} 接管`, 409);
     }
     d.manual = false;
     d.manualHolder = null;
@@ -525,7 +539,7 @@ function manualControl(droneId, cmd) {
         d.phase = 'enroute';
         if (activeOrder.status !== 'in_flight') {
           activeOrder.status = 'in_flight';
-          query("UPDATE delivery_order SET status='in_flight' WHERE id=? AND status='assigned'", [activeOrder.id]).catch(() => {});
+          query("UPDATE delivery_order SET status='in_flight' WHERE id=? AND status='assigned'", [activeOrder.id]).catch(reportStateWriteFailure);
         }
         logEvent('takeoff', 1, d.id, { cmd: 'manual_release_resume', holder, order: activeOrder.id });
         return { ok: true, manual: false, resumedOrder: activeOrder.id };
@@ -544,10 +558,10 @@ function manualControl(droneId, cmd) {
   }
 
   if (cmd.on === true) {
-    if (d.phase === 'charging' || d.phase === 'loading') throw new Error('该机正在充电或装货，不能接管');
-    if (d.phase === 'fault') throw new Error('该机处于故障状态，请先复位');
+    if (d.phase === 'charging' || d.phase === 'loading') throw new AppError('该机正在充电或装货，不能接管', 409);
+    if (d.phase === 'fault') throw new AppError('该机处于故障状态，请先复位', 409);
     if (d.manual && d.manualHolder && d.manualHolder !== holder) {
-      throw new Error(`互斥锁保护：${d.id} 正由 ${d.manualHolder} 操控中`);
+      throw new AppError(`互斥锁保护：${d.id} 正由 ${d.manualHolder} 操控中`, 409);
     }
     d.manual = true;
     d.manualHolder = holder;
@@ -612,7 +626,7 @@ function detectConflicts() {
 function resolveConflict(aId, bId, action) {
   const a = state.drones.get(aId);
   const b = state.drones.get(bId);
-  if (!a || !b) throw new Error('机体不存在');
+  if (!a || !b) throw new AppError('机体不存在', 404);
 
   const low = a.alt <= b.alt ? a : b;
 
@@ -635,7 +649,7 @@ function resolveConflict(aId, bId, action) {
     }
     logEvent('delay', 1, a.id, { action: 'hold', reason: 'conflict' });
   } else {
-    throw new Error('未知处置动作: ' + action);
+    throw new AppError('未知处置动作: ' + action, 400);
   }
 
   detectConflicts();
@@ -645,7 +659,7 @@ function resolveConflict(aId, bId, action) {
 // ---- 演示用：把一架在飞的机电池打到 8%，触发低电量弃单 ----
 function injectAbort() {
   const flying = [...state.drones.values()].filter((d) => d.phase === 'enroute');
-  if (!flying.length) throw new Error('当前没有在途的机，稍后再试');
+  if (!flying.length) throw new AppError('当前没有在途的机，稍后再试', 409);
   const d = flying[0];
   d.battery = 8;
   return { ok: true, drone: d.id, order: d.orderId || null };
@@ -655,7 +669,7 @@ function injectAbort() {
 function injectConflict() {
   const ds = [...state.drones.values()].filter((d) => !['charging', 'loading', 'awaiting_b'].includes(d.phase)
     && !d._assigning && !d._confirming);
-  if (ds.length < 2) throw new Error('可用机体不足两架');
+  if (ds.length < 2) throw new AppError('可用机体不足两架', 409);
   const [a, b] = ds;
   const base = state.ports.get('P04') || [...state.ports.values()][0];
 
@@ -678,15 +692,15 @@ function injectConflict() {
 // ---- 地面指令：返航 / 原地降落 ----
 async function droneCommand(droneId, cmd, opts = {}) {
   const d = state.drones.get(droneId);
-  if (!d) throw new Error('机体不存在: ' + droneId);
-  if (d._assigning && cmd !== 'estop') throw new Error('机体正在接受调度');
+  if (!d) throw new AppError('机体不存在: ' + droneId, 404);
+  if (d._assigning && cmd !== 'estop') throw new AppError('机体正在接受调度', 409);
   if (d.phase === 'awaiting_b') {
     if (cmd === 'land') return { ok: true, note: '已在地面' };
     if (cmd !== 'return' && cmd !== 'estop') throw dispatchConflict('请先完成 B 岗安检');
   }
 
   if ((d.manual || d.phase === 'manual') && opts.source === 'C' && cmd !== 'estop') {
-    throw new Error(`互斥锁保护：${d.id} 正由 B岗驾驶中·锁定，平台无权抢控`);
+    throw new AppError(`互斥锁保护：${d.id} 正由 B岗驾驶中·锁定，平台无权抢控`, 409);
   }
 
   const clearManualState = () => {
@@ -725,7 +739,7 @@ async function droneCommand(droneId, cmd, opts = {}) {
         query(
           'UPDATE delivery_order SET status=?, dispatch_hold=0 WHERE id=? AND status <> ?',
           ['pending', orphanedId, 'delivered']
-        ).catch(() => {});
+        ).catch(reportStateWriteFailure);
       }
     }
     if (waitingForB && d.alt <= 1) {
@@ -785,7 +799,7 @@ async function droneCommand(droneId, cmd, opts = {}) {
         query(
           'UPDATE delivery_order SET status=?, dispatch_hold=0 WHERE id=? AND status <> ?',
           ['pending', orphanedId, 'delivered']
-        ).catch(() => {});
+        ).catch(reportStateWriteFailure);
       }
     }
     d.manual = false;
@@ -820,7 +834,7 @@ async function droneCommand(droneId, cmd, opts = {}) {
     d.toId = null;
     d.from = null;
     d.to = null;
-    await query('UPDATE drone SET status=?, current_task_id=NULL WHERE id=?', ['idle', d.id]).catch(() => {});
+    await query('UPDATE drone SET status=?, current_task_id=NULL WHERE id=?', ['idle', d.id]).catch(reportStateWriteFailure);
     logEvent('takeoff', 1, d.id, { cmd: 'fault_reset' });
     return { ok: true, phase: 'idle', note: '故障已复位，回到待命' };
   }
@@ -828,7 +842,7 @@ async function droneCommand(droneId, cmd, opts = {}) {
   if (cmd === 'reroute') {
     const ports = [...state.ports.values()].filter((p) => p.role !== 'standby' && p.id !== d.toId);
     const target = ports[Math.floor(Math.random() * ports.length)];
-    if (!target) throw new Error('无可切换航线');
+    if (!target) throw new AppError('无可切换航线', 409);
     d.from = { lon: d.lon, lat: d.lat };
     d.to = { lon: target.lon, lat: target.lat };
     d.toId = target.id;
@@ -840,7 +854,7 @@ async function droneCommand(droneId, cmd, opts = {}) {
     return { ok: true, phase: d.phase, note: '航线已切换到 ' + target.id };
   }
 
-  throw new Error('未知指令: ' + cmd);
+  throw new AppError('未知指令: ' + cmd, 400);
 }
 
 // ---- 运力爽约：注入单机故障 + 3 秒内自动启用预备机体补派 ----
@@ -851,7 +865,7 @@ async function injectFault(droneId) {
     d = [...state.drones.values()].find((x) => x.phase === 'enroute' || x.phase === 'loading' || x.phase === 'takeoff') ||
         [...state.drones.values()][0];
   }
-  if (!d) throw new Error('无可用测试机体');
+  if (!d) throw new AppError('无可用测试机体', 409);
   if (d.phase === 'fault' || d._faulting) return { ok: true, faultDrone: d.id, alreadyFaulted: true };
   const orphanedId = d.orderId;
   const title = `机体 ${d.id} 突发故障离线`;
@@ -885,17 +899,18 @@ async function injectFault(droneId) {
       query(
         'UPDATE delivery_order SET status=?, dispatch_hold=1 WHERE id=? AND status <> ?',
         ['pending', orphanedId, 'delivered']
-      ).catch(() => {});
-      setTimeout(async () => {
+      ).catch(reportStateWriteFailure);
+      const recovery = delay(2200).then(async () => {
         try {
           const r = await redispatch(orphanedId);
           pushAlert('info', 'AUTO_RECOVER', `订单 ${orphanedId} 已在 2.2s 完成备选补派`, `由预备运力 ${r.drone} 自动接管航线继续执飞`, r.drone, orphanedId);
         } catch (e) {
           o.reason = '补派挂起·待运力空闲撮合';
-          if (o.status === 'pending') await updatePendingControl(o, { hold: false }).catch(() => {});
+          if (o.status === 'pending') await updatePendingControl(o, { hold: false }).catch(reportStateWriteFailure);
           pushAlert('warn', 'AUTO_RECOVER_FAIL', `订单 ${orphanedId} 补派挂起`, e.message, null, orphanedId);
         }
-      }, 2200);
+      }).catch(reportStateWriteFailure).finally(() => pendingRecoveries.delete(recovery));
+      pendingRecoveries.add(recovery);
     }
   }
   return { ok: true, faultDrone: d.id, orphanedOrder: orphanedId || null };
@@ -915,7 +930,7 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
         await query(
           'UPDATE delivery_order SET status=?, dispatch_hold=? WHERE id=? AND status <> ?',
           ['pending', Number(o.hold), o.id, 'delivered']
-        ).catch(() => {});
+        ).catch(reportStateWriteFailure);
       }
     }
     pushAlert('info', 'WEATHER_CLEAR', '气象预警解除 · 恢复低空通航', '运力池已重新开放撮合派单');
@@ -954,7 +969,7 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
         await query(
           'UPDATE delivery_order SET status=? WHERE id=? AND status <> ?',
           ['cancelled', o.id, 'delivered']
-        ).catch(() => {});
+        ).catch(reportStateWriteFailure);
       } else {
         o.status = 'weather_postponed';
         o.reason = '气象顺延·待复飞改期';
@@ -962,7 +977,7 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
         await query(
           'UPDATE delivery_order SET status=?, dispatch_hold=1 WHERE id=? AND status <> ?',
           ['pending', o.id, 'delivered']
-        ).catch(() => {});
+        ).catch(reportStateWriteFailure);
       }
       o.hold = true;
     }
@@ -996,4 +1011,5 @@ module.exports = {
   droneCommand,
   injectFault,
   setWeatherMeltdown,
+  drainPendingRecoveries,
 };

@@ -34,12 +34,19 @@ const pool = mysql.createPool({
   allowPublicKeyRetrieval: true,
 });
 
-async function query(sql, params = []) {
-  const [rows] = await pool.execute(sql, params);
-  return rows;
+const pendingOperations = new Set();
+
+function trackOperation(work) {
+  const operation = work.finally(() => pendingOperations.delete(operation));
+  pendingOperations.add(operation);
+  return operation;
 }
 
-async function transaction(run) {
+async function query(sql, params = []) {
+  return trackOperation(pool.execute(sql, params).then(([rows]) => rows));
+}
+
+async function runTransaction(run) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -57,9 +64,17 @@ async function transaction(run) {
   }
 }
 
+function transaction(run) {
+  return trackOperation(runTransaction(run));
+}
+
+async function drainDatabase() {
+  while (pendingOperations.size) await Promise.allSettled(pendingOperations);
+}
+
 async function testConnection() {
   const rows = await query('SELECT VERSION() AS v, @@character_set_server AS cs');
   return rows[0];
 }
 
-module.exports = { pool, query, testConnection, transaction };
+module.exports = { pool, query, testConnection, transaction, drainDatabase };

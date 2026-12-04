@@ -5,6 +5,10 @@ const { writeAuditLog } = require('../d_service');
 const { requireAuthUser, maskPhone } = require('../miniapp_users');
 const { requireAdminAuth } = require('../admin_auth');
 const { json } = require('../middleware/http_utils');
+const { AppError } = require('../lib/errors');
+const { logger } = require('../lib/logger');
+
+const log = logger.child({ module: 'simulation-api' });
 
 async function getConfig() {
   const rows = await query('SELECT `key`, value FROM config');
@@ -105,7 +109,10 @@ function createSimOpsRoutes({ getStreamStats }) {
          ORDER BY ts ASC
          LIMIT 40000`,
         [sec]
-      ).catch(() => []);
+      ).catch((err) => {
+        log.warn({ err }, 'telemetry replay query failed');
+        return [];
+      });
       const byT = new Map();
       for (const r of rows) {
         const t = Number(r.t) * 1000;
@@ -125,7 +132,10 @@ function createSimOpsRoutes({ getStreamStats }) {
         `SELECT id, UNIX_TIMESTAMP(ts) AS t, drone_id, kind, severity, payload
          FROM event_log WHERE ts >= NOW() - INTERVAL ? SECOND ORDER BY ts ASC LIMIT 300`,
         [sec]
-      ).catch(() => []);
+      ).catch((err) => {
+        log.warn({ err }, 'event replay query failed');
+        return [];
+      });
       return {
         frames,
         seconds: sec,
@@ -168,7 +178,7 @@ function createSimOpsRoutes({ getStreamStats }) {
   const postRoutes = {
     // 改派：弃单重新分配
     '/api/orders/redispatch': async (body) => {
-      if (!body.orderId) throw new Error('缺少 orderId');
+      if (!body.orderId) throw new AppError('缺少 orderId');
       const r = await sim.redispatch(body.orderId);
       await writeAuditLog({
         query,
@@ -182,7 +192,7 @@ function createSimOpsRoutes({ getStreamStats }) {
 
     // 冲突处置：descend 降高 / avoid 避让 / hold 悬停
     '/api/conflict/resolve': async (body) => {
-      if (!body.a || !body.b) throw new Error('缺少冲突机对');
+      if (!body.a || !body.b) throw new AppError('缺少冲突机对');
       return sim.resolveConflict(body.a, body.b, body.action || 'descend');
     },
 
@@ -194,7 +204,7 @@ function createSimOpsRoutes({ getStreamStats }) {
 
     // 手动接管：{droneId, on:true/false} 或 {droneId, heading, speed, climb}
     '/api/drone/manual': async (body) => {
-      if (!body.droneId) throw new Error('缺少 droneId');
+      if (!body.droneId) throw new AppError('缺少 droneId');
       return sim.manualControl(body.droneId, body);
     },
 
@@ -203,13 +213,13 @@ function createSimOpsRoutes({ getStreamStats }) {
 
     // 地面指令：return 返航 / land 原地降落
     '/api/drone/cmd': async (body) => {
-      if (!body.droneId) throw new Error('缺少 droneId');
-      if (!body.cmd) throw new Error('缺少 cmd');
+      if (!body.droneId) throw new AppError('缺少 droneId');
+      if (!body.cmd) throw new AppError('缺少 cmd');
       return sim.droneCommand(body.droneId, body.cmd, { source: body.source || 'B' });
     },
 
     '/api/b/confirm': async (body) => {
-      if (!body.orderId) throw new Error('缺少 orderId');
+      if (!body.orderId) throw new AppError('缺少 orderId');
       return sim.confirmByB(body.orderId, body.actor || 'B', body.taskId);
     },
 
@@ -284,17 +294,14 @@ function createSimOpsRoutes({ getStreamStats }) {
   };
 
   async function handleDroneHealth(path, req, res) {
+    await requireAdminAuth(query, req, ['A']);
+    let droneId;
     try {
-      await requireAdminAuth(query, req, ['A']);
-    } catch (e) {
-      return json(res, e.statusCode ?? 401, { error: e.message, code: e.code });
+      droneId = decodeURIComponent(path.slice('/api/a/health/'.length));
+    } catch {
+      throw new AppError('设备编号无效');
     }
-    const droneId = decodeURIComponent(path.slice('/api/a/health/'.length));
-    try {
-      return json(res, 200, await getDroneHealthProfile({ query, simState: sim.state, droneId }));
-    } catch (e) {
-      return json(res, 500, { error: e.message });
-    }
+    return json(res, 200, await getDroneHealthProfile({ query, simState: sim.state, droneId }));
   }
 
   return { getRoutes, postRoutes, handleDroneHealth };

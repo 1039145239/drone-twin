@@ -1,5 +1,9 @@
 const { randomBytes, randomUUID, scryptSync, timingSafeEqual } = require('node:crypto');
 const { writeAuditLog } = require('./d_service');
+const { AppError } = require('./lib/errors');
+const { logger } = require('./lib/logger');
+
+const log = logger.child({ module: 'admin-auth' });
 
 const ADMIN_COOKIE_NAME = 'dt_admin_sid';
 const SESSION_TTL_MS = 7 * 24 * 3600 * 1000;
@@ -54,8 +58,14 @@ const SEED_ADMIN_ACCOUNTS = [
 ];
 
 function httpError(message, statusCode = 400, extra = {}) {
-  return Object.assign(new Error(message), { statusCode, ...extra });
+  return new AppError(message, statusCode, extra);
 }
+
+function demoAdminEnabled() {
+  return process.env.NODE_ENV !== 'production' && process.env.SEED_ADMIN_ACCOUNTS !== 'false';
+}
+
+const demoAdminIds = SEED_ADMIN_ACCOUNTS.map((account) => account.id);
 
 function hashPassword(password) {
   const pwd = String(password || '');
@@ -116,9 +126,13 @@ function extractAdminToken(req) {
   return cookies[ADMIN_COOKIE_NAME] || null;
 }
 
-function cookieHeader(token, maxAgeSec) {
+function cookieHeader(token, maxAgeSec, req) {
   const val = token ? encodeURIComponent(token) : '';
-  return `${ADMIN_COOKIE_NAME}=${val}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+  const proxyHttps = process.env.TRUST_PROXY === 'true'
+    && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req?.socket?.remoteAddress)
+    && req.headers?.['x-forwarded-proto'] === 'https';
+  const secure = process.env.COOKIE_SECURE === 'true' || req?.socket?.encrypted || proxyHttps;
+  return `${ADMIN_COOKIE_NAME}=${val}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secure ? '; Secure' : ''}`;
 }
 
 function formatAdminUser(row) {
@@ -166,6 +180,22 @@ async function ensureAdminAuthTables(query) {
     INDEX idx_admin_sess_exp (expires_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
 
+  if (!demoAdminEnabled()) {
+    if (process.env.NODE_ENV === 'production' || process.env.BOOTSTRAP_ADMIN_USERNAME || process.env.BOOTSTRAP_ADMIN_PASSWORD) {
+      const admins = await query("SELECT id FROM admin_user WHERE is_super=1 AND status='active'");
+      if (!admins.some((admin) => !demoAdminIds.includes(admin.id))) {
+        const username = process.env.BOOTSTRAP_ADMIN_USERNAME || '';
+        const password = process.env.BOOTSTRAP_ADMIN_PASSWORD || '';
+        if (!/^[a-zA-Z0-9_-]{3,24}$/.test(username) || password.length < 16
+          || SEED_ADMIN_ACCOUNTS.some((account) => account.username.toLowerCase() === username.toLowerCase())) {
+          throw Object.assign(new Error('A non-demo administrator is required'), { code: 'ADMIN_BOOTSTRAP_REQUIRED' });
+        }
+        await createAdminUser(query, { username, password, displayName: '系统管理员', isSuper: true });
+        log.info('initial administrator created');
+      }
+    }
+    return;
+  }
   for (const seed of SEED_ADMIN_ACCOUNTS) {
     const [existing] = await query('SELECT id FROM admin_user WHERE username=?', [seed.username]);
     if (existing) continue;
@@ -190,11 +220,13 @@ async function resolveAdminSession(query, req) {
   const [sess] = await query('SELECT token, user_id, expires_at FROM admin_session WHERE token=?', [token]);
   if (!sess) return null;
   if (Number(sess.expires_at) <= Date.now()) {
-    await query('DELETE FROM admin_session WHERE token=?', [token]).catch(() => {});
+    await query('DELETE FROM admin_session WHERE token=?', [token])
+      .catch((err) => log.warn({ err, requestId: req.requestId }, 'expired session cleanup failed'));
     return null;
   }
   const [row] = await query('SELECT * FROM admin_user WHERE id=?', [sess.user_id]);
-  if (!row || row.status !== 'active') return null;
+  if (!row || row.status !== 'active' || (!demoAdminEnabled() && demoAdminIds.includes(row.id))) return null;
+  req.userId = row.id;
   return { token, user: formatAdminUser(row) };
 }
 
@@ -228,17 +260,19 @@ async function loginAdminUser(query, body, res) {
   if (!row || !verifyPassword(password, row.password_hash)) {
     throw httpError('账号或密码错误', 401);
   }
-  if (row.status !== 'active') {
+  if (row.status !== 'active' || (!demoAdminEnabled() && demoAdminIds.includes(row.id))) {
     throw httpError('该后台账号已被禁用，请联系超级管理员', 403);
   }
 
   const token = randomBytes(32).toString('hex');
   const expiresAt = Date.now() + SESSION_TTL_MS;
-  await query('DELETE FROM admin_session WHERE expires_at <= ?', [Date.now()]).catch(() => {});
+  await query('DELETE FROM admin_session WHERE expires_at <= ?', [Date.now()])
+    .catch((err) => log.warn({ err, requestId: res?.req?.requestId }, 'expired session cleanup failed'));
   await query('INSERT INTO admin_session (token, user_id, expires_at) VALUES (?, ?, ?)', [token, row.id, expiresAt]);
 
   if (res) {
-    res.setHeader('Set-Cookie', cookieHeader(token, Math.floor(SESSION_TTL_MS / 1000)));
+    if (res.req) res.req.userId = row.id;
+    res.setHeader('Set-Cookie', cookieHeader(token, Math.floor(SESSION_TTL_MS / 1000), res.req));
   }
   return {
     ok: true,
@@ -250,15 +284,17 @@ async function loginAdminUser(query, body, res) {
 async function logoutAdminUser(query, req, res) {
   const token = extractAdminToken(req);
   if (token) {
-    await query('DELETE FROM admin_session WHERE token=?', [token]).catch(() => {});
+    await resolveAdminSession(query, req);
+    await query('DELETE FROM admin_session WHERE token=?', [token]);
   }
   if (res) {
-    res.setHeader('Set-Cookie', cookieHeader('', 0));
+    res.setHeader('Set-Cookie', cookieHeader('', 0, req));
   }
   return { ok: true };
 }
 
 function getDemoAdminAccounts() {
+  if (!demoAdminEnabled()) return [];
   return SEED_ADMIN_ACCOUNTS.map((s) => ({
     username: s.username,
     displayName: s.displayName,
@@ -378,7 +414,7 @@ async function updateAdminUser(query, actorUser, body) {
   );
 
   if (nextStatus !== 'active') {
-    await query('DELETE FROM admin_session WHERE user_id=?', [id]).catch(() => {});
+    await query('DELETE FROM admin_session WHERE user_id=?', [id]);
   }
 
   await writeAuditLog({
@@ -401,7 +437,7 @@ async function resetAdminUserPassword(query, body) {
   if (!target) throw httpError('目标账号不存在', 404);
 
   await query('UPDATE admin_user SET password_hash=? WHERE id=?', [hashPassword(newPassword), id]);
-  await query('DELETE FROM admin_session WHERE user_id=?', [id]).catch(() => {});
+  await query('DELETE FROM admin_session WHERE user_id=?', [id]);
 
   await writeAuditLog({
     query,

@@ -1,5 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { query, transaction } = require('../db');
+const { AppError } = require('../lib/errors');
+const { logger } = require('../lib/logger');
 const { calcCostModel } = require('../analytics');
 const { getOrderGroup, parseOrderExtra, summarizeFulfillment, deliveryDueAt } = require('../order_fulfillment');
 const { checkBooking, checkRoster, checkProfilePermission } = require('../dispatch_policy');
@@ -20,6 +22,8 @@ const {
   dispatchConflict,
 } = require('./state');
 const { haversine, planSafePath } = require('./pathfinding');
+
+const log = logger.child({ module: 'dispatch' });
 
 async function readDispatchCostModel(read = query, lock = false) {
   const [param] = await read(`SELECT * FROM cost_param ORDER BY id LIMIT 1${lock ? ' FOR SHARE' : ''}`);
@@ -276,17 +280,17 @@ async function releaseOrderHold(orderId, mode, { confirmAll = false } = {}) {
 }
 
 async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false } = {}) {
-  if (!d) throw new Error('指定机体不存在');
+  if (!d) throw new AppError('指定机体不存在', 404);
   if (d.manual || d.phase === 'manual') {
-    throw new Error(`互斥锁保护：${d.id} 正由 B岗人工驾驶中，平台不可抢控`);
+    throw new AppError(`互斥锁保护：${d.id} 正由 B岗人工驾驶中，平台不可抢控`, 409);
   }
   assertPendingOrder(order);
-  if (order.confirmStatus !== 'confirmed') throw new Error('订单尚未确认');
-  if (d.phase !== 'idle' || d._assigning) throw new Error('指定机体当前不可派单');
-  if (!['auto', 'confirm_b'].includes(mode)) throw new Error('未知派单模式');
+  if (order.confirmStatus !== 'confirmed') throw new AppError('订单尚未确认', 409);
+  if (d.phase !== 'idle' || d._assigning) throw new AppError('指定机体当前不可派单', 409);
+  if (!['auto', 'confirm_b'].includes(mode)) throw new AppError('未知派单模式', 400);
   const from = state.ports.get(order.from_port);
   const to = state.ports.get(order.to_port);
-  if (!from || !to) throw new Error('起终点不存在: ' + order.from_port);
+  if (!from || !to) throw new AppError('起终点不存在: ' + order.from_port, 404);
 
   const taskId = 'T' + randomUUID().replaceAll('-', '').slice(0, 22);
   const approachNeeded = d.home.id !== order.from_port && order.from_port !== order.to_port;
@@ -449,7 +453,7 @@ function preflightChecks(order, drone) {
 }
 
 async function confirmByB(orderId, actor = 'B', taskId) {
-  if (!['B', 'C'].includes(actor)) throw new Error('未知放行岗位');
+  if (!['B', 'C'].includes(actor)) throw new AppError('未知放行岗位', 400);
   const order = await getDispatchOrder(orderId);
   const d = state.drones.get(order.assignedDrone);
   const check = () => {
@@ -608,7 +612,7 @@ async function tryDispatch() {
       await assign(state.drones.get(best.drone), order, elapsed, mode);
       return;
     } catch (e) {
-      console.error('[sim] 派单落库失败', e.message);
+      log.error({ err: e }, 'dispatch write failed');
     }
   }
 }
@@ -646,7 +650,7 @@ function addManualOrder({ from_port, to_port, weight_kg = 20, priority = 'normal
   );
   order._insertPromise.catch((e) => {
     state.orders = state.orders.filter((o) => o !== order);
-    console.error('[sim] 订单落库失败', e.message);
+    log.error({ err: e }, 'order write failed');
   });
   return order;
 }
@@ -654,7 +658,7 @@ function addManualOrder({ from_port, to_port, weight_kg = 20, priority = 'normal
 async function confirmOrder(orderId, action = 'match', droneId = null, previewMode) {
   const order = await getDispatchOrder(orderId);
   assertPendingOrder(order);
-  if (!['match', 'to_b', 'auto_dispatch'].includes(action)) throw new Error('未知订单确认方式');
+  if (!['match', 'to_b', 'auto_dispatch'].includes(action)) throw new AppError('未知订单确认方式', 400);
   if (action !== 'match' && requiresPayment(order)) throw dispatchConflict('订单尚未支付，不能派单');
   const mode = action === 'to_b' ? 'confirm_b' : action === 'auto_dispatch' ? 'auto' : order.dispatchMode;
   await updatePendingControl(order, { confirmStatus: 'confirmed', hold: true, dispatchMode: mode });
@@ -676,7 +680,7 @@ async function confirmOrder(orderId, action = 'match', droneId = null, previewMo
 }
 
 async function createSplitOrder({ from_port = 'P04', to_port = 'P06', totalKg = 80 }) {
-  if (state.weatherMeltdown.active) throw new Error('当前处于气象熔断状态，请先解除熔断');
+  if (state.weatherMeltdown.active) throw new AppError('当前处于气象熔断状态，请先解除熔断', 409);
   const maxSingle = 30;
   const sorties = Math.max(2, Math.ceil(totalKg / maxSingle));
   const totalHundredths = Math.round(totalKg * 100);
@@ -773,7 +777,7 @@ async function redispatch(orderId) {
   if (order.confirmStatus !== 'confirmed') throw dispatchConflict('请先人工确认订单');
   const lockedDrone = [...state.drones.values()].find((d) => d.orderId === orderId && (d.manual || d.phase === 'manual'));
   if (lockedDrone) {
-    throw new Error(`互斥锁保护：${lockedDrone.id} 正由 B岗驾驶中·锁定，平台不可强行改派`);
+    throw new AppError(`互斥锁保护：${lockedDrone.id} 正由 B岗驾驶中·锁定，平台不可强行改派`, 409);
   }
   const cands = scoreCandidates(order);
   const best = cands.find((c) => !c.reject);
@@ -807,7 +811,7 @@ async function maybeNewOrder() {
     await order._insertPromise;
     state.events.unshift({ ts: new Date(), kind: 'dispatch', severity: 0, drone_id: null, payload: { new_order: order.id, from: a.id, to: b.id } });
   } catch (e) {
-    console.error('[sim] 订单落库失败', e.message);
+    log.error({ err: e }, 'automatic order write failed');
   }
 }
 

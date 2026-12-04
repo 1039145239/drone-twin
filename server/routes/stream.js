@@ -1,4 +1,8 @@
-const { corsHeaders, json } = require('../middleware/http_utils');
+const { AppError } = require('../lib/errors');
+const { logger } = require('../lib/logger');
+const { corsHeaders } = require('../middleware/http_utils');
+
+const log = logger.child({ module: 'sse' });
 
 const STATIC_DRONE_KEYS = [
   'reviewStatus',
@@ -83,20 +87,25 @@ function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser })
   let lastSseFrameAt = 0;
   let lastStateSig = '';
   let lastStateSentAt = 0;
+  let stopping = false;
+  let broadcastTimer;
 
   function writeSseFrame(res, frame) {
-    if (res.destroyed || res.writableNeedDrain) return;
+    if (res.destroyed || res.writableEnded || res.writableNeedDrain) return;
     res.write(frame, (error) => {
-      if (!error) lastSseFrameAt = Date.now();
+      if (!error) {
+        lastSseFrameAt = Date.now();
+      } else if (!res.destroyed) {
+        log.warn({ err: error, requestId: res._req?.requestId }, 'SSE write failed');
+        res.destroy();
+      }
     });
   }
 
-  async function handleAdminStream(req, res) {
-    try {
-      await requireAdminAuth(query, req, []);
-    } catch (e) {
-      return json(res, e.statusCode ?? 401, { error: e.message, code: e.code });
-    }
+  function openStream(req, res, clients, initialFrame) {
+    if (res.destroyed) return;
+    if (stopping) throw new AppError('服务正在停止', 503);
+    const data = JSON.stringify(initialFrame);
     res.writeHead(200, {
       ...corsHeaders(req),
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -104,31 +113,32 @@ function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser })
       'X-Accel-Buffering': 'no',
     });
     res.write('retry: 3000\n\n');
-    const initialSnap = sim.snapshot();
-    writeSseFrame(res, `data: ${JSON.stringify(initialSnap)}\n\n`);
-    sseClients.add(res);
-    req.on('close', () => sseClients.delete(res));
+    writeSseFrame(res, `data: ${data}\n\n`);
+    clients.add(res);
+    res.once('close', () => clients.delete(res));
+    res.on('error', (err) => {
+      log.warn({ err, requestId: req.requestId }, 'SSE response failed');
+      res.destroy();
+    });
+  }
+
+  async function handleAdminStream(req, res) {
+    await requireAdminAuth(query, req, []);
+    openStream(req, res, sseClients, sim.snapshot());
   }
 
   async function handleMiniappStream(url, req, res) {
     const tok = url.searchParams.get('token') || '';
     const fakeReq = tok ? { headers: { authorization: `Bearer ${tok}` } } : req;
-    const authUser = await resolveAuthUser(query, fakeReq).catch(() => null);
-    if (!authUser) return json(res, 401, { error: '请先登录小程序账号', code: 'UNAUTHORIZED' });
-    res.writeHead(200, {
-      ...corsHeaders(req),
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-    res.write('retry: 3000\n\n');
-    writeSseFrame(res, `data: ${JSON.stringify({ ts: Date.now(), drones: sim.snapshot().drones })}\n\n`);
-    miniappSseClients.add(res);
-    req.on('close', () => miniappSseClients.delete(res));
+    const authUser = await resolveAuthUser(query, fakeReq);
+    if (!authUser) throw new AppError('请先登录小程序账号', 401, { code: 'UNAUTHORIZED' });
+    req.userId = authUser.user.id;
+    openStream(req, res, miniappSseClients, { ts: Date.now(), drones: sim.snapshot().drones });
   }
 
   function startSseBroadcast() {
-    return setInterval(() => {
+    if (broadcastTimer) return;
+    broadcastTimer = setInterval(() => {
       if (sseClients.size === 0 && miniappSseClients.size === 0) return;
       const snap = sim.snapshot();
       if (sseClients.size > 0) {
@@ -171,11 +181,24 @@ function createStreamHandlers({ sim, query, requireAdminAuth, resolveAuthUser })
     }, 60);
   }
 
+  function stop() {
+    stopping = true;
+    clearInterval(broadcastTimer);
+    for (const clients of [sseClients, miniappSseClients]) {
+      for (const res of clients) {
+        const socket = res.socket;
+        res.end(() => socket?.end());
+      }
+      clients.clear();
+    }
+  }
+
   return {
     getStreamStats: () => ({ clientCount: sseClients.size, lastFrameAt: lastSseFrameAt }),
     handleAdminStream,
     handleMiniappStream,
     startSseBroadcast,
+    stop,
   };
 }
 

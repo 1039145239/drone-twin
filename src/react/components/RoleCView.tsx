@@ -25,6 +25,7 @@ const EMPTY_ORDERS: OrderItem[] = [];
 
 export function RoleCView() {
   const role = useTwinSelector((s) => s.role);
+  const authenticated = useTwinSelector((s) => s.authUser !== null);
   const snap = useTwinSelector((s) => s.snapshot);
   const orders = useTwinSelector((s) => s.orders);
   const storePorts = useTwinSelector((s) => s.ports);
@@ -53,14 +54,18 @@ export function RoleCView() {
 
   // Refresh orders when switching back to Role C
   useEffect(() => {
-    if (role !== 'C') return;
-    fetch('/api/orders?limit=25', { cache: 'no-store' })
+    if (role !== 'C' || !authenticated) return;
+    const controller = new AbortController();
+    fetch('/api/orders?limit=25', { cache: 'no-store', signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { orders?: OrderItem[] } | null) => {
-        if (d?.orders) twinStore.setOrders(d.orders);
+        if (!controller.signal.aborted && d?.orders) twinStore.setOrders(d.orders);
       })
-      .catch(() => {});
-  }, [role]);
+      .catch((error) => {
+        if (!controller.signal.aborted) console.warn('订单列表刷新失败', error);
+      });
+    return () => controller.abort();
+  }, [role, authenticated]);
 
   // Keep dispatch mode in sync with backend default if user hasn't manually overridden
   useEffect(() => {

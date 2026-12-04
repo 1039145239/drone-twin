@@ -1,4 +1,8 @@
 const { query } = require('../db');
+const { AppError } = require('../lib/errors');
+const { logger } = require('../lib/logger');
+
+const log = logger.child({ module: 'simulation-events' });
 
 const CRUISE_MPS = 11;          // 拟真巡航速度 11 m/s（约 39.6 km/h，符合 10~12 m/s 规范）
 const DEFAULT_TIME_SCALE = 1;   // 默认 1x 拟真现实速度
@@ -49,13 +53,13 @@ function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
 function setTimeScale(scale) {
   const n = Number(scale);
-  if (![1, 2, 3].includes(n)) throw new Error('倍速仅支持 1x / 2x / 3x');
+  if (![1, 2, 3].includes(n)) throw new AppError('倍速仅支持 1x / 2x / 3x');
   state.timeScale = n;
   return { ok: true, timeScale: state.timeScale, cruiseMps: CRUISE_MPS };
 }
 
 function dispatchConflict(message) {
-  return Object.assign(new Error(message), { statusCode: 409 });
+  return new AppError(message, 409);
 }
 
 // ---- 事件：内存 + 落库（回放要用） ----
@@ -66,7 +70,7 @@ function logEvent(kind, severity, droneId, payload, taskId = state.drones.get(dr
   query(
     'INSERT INTO event_log (ts,drone_id,task_id,kind,severity,payload) VALUES (?,?,?,?,?,?)',
     [ev.ts, droneId, taskId, kind, severity, JSON.stringify(payload || {})]
-  ).catch(() => {});
+  ).catch((err) => log.warn({ err, droneId, kind }, 'simulation event write failed'));
 }
 
 function pushAlert(level, kind, title, detail, droneId = null, orderId = null, persistEvent = true) {

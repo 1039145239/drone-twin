@@ -1,6 +1,8 @@
 const { randomBytes, randomUUID, scryptSync, timingSafeEqual } = require('node:crypto');
 const { transaction } = require('./db');
 const { writeAuditLog } = require('./d_service');
+const { AppError } = require('./lib/errors');
+const { parseOrderExtra } = require('./order_fulfillment');
 
 const SESSION_TTL_MS = 7 * 24 * 3600 * 1000;
 const CODE_TTL_MS = 5 * 60 * 1000;
@@ -58,7 +60,19 @@ const DEMO_USERS = [
 const smsCodes = new Map();
 
 function httpError(message, statusCode = 400) {
-  return Object.assign(new Error(message), { statusCode });
+  return new AppError(message, statusCode);
+}
+
+const demoUserIds = DEMO_USERS.map((user) => user.id);
+
+function demoMiniappEnabled() {
+  return process.env.NODE_ENV !== 'production' && process.env.DEMO_MINIAPP_ENABLED !== 'false';
+}
+
+function requireDemoCode() {
+  if (!demoMiniappEnabled()) {
+    throw new AppError('当前环境未启用短信验证码', 403, { code: 'SMS_UNAVAILABLE' });
+  }
 }
 
 function normalizePhone(raw) {
@@ -186,6 +200,7 @@ async function ensureMiniappUserTables(query) {
 
   await query('ALTER TABLE miniapp_user MODIFY COLUMN password_hash VARCHAR(200) NOT NULL');
 
+  if (!demoMiniappEnabled()) return;
   const now = new Date();
   for (const demo of DEMO_USERS) {
     const existing = await query('SELECT id FROM miniapp_user WHERE id=? OR phone=? LIMIT 1', [demo.id, demo.phone]);
@@ -251,7 +266,10 @@ async function resolveAuthUser(query, req) {
      LIMIT 1`,
     [token]
   );
-  return rows[0] ? { user: rows[0], token } : null;
+  const user = rows[0];
+  if (!user || (!demoMiniappEnabled() && demoUserIds.includes(user.id))) return null;
+  req.userId = user.id;
+  return { user, token };
 }
 
 async function requireAuthUser(query, req) {
@@ -272,7 +290,8 @@ async function createSession(query, userId) {
 }
 
 async function getDemoAccounts(query) {
-  const ids = DEMO_USERS.map((u) => u.id);
+  if (!demoMiniappEnabled()) return { accounts: [] };
+  const ids = demoUserIds;
   const rows = await query(
     `SELECT id, phone, name, village_name, role, cert_status
      FROM miniapp_user
@@ -297,6 +316,7 @@ async function getDemoAccounts(query) {
 }
 
 function sendVerificationCode(body = {}) {
+  requireDemoCode();
   const phone = normalizePhone(body.phone);
   const purpose = body.purpose === 'reset' ? 'reset' : 'login';
   const code = String(Math.floor(100000 + Math.random() * 900000));
@@ -314,6 +334,7 @@ function sendVerificationCode(body = {}) {
 }
 
 function consumeVerificationCode(phone, purpose, inputCode) {
+  requireDemoCode();
   const key = `${purpose}:${phone}`;
   const entry = smsCodes.get(key);
   const code = String(inputCode || '').trim();
@@ -362,6 +383,7 @@ async function loginUser(query, body = {}) {
   const rows = await query('SELECT * FROM miniapp_user WHERE phone=? LIMIT 1', [phone]);
   const userRow = rows[0];
   if (!userRow) throw httpError('该手机号尚未注册', 404);
+  if (!demoMiniappEnabled() && demoUserIds.includes(userRow.id)) throw httpError('该账号未启用', 403);
 
   if (mode === 'code') {
     consumeVerificationCode(phone, 'login', body.code);
@@ -397,7 +419,10 @@ async function resetPassword(query, body = {}) {
 
 async function logoutUser(query, req) {
   const token = extractBearerToken(req);
-  if (token) await query('DELETE FROM miniapp_session WHERE token=?', [token]);
+  if (token) {
+    await resolveAuthUser(query, req);
+    await query('DELETE FROM miniapp_session WHERE token=?', [token]);
+  }
   return { ok: true };
 }
 
@@ -555,8 +580,7 @@ async function assertOrderOwner(query, orderId, userRow) {
   const rows = await query('SELECT id, extra FROM delivery_order WHERE id=? LIMIT 1', [orderId]);
   const r = rows[0];
   if (!r) throw httpError('订单不存在', 404);
-  let extra = {};
-  try { extra = r.extra ? (typeof r.extra === 'string' ? JSON.parse(r.extra) : r.extra) : {}; } catch {}
+  const extra = parseOrderExtra(r.extra);
   if (extra.source !== 'miniapp') throw httpError('无权操作非小程序订单', 403);
   if (!extra.userId || extra.userId !== userRow.id) {
     throw httpError('无权查看或操作其他用户的订单', 403);

@@ -1,5 +1,7 @@
 const { query, transaction } = require('../db');
 const { checkProfileCompleteness } = require('../analytics');
+const { logger } = require('../lib/logger');
+const { AppError } = require('../lib/errors');
 const { getOrderGroup, parseOrderExtra, summarizeFulfillment } = require('../order_fulfillment');
 const { parseRoster, airspacePorts, serviceTypes } = require('../dispatch_policy');
 const { orderQuote, allocateSortieRevenue } = require('../order_pricing');
@@ -16,16 +18,18 @@ const {
 } = require('./state');
 const { haversine, polygonMetrics, serializeZoneRow } = require('./pathfinding');
 const { readDispatchCostModel, preflightChecks, tryDispatch, maybeNewOrder } = require('./dispatch_engine');
-const { step, checkOperationalTimers, detectConflicts } = require('./physics_loop');
+const { step, checkOperationalTimers, detectConflicts, drainPendingRecoveries } = require('./physics_loop');
+
+const log = logger.child({ module: 'simulation' });
 
 async function setConfirmMode(autoConfirm, defaultDispatchMode) {
   const changes = {};
   if (autoConfirm !== undefined) {
-    if (typeof autoConfirm !== 'boolean') throw new Error('订单确认模式应为布尔值');
+    if (typeof autoConfirm !== 'boolean') throw new AppError('订单确认模式应为布尔值');
     changes.autoConfirmOrders = autoConfirm;
   }
   if (defaultDispatchMode !== undefined) {
-    if (!['auto', 'confirm_b'].includes(defaultDispatchMode)) throw new Error('未知派单模式');
+    if (!['auto', 'confirm_b'].includes(defaultDispatchMode)) throw new AppError('未知派单模式');
     changes.defaultDispatchMode = defaultDispatchMode;
   }
   if (Object.keys(changes).length) {
@@ -89,7 +93,7 @@ async function ensureProfileTable() {
     source VARCHAR(24) NOT NULL DEFAULT 'seed'
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
 
-  const cols = await query('SHOW COLUMNS FROM drone_profile').catch(() => []);
+  const cols = await query('SHOW COLUMNS FROM drone_profile');
   const have = new Set(cols.map((c) => c.Field));
   const alters = [
     ['pilot_name', "ALTER TABLE drone_profile ADD COLUMN pilot_name VARCHAR(32) NOT NULL DEFAULT ''"],
@@ -99,7 +103,13 @@ async function ensureProfileTable() {
     ['source', "ALTER TABLE drone_profile ADD COLUMN source VARCHAR(24) NOT NULL DEFAULT 'seed'"],
   ];
   for (const [col, sql] of alters) {
-    if (!have.has(col)) await query(sql).catch(() => {});
+    if (!have.has(col)) {
+      try {
+        await query(sql);
+      } catch (err) {
+        if (err.code !== 'ER_DUP_FIELDNAME') throw err;
+      }
+    }
   }
 }
 
@@ -193,7 +203,12 @@ async function refreshDispatchCostModel() {
 
 async function loadStatic() {
   if (!profileInitDone) {
-    try { await ensureProfileTable(); profileInitDone = true; } catch {}
+    try {
+      await ensureProfileTable();
+      profileInitDone = true;
+    } catch (err) {
+      log.warn({ err }, 'drone profile initialization failed');
+    }
   }
   await loadZones();
 
@@ -250,7 +265,9 @@ async function loadStatic() {
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           Object.values(def)
         );
-      } catch {}
+      } catch (err) {
+        log.warn({ err, droneId: r.id }, 'default drone profile insert failed');
+      }
       pr = def;
     } else if (!pr.pilot_name && pr.source !== 'a_manual' && pr.source !== 'miniapp_pilot') {
       const pilotName = `彭城坝飞手${String(idx + 1).padStart(2, '0')}`;
@@ -263,7 +280,7 @@ async function loadStatic() {
       pr.preferred_routes = prefRoutes;
       query('UPDATE drone_profile SET pilot_name=?, pilot_phone=?, home_port=?, preferred_routes=? WHERE drone_id=?', [
         pilotName, pilotPhone, homePort, prefRoutes, r.id,
-      ]).catch(() => {});
+      ]).catch((err) => log.warn({ err, droneId: r.id }, 'default pilot update failed'));
     }
 
     const current = state.profiles.get(r.id);
@@ -385,7 +402,7 @@ async function loadStatic() {
       });
     }
   } catch (e) {
-    /* ignore */
+    log.warn({ err: e }, 'pending order refresh failed');
   }
   state.loadedAt = Date.now();
 }
@@ -422,7 +439,7 @@ async function recordTelemetry() {
     );
     state.lastTelemetryAt = now;
   } catch (e) {
-    /* 录制失败不影响主流程 */
+    log.warn({ err: e }, 'telemetry recording failed');
   } finally {
     recording = false;
   }
@@ -462,7 +479,9 @@ async function persist() {
     }
   }
   const writes = await Promise.allSettled(jobs);
-  if (writes.every((write) => write.status === 'fulfilled')) state.lastPersistAt = now;
+  const failure = writes.find((write) => write.status === 'rejected');
+  if (failure) log.warn({ err: failure.reason }, 'drone state persistence failed');
+  else state.lastPersistAt = now;
   persisting = false;
 }
 
@@ -995,13 +1014,18 @@ async function start() {
   if (!indexes.length) migration.push('ADD INDEX idx_event_drone_ts (drone_id, ts, id)');
   if (migration.length) await query(`ALTER TABLE event_log ${migration.join(', ')}`);
   await loadStatic();
-  console.log(`[sim] 载入 ${state.ports.size} 个起降点 / ${state.drones.size} 架无人机`);
+  log.info({ ports: state.ports.size, drones: state.drones.size }, 'simulation loaded');
 
   let last = Date.now();
   let lastAux = 0;
   let lastRefresh = state.loadedAt;
   let refreshing = false;
-  setInterval(() => {
+  const jobs = new Set();
+  function track(work, message) {
+    const job = work.catch((err) => log.error({ err }, message)).finally(() => jobs.delete(job));
+    jobs.add(job);
+  }
+  const timer = setInterval(() => {
     const now = Date.now();
     const dt = Math.min(1, (now - last) / 1000);
     last = now;
@@ -1012,22 +1036,27 @@ async function start() {
     if (now - lastAux >= 250) {
       lastAux = now;
       checkOperationalTimers(now);
-      if (AUTO_GEN_ORDERS) maybeNewOrder().catch(() => {});
-      tryDispatch().catch(() => {});
+      if (AUTO_GEN_ORDERS) track(maybeNewOrder(), 'automatic order generation failed');
+      track(tryDispatch(), 'automatic dispatch failed');
 
       if (!refreshing && now - lastRefresh >= REFRESH_MS) {
         lastRefresh = now;
         refreshing = true;
-        loadStatic().catch((e) => console.error('[sim] 刷新失败', e.message)).finally(() => { refreshing = false; });
+        track(loadStatic().finally(() => { refreshing = false; }), 'simulation refresh failed');
       }
-      persist();
-      recordTelemetry();
+      track(persist(), 'simulation persistence failed');
+      track(recordTelemetry(), 'telemetry recording failed');
       if (!state.lastConflictAt || now - state.lastConflictAt > 500) {
         state.lastConflictAt = now;
         detectConflicts();
       }
     }
   }, 50);
+  return async (requestsDrained) => {
+    clearInterval(timer);
+    await Promise.all([requestsDrained, ...jobs]);
+    await drainPendingRecoveries();
+  };
 }
 
 module.exports = {

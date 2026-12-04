@@ -1,6 +1,8 @@
 const { query } = require('../db');
 const sim = require('../sim');
 const { normalizeBooking } = require('../dispatch_policy');
+const { AppError } = require('../lib/errors');
+const { parseOrderExtra } = require('../order_fulfillment');
 const { calcCostModel, getFullAnalytics } = require('../analytics');
 const {
   writeAuditLog,
@@ -11,14 +13,9 @@ const {
   settleOrdersBatch,
   getD3Reconcile,
   queryExportReport,
+  escapeCsvCell,
 } = require('../d_service');
 const { corsHeaders } = require('../middleware/http_utils');
-
-function csvEscape(v) {
-  let s = v == null ? '' : String(v);
-  if (typeof v === 'string' && /^[\t\r\n]|^\s*[=+\-@]/.test(s) && !/^[+-]?\d+(?:\.\d+)?$/.test(s)) s = "'" + s;
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
 
 async function handleExportRequest(url, res, defaultType = 'daily') {
   const type = url?.searchParams?.get('type') === 'settlement' ? 'settlement' : defaultType;
@@ -28,9 +25,9 @@ async function handleExportRequest(url, res, defaultType = 'daily') {
   const result = await queryExportReport({ query, type, from, to });
   if (preview) return result;
 
-  const lines = [result.headers.map(csvEscape).join(',')];
-  for (const row of result.rows) lines.push(row.map(csvEscape).join(','));
-  if (result.capped) lines.push([result.notice].map(csvEscape).join(','));
+  const lines = [result.headers.map(escapeCsvCell).join(',')];
+  for (const row of result.rows) lines.push(row.map(escapeCsvCell).join(','));
+  if (result.capped) lines.push(escapeCsvCell(result.notice));
   const csv = '\uFEFF' + lines.join('\r\n');
   const filename = `pengchengba-${type}-${new Date().toISOString().slice(0, 10)}.csv`;
 
@@ -113,8 +110,7 @@ const getRoutes = {
     for (const r of rows) {
       if (seen.has(r.id)) continue;
       seen.add(r.id);
-      let extra = {};
-      try { extra = r.extra ? (typeof r.extra === 'string' ? JSON.parse(r.extra) : r.extra) : {}; } catch {}
+      const extra = parseOrderExtra(r.extra);
       const mem = memMap.get(r.id);
       const effStatus = r.status === 'cancelled' ? r.status : (mem?.status ?? r.status);
       const confirmStatus = mem?.confirmStatus ?? r.confirm_status ?? (effStatus === 'pending' ? 'unconfirmed' : 'confirmed');
@@ -232,7 +228,7 @@ const postRoutes = {
   // 回单结算：按公式计费并写入 settlement + audit_log
   '/api/settle': async (body) => {
     const orderId = body.orderId;
-    if (!orderId) throw new Error('缺少 orderId');
+    if (!orderId) throw new AppError('缺少 orderId');
     const r = await settleOrdersBatch({ query, orderIds: [orderId], actor: body.actor, batchId: body.batchId });
     const item = r.items[0];
     return { ok: true, orderId: item.orderId, kg: item.kg, km: item.km, amount: item.amount, actor: r.actor, batchId: r.batchId };
@@ -251,7 +247,7 @@ const postRoutes = {
 
   // C 岗手动确认订单：{ orderId, action: 'match' | 'to_b' | 'auto_dispatch', droneId? }
   '/api/orders/confirm': async (body) => {
-    if (!body?.orderId) throw new Error('缺少 orderId');
+    if (!body?.orderId) throw new AppError('缺少 orderId');
     const r = await sim.confirmOrder(body.orderId, body.action || 'match', body.droneId || null, body.mode);
     await writeAuditLog({
       query,
@@ -301,7 +297,7 @@ const postRoutes = {
   // 人工确认派单（支持 mode: 'auto' 自动飞行 | 'confirm_b' B岗确认）
   '/api/orders/dispatch': async (body) => {
     const orderId = body.orderId;
-    if (!orderId) throw new Error('缺少 orderId');
+    if (!orderId) throw new AppError('缺少 orderId');
     const r = await sim.dispatchManual(orderId, body.droneId || null, body.mode || 'auto');
     await writeAuditLog({
       query,
@@ -314,7 +310,7 @@ const postRoutes = {
   },
 
   '/api/orders/release': async (body) => {
-    if (!body?.orderId) throw new Error('缺少 orderId');
+    if (!body?.orderId) throw new AppError('缺少 orderId');
     return sim.releaseOrderHold(body.orderId, body.mode);
   },
 

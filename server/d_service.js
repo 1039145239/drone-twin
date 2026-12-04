@@ -1,12 +1,21 @@
 const { randomUUID } = require('node:crypto');
 const { calcCostModel } = require('./analytics');
 const { transaction } = require('./db');
+const { logger } = require('./lib/logger');
+const { AppError } = require('./lib/errors');
 const { getOrderGroup, summarizeFulfillment } = require('./order_fulfillment');
 const {
   businessTime, dayKey, shiftDay, formatBusinessTime, getPortsMap, getBillingOrders, summarizeOrderPeriod, summarizeOrderMonth,
 } = require('./order_reporting');
 
 let auditTableEnsured = false;
+
+const log = logger.child({ module: 'operations' });
+
+function unavailableRows(err) {
+  log.warn({ err }, 'optional operations query failed');
+  return [];
+}
 
 async function ensureAuditTable(query) {
   if (auditTableEnsured) return;
@@ -93,7 +102,7 @@ async function writeAuditLog({ query, actor = '系统', actionType, targetId = n
     );
   } catch (e) {
     if (required) throw e;
-    console.warn('[audit_log] write fail:', e.message);
+    log.warn({ err: e, actionType }, 'audit entry write failed');
   }
 }
 
@@ -166,10 +175,10 @@ async function getD1Overview({ query, simState }) {
   const month = summarizeOrderMonth(allOrders, todayStr);
   const events = await query(
     'SELECT id, ts, drone_id, kind, severity, payload FROM event_log ORDER BY ts DESC LIMIT 40'
-  ).catch(() => []);
+  ).catch(unavailableRows);
   const activeTasks = await query(
     "SELECT t.order_id FROM task t JOIN drone d ON d.current_task_id=t.id WHERE t.status IN ('assigned','takeoff','enroute')"
-  ).catch(() => []);
+  ).catch(unavailableRows);
 
   const activeOrderSet = new Set(activeTasks.map((t) => t.order_id));
 
@@ -343,7 +352,7 @@ async function getD2Workbench({ query, filter = 'all' }) {
     (
       await query(
         "SELECT DISTINCT JSON_UNQUOTE(JSON_EXTRACT(payload, '$.orderId')) AS oid FROM event_log WHERE severity >= 2 AND ts >= NOW() - INTERVAL 7 DAY"
-      ).catch(() => [])
+      ).catch(unavailableRows)
     )
       .map((r) => r.oid)
       .filter(Boolean)
@@ -450,14 +459,14 @@ async function lockBillingOrders(query, orderIds) {
 
 async function settleOrdersBatch({ query, orderIds = [], actor = 'D岗财务', batchId = null }) {
   const cleanIds = [...new Set((Array.isArray(orderIds) ? orderIds : [orderIds]).map((x) => String(x || '').trim()).filter(Boolean))];
-  if (!cleanIds.length) throw new Error('请选择至少一笔待结算订单');
+  if (!cleanIds.length) throw new AppError('请选择至少一笔待结算订单');
   const operator = settlementText(actor, 'D岗财务', 32, '操作人');
   const batch = settlementText(batchId, null, 64, '批次号') || newSettlementBatchId();
 
   await ensureAuditTable(query);
   const portMap = await getPortsMap(query);
   const groups = await getBillingOrders(query, portMap, cleanIds);
-  if (!groups.length) throw new Error('未找到对应订单');
+  if (!groups.length) throw new AppError('未找到对应订单', 404);
   const memberIds = groups.flatMap((order) => order.members.map((member) => member.id));
   return transaction(async (tx) => {
     await lockBillingOrders(tx, memberIds);
@@ -467,7 +476,7 @@ async function settleOrdersBatch({ query, orderIds = [], actor = 'D岗财务', b
 }
 
 async function writeSettlementBatch({ query, orders, actor, batchId }) {
-  if (!orders.length) throw new Error('未找到对应订单');
+  if (!orders.length) throw new AppError('未找到对应订单', 404);
   const alreadySettled = orders.find((order) => order.settledAt);
   if (alreadySettled) throw Object.assign(new Error(`订单 ${alreadySettled.id} 已结清，请刷新待回单列表`), { statusCode: 409 });
   const undelivered = orders.find((order) => order.status !== 'delivered');
@@ -539,10 +548,10 @@ async function getD3Reconcile({ query, simState }) {
   const anomalyCounts = new Map(events.map(({ category, total }) => [category, Number(total)]));
   const auditLogs = await query(
     'SELECT id, ts, actor, action_type, target_id, summary, batch_id FROM audit_log ORDER BY ts DESC LIMIT 30'
-  ).catch(() => []);
+  ).catch(unavailableRows);
   const exportHistory = await query(
     "SELECT id, ts, actor, action_type, target_id, summary, batch_id FROM audit_log WHERE action_type='export_report' ORDER BY ts DESC LIMIT 12"
-  ).catch(() => []);
+  ).catch(unavailableRows);
 
   const routeMap = new Map();
   for (const o of allOrders) {
@@ -609,6 +618,15 @@ async function getD3Reconcile({ query, simState }) {
     auditLogs,
     exportHistory,
   };
+}
+
+function escapeCsvCell(value) {
+  let cell = value == null ? '' : String(value);
+  // MySQL returns DECIMAL values as strings. Keep signed numeric literals numeric in CSV.
+  if (/^[\t\r\n]|^[\s\u200B]*[=+\-@＝＋－＠]/u.test(cell) && !/^[+-]?\d+(?:\.\d+)?$/.test(cell)) {
+    cell = "'" + cell;
+  }
+  return /[",\r\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
 }
 
 async function queryExportReport({ query, type = 'daily', from = '', to = '' }) {
@@ -701,4 +719,5 @@ module.exports = {
   settleOrdersBatch,
   getD3Reconcile,
   queryExportReport,
+  escapeCsvCell,
 };

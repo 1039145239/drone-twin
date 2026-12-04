@@ -8,6 +8,7 @@ const { dayKey, shiftDay, getPortsMap, getBillingOrders, summarizeOrderPeriod, s
 const { airspacePorts, serviceTypes } = require('./dispatch_policy');
 const { profileFieldError } = require('../src/droneProfileFields.mjs');
 const { readWeeklyRoster } = require('../src/weeklyRoster.mjs');
+const { AppError } = require('./lib/errors');
 
 function calcCostModel(paramRow, overrides = {}) {
   const p = paramRow || {
@@ -400,7 +401,7 @@ async function getOperationalMonitor({ query, simState, stream = { clientCount: 
 
 async function getDroneHealthProfile({ query, simState, droneId }) {
   const prof = simState.profiles.get(droneId);
-  if (!prof) throw new Error('设备不存在: ' + droneId);
+  if (!prof) throw new AppError('设备不存在: ' + droneId, 404);
   const d = simState.drones.get(droneId);
   const [pRow] = await query('SELECT * FROM cost_param ORDER BY id LIMIT 1');
   const costModel = calcCostModel(pRow);

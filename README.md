@@ -54,7 +54,7 @@ drone-twin/
 │   ├── order_reporting.js      # 财务报表口径计算
 │   ├── db.js                   # MySQL 8 连接池与事务封装
 │   ├── test-db.js              # 数据库连通性自检脚本
-│   └── package.json            # 后端依赖清单（mysql2）
+│   └── package.json            # 后端依赖清单（mysql2、Pino）
 ├── src/
 │   ├── main.js                 # Three.js 场景入口、React 挂载引导与 3D 航线/无人机联动
 │   ├── streamBus.js            # 高低频 SSE 客户端与 Snapshot 合成总线
@@ -119,7 +119,7 @@ mysql -h 127.0.0.1 -P 3306 -u drone -pdrone123 drone_twin < db/seed_v2.sql
 mysql -h 127.0.0.1 -P 3306 -u drone -pdrone123 drone_twin < db/config.sql
 ```
 
-> 说明：其余扩展表（`admin_user`、`admin_session`、`miniapp_user`、`farmer_plot`、`miniapp_session`、`miniapp_payment`、`miniapp_refund`、`audit_log`、`drone_profile`）会在首次启动 `server/index.js` 时自动 `CREATE TABLE IF NOT EXISTS` 并写入演示账号及 12 架完整无人机档案。
+> 说明：扩展表会由 `server/index.js` 在启动时补齐。本地默认初始化演示账号和设备档案，生产账号初始化规则见下文。
 
 ---
 
@@ -132,7 +132,7 @@ mysql -h 127.0.0.1 -P 3306 -u drone -pdrone123 drone_twin < db/config.sql
 npm install
 npm run build
 
-# 服务端：安装 mysql2
+# 服务端：安装 mysql2 与 Pino
 cd server && npm install --omit=dev
 ```
 
@@ -147,6 +147,10 @@ cd server && npm install --omit=dev
 | `DB_NAME` | `drone_twin` | 数据库名称 |
 | `PORT` / `WEB_PORT` | `5180` | **统一同源单端口服务**（`server/index.js` 同时承载 `dist/` 静态资源、REST API 与 SSE） |
 | `API_PORT` | `5180` | 历史兼容环境变量（未显式分离时与 `PORT` 同端口） |
+| `LOG_LEVEL` | `info` | Pino JSON 日志级别 |
+| `CORS_ALLOWED_ORIGINS` | 空 | 允许跨域访问的完整 Origin，以逗号分隔。同源访问无需配置 |
+| `COOKIE_SECURE` / `TRUST_PROXY` | `false` | 显式要求 Secure Cookie，或从可信同机代理识别 HTTPS |
+| `SEED_ADMIN_ACCOUNTS` / `DEMO_MINIAPP_ENABLED` | 开发时启用 | 设置 `false` 关闭相应演示功能，生产环境强制关闭 |
 
 3. **验证数据库连通性**：
 
@@ -170,12 +174,11 @@ node server/test-db.js
 npm start
 # 或直接运行 node server/index.js
 ```
-启动成功标志：
+启动成功后，Pino JSON 日志的 msg 字段依次出现以下内容。
 ```text
-[api] MySQL 8.0.28 已连接
-[sim] 载入 10 个起降点 / 12 架无人机
-[api] http://127.0.0.1:5180
-[api] 实时流 http://127.0.0.1:5180/api/stream
+MySQL connected
+simulation loaded
+drone-twin ready
 ```
 
 2. **前端 React/TS 开发调试（可选，热更新）**：
@@ -209,6 +212,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 3600s;
@@ -218,6 +222,7 @@ server {
     location / {
         proxy_pass http://127.0.0.1:5180;
         proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Real-IP $remote_addr;
     }
 }
@@ -244,7 +249,11 @@ server {
 3. **登录与权限验证**：使用超管账号登录后，应可见 `A/C/B/D` 全部 Tab、顶部 `1x/2x/3x` 倍速条、右下角 `实时数据` 抽屉及右上角 `⚙ 权限管理`。
 4. **H5 小程序验证**：打开 `http://127.0.0.1:5180/miniapp`，首页站点与演示账号列表正常展示。
 
-### 5.2 预置账号速查（生产上线前请务必修改密码）
+### 5.2 生产管理员初始化与本地演示账号
+
+上线时设置 `NODE_ENV=production`。若库中没有启用的非演示超级管理员，首次启动前通过部署环境注入 `BOOTSTRAP_ADMIN_USERNAME` 与 `BOOTSTRAP_ADMIN_PASSWORD`。用户名使用 3–24 位字母、数字、下划线或短横线，密码至少 16 位。管理员创建成功后从部署配置移除这两个变量。已有的演示用户和历史记录会保留，生产环境会拒绝预置演示用户登录和使用既有会话。
+
+生产环境的两个演示账号接口返回空列表。短信发送、验证码登录和短信重置密码在接入真实短信前停用。小程序密码登录可继续使用。Nginx 在同机终止 HTTPS 时，可以配置 `COOKIE_SECURE=true`，或由 Nginx 覆盖 `X-Forwarded-Proto` 并配置 `TRUST_PROXY=true`。
 
 **后台管理演示账号**（登录门户自带快捷填充）：
 
@@ -273,9 +282,10 @@ server {
   ```powershell
   npm run check   # JS 语法检查 + tsc --noEmit
   npm run build   # Vite 生产构建到 dist/
-  npm test        # 8 套件 24 条自动化测试
+  npm test        # 自动化回归测试
   ```
 - **日志与健康状态**：
+  - API 响应包含 X-Request-Id，可用于关联访问日志和脱敏的 5xx 错误。请求体上限为 1 MiB，超限返回 413。
   - 后端定时自动清理 3 天前的 `telemetry_1s` 历史遥测（每小时执行一次）。
   - 导出每日运营/结算对账单：D 岗 `③ D3 日报与对账` 内直接下载 UTF-8 BOM CSV。
 

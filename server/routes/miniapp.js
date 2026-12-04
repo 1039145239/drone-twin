@@ -1,6 +1,7 @@
 const { query } = require('../db');
 const sim = require('../sim');
-const { orderGroupKeySql, summarizeFulfillment } = require('../order_fulfillment');
+const { orderGroupKeySql, summarizeFulfillment, parseOrderExtra } = require('../order_fulfillment');
+const { AppError } = require('../lib/errors');
 const { getBillingOrders, getPortsMap, orderFinancialState } = require('../order_reporting');
 const { createMiniappPayment, confirmMiniappPayment, refundCancelledMiniappOrder } = require('../miniapp_payments');
 const {
@@ -102,14 +103,7 @@ const getRoutes = {
     for (const r of rows) {
       if (seenOrderIds.has(r.id)) continue;
       seenOrderIds.add(r.id);
-      let extra = {};
-      if (r.extra) {
-        try {
-          extra = typeof r.extra === 'string' ? JSON.parse(r.extra) : r.extra;
-        } catch {
-          extra = {};
-        }
-      }
+      const extra = parseOrderExtra(r.extra);
       if (extra.source !== 'miniapp' || extra.userId !== user.id) continue;
       parsedRows.push({ r, extra });
     }
@@ -295,7 +289,7 @@ const getRoutes = {
   '/api/miniapp/order/track': async (url, res, req) => {
     const { user } = await requireAuthUser(query, req);
     const orderId = url.searchParams.get('id');
-    if (!orderId) throw new Error('缺少 id');
+    if (!orderId) throw new AppError('缺少 id');
     await assertOrderOwner(query, orderId, user);
     const rows = await query(`
       SELECT o.id, o.priority, o.from_port, o.to_port, o.weight_kg, o.status, o.extra, o.created_at,
@@ -310,9 +304,8 @@ const getRoutes = {
       LIMIT 1
     `, [orderId]);
     const r = rows[0];
-    if (!r) throw new Error('订单不存在');
-    let extra = {};
-    try { extra = r.extra ? (typeof r.extra === 'string' ? JSON.parse(r.extra) : r.extra) : {}; } catch {}
+    if (!r) throw new AppError('订单不存在', 404);
+    const extra = parseOrderExtra(r.extra);
 
     let groupRows = [r];
     if (extra.splitGroupId) {
@@ -334,8 +327,7 @@ const getRoutes = {
         for (const sr of sibs) {
           if (seenSibIds.has(sr.id)) continue;
           seenSibIds.add(sr.id);
-          let se = {};
-          try { se = sr.extra ? (typeof sr.extra === 'string' ? JSON.parse(sr.extra) : sr.extra) : {}; } catch {}
+          const se = parseOrderExtra(sr.extra);
           uniqSibs.push({ ...sr, _extra: se });
         }
         groupRows = uniqSibs.sort((a, b) => (Number(a._extra.splitIdx || 1) - Number(b._extra.splitIdx || 1)) || a.id.localeCompare(b.id));
@@ -467,8 +459,16 @@ const getRoutes = {
 
 const postRoutes = {
   '/api/miniapp/auth/send-code': async (body) => sendVerificationCode(body),
-  '/api/miniapp/auth/register': async (body) => registerUser(query, body),
-  '/api/miniapp/auth/login': async (body) => loginUser(query, body),
+  '/api/miniapp/auth/register': async (body, req) => {
+    const result = await registerUser(query, body);
+    req.userId = result.user.id;
+    return result;
+  },
+  '/api/miniapp/auth/login': async (body, req) => {
+    const result = await loginUser(query, body);
+    req.userId = result.user.id;
+    return result;
+  },
   '/api/miniapp/auth/reset-password': async (body) => resetPassword(query, body),
   '/api/miniapp/auth/logout': async (body, req) => logoutUser(query, req),
   '/api/miniapp/profile': async (body, req) => {

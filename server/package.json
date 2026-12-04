@@ -1,1 +1,1 @@
-{"name":"drone-twin-server","version":"0.1.0","private":true,"type":"commonjs","dependencies":{"mysql2":"^3.26.0"}}
+{"name":"drone-twin-server","version":"0.1.0","private":true,"type":"commonjs","dependencies":{"mysql2":"^3.26.0","pino":"^10.4.0"}}
