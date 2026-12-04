@@ -14,6 +14,9 @@ import { createGlbBuildings } from './scene/glbBuildings.js';
 import { detectRoofs } from './geo/roofs.js';
 import { mountPanels } from './ui/panels.js';
 import { ensureAdminAuthenticated, bindUserBarEvents } from './ui/authAdmin.js';
+import { createNfzController } from './ui/nfzController.js';
+import { createCameraController } from './ui/cameraController.js';
+
 
 const canvas = document.getElementById('scene');
 const loading = document.getElementById('loading');
@@ -107,6 +110,37 @@ function setText(id, v) {
 const urlRole = (new URLSearchParams(location.search).get('role') || 'C').toUpperCase();
 const initialRole = ['A', 'B', 'C', 'D'].includes(urlRole) ? urlRole : 'C';
 
+
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+const coordEl = document.getElementById('coord');
+
+
+let placingHouse = false;
+const nfz = createNfzController({
+  THREE,
+  scene,
+  canvas,
+  camera,
+  raycaster,
+  ndc,
+  getTerrain: () => terrain,
+  stopPlacingHouse: () => { placingHouse = false; },
+});
+const cam = createCameraController({
+  THREE,
+  scene,
+  canvas,
+  camera,
+  controls,
+  raycaster,
+  ndc,
+  getTerrain: () => terrain,
+  getFleet: () => fleet,
+  isPlacingNfz: () => nfz.isPlacing(),
+  onStopNfzDrawing: () => nfz.stopDrawing(),
+});
+
 const latestZoneByDrone = new Map();
 
 function connectSnapshotStream() {
@@ -130,8 +164,8 @@ function connectSnapshotStream() {
         if (d.manual && d.offRoute) nfzIntruders.push(d);
       }
       if (terrain) {
-        updateNoFlyZones(snap.noflyZones || []);
-        updateDetourRoutes(snap.drones || []);
+        nfz.updateNoFlyZones(snap.noflyZones || []);
+        nfz.updateDetourRoutes(snap.drones || []);
       }
       const nfzWarnEl = document.getElementById('nfz-warn-banner');
       if (nfzWarnEl) {
@@ -340,7 +374,7 @@ async function init(currentUser) {
         maxDist: 15000,
         anchor: '-100%',
         onClick: () => {
-          flyToPoint(p.x, gy + 20, p.z, 460);
+          cam.flyToPoint(p.x, gy + 20, p.z, 460);
           window.dispatchEvent(new CustomEvent('twin:village-select', { detail: { id: v.id, name: v.name } }));
         },
       });
@@ -352,7 +386,7 @@ async function init(currentUser) {
         maxDist: 2200,
         anchor: '0%',
         offsetPxY: 8,
-        onClick: () => flyToPoint(v.x, gy + 15, v.z, 260),
+        onClick: () => cam.flyToPoint(v.x, gy + 15, v.z, 260),
       });
     }
   } catch (e) {
@@ -364,27 +398,27 @@ async function init(currentUser) {
     const pid = e?.detail?.portId;
     const pt = projected.find((x) => x.id === pid);
     if (pt) {
-      flyToPoint(pt.x, terrain.sampleHeight(pt.x, pt.z) + 20, pt.z, 340);
+      cam.flyToPoint(pt.x, terrain.sampleHeight(pt.x, pt.z) + 20, pt.z, 340);
     }
   });
   window.addEventListener('twin:camera-preset', (e) => {
     const mode = e?.detail?.preset;
-    exitFollow();
+    cam.exitFollow();
     if (mode === 'overview') {
-      flyToPanorama();
+      cam.flyToPanorama();
     } else if (mode === 'hub') {
       const hub = projected.find((x) => x.id === 'P04') || projected[0];
-      if (hub) flyToPoint(hub.x, terrain.sampleHeight(hub.x, hub.z) + 24, hub.z, 360);
+      if (hub) cam.flyToPoint(hub.x, terrain.sampleHeight(hub.x, hub.z) + 24, hub.z, 360);
     } else if (mode === 'routes') {
-      flyToPoint(0, terrain.sampleHeight(0, 0) + 120, 0, Math.max(spanX, spanZ) * 0.42);
+      cam.flyToPoint(0, terrain.sampleHeight(0, 0) + 120, 0, Math.max(spanX, spanZ) * 0.42);
     } else if (mode === 'alert') {
       const latest = fleet?.latest?.drones || [];
       const bad = latest.find((d) => d.status === 'fault' || d.offRoute || d.battery < 25 || d.status === 'enroute');
       if (bad) {
         const pt = terrain.project(bad.lon, bad.lat);
-        flyToPoint(pt.x, terrain.sampleHeight(pt.x, pt.z) + (bad.alt || 20), pt.z, 260);
+        cam.flyToPoint(pt.x, terrain.sampleHeight(pt.x, pt.z) + (bad.alt || 20), pt.z, 260);
       } else {
-        flyToPoint(0, terrain.sampleHeight(0, 0) + 60, 0, 700);
+        cam.flyToPoint(0, terrain.sampleHeight(0, 0) + 60, 0, 700);
       }
     }
   });
@@ -403,7 +437,7 @@ async function init(currentUser) {
   if (sub) sub.textContent = 'PENGCHENGBA · 3.65 km² · T100S';
 
   // 7. 相机（初始稍远再平滑推进至全区总览视角，配合界面入场动画）
-  const initView = getPanoramaView();
+  const initView = cam.getPanoramaView();
   controls.target.copy(initView.target);
   camera.position.set(initView.pos.x + 180, initView.pos.y + 280, initView.pos.z + 120);
   controls.update();
@@ -413,16 +447,13 @@ async function init(currentUser) {
   if (loadingText) loadingText.textContent = '场景就绪，正在进入…';
   document.body.classList.remove('scene-preload');
   document.body.classList.add('scene-entering');
-  animateCameraTo(initView.pos, initView.target, 760);
+  cam.animateCameraTo(initView.pos, initView.target, 760);
   loading?.classList.add('done');
   setTimeout(() => document.body.classList.remove('scene-entering'), 900);
   setTimeout(() => loading?.remove(), 750);
 }
 
 // 鼠标指哪，显示经纬度（标点用）
-const raycaster = new THREE.Raycaster();
-const ndc = new THREE.Vector2();
-const coordEl = document.getElementById('coord');
 
 canvas.addEventListener('mousemove', (e) => {
   if (!terrain) return;
@@ -471,10 +502,6 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape') toggleDrawer(false);
 });
 
-document.getElementById('panorama-btn')?.addEventListener('click', () => {
-  flyToPanorama();
-});
-
 window.addEventListener('resize', () => {
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -506,122 +533,11 @@ document.querySelectorAll('#sim-speed-bar button[data-scale]').forEach((btn) => 
 });
 
 // 相机飞向某个世界坐标 / 全区全景过渡
-let camTween = null;
 let lastLabelAt = 0;
 let fpsFrames = 0;
 let fpsAt = performance.now();
 
-function animateCameraTo(toPos, toTarget, dur = 1100) {
-  camTween = {
-    fromPos: camera.position.clone(),
-    toPos: toPos.clone(),
-    fromTarget: controls.target.clone(),
-    toTarget: toTarget.clone(),
-    start: performance.now(),
-    dur,
-  };
-}
-
-function getPanoramaView() {
-  const sx = terrain?.spanX || 4172;
-  const sz = terrain?.spanZ || 4144;
-  const tx = sx * 0.186;
-  const tz = sz * 0.077;
-  const ty = (terrain?.sampleHeight(tx, tz) ?? terrain?.sampleHeight(0, 0) ?? 0) + 60;
-  const narrowBoost = camera.aspect && camera.aspect < 1.35 ? 1.2 / camera.aspect : 1;
-  return {
-    target: new THREE.Vector3(tx, ty, tz),
-    pos: new THREE.Vector3(sx * 0.59 * narrowBoost, ty + sx * 0.35 * narrowBoost, -sz * 0.021 * narrowBoost),
-  };
-}
-
-function flyToPanorama(dur = 1250) {
-  exitFollow();
-  const view = getPanoramaView();
-  animateCameraTo(view.pos, view.target, dur);
-}
-
-function flyToPoint(x, y, z, dist = 420) {
-  const toPos = new THREE.Vector3(x + dist * 0.55, y + dist * 0.62, z + dist * 0.7);
-  animateCameraTo(toPos, new THREE.Vector3(x, y, z), 1100);
-}
-
-// 选中机体：点画面里的飞机
-let selectedId = null;
-const selRing = new THREE.Mesh(
-  new THREE.RingGeometry(7, 11, 36),
-  new THREE.MeshBasicMaterial({ color: 0x25d0ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
-);
-selRing.rotation.x = -Math.PI / 2;
-selRing.visible = false;
-selRing.renderOrder = 5;
-scene.add(selRing);
-
-function pickDrone(clientX, clientY) {
-  if (!fleet || !terrain) return null;
-  const rect = canvas.getBoundingClientRect();
-  ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-  ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-  raycaster.setFromCamera(ndc, camera);
-
-  const hit = raycaster.intersectObject(fleet.mesh, false)[0];
-  if (hit && hit.instanceId != null && fleet.ids[hit.instanceId]) {
-    return fleet.ids[hit.instanceId];
-  }
-
-  // 兜底：找屏幕上离点击点最近的机（模型很小的时候点不准）
-  const latest = fleet.latest;
-  if (!latest) return null;
-  let best = null;
-  let bestD = 60;
-  for (const d of latest.drones) {
-    const p = terrain.project(d.lon, d.lat);
-    const gy = terrain.sampleHeight(p.x, p.z) + (d.alt || 0);
-    const v = new THREE.Vector3(p.x, gy, p.z).project(camera);
-    if (v.z >= 1) continue;
-    const sx = (v.x * 0.5 + 0.5) * rect.width;
-    const sy = (-v.y * 0.5 + 0.5) * rect.height;
-    const dist = Math.hypot(sx - (clientX - rect.left), sy - (clientY - rect.top));
-    if (dist < bestD) {
-      bestD = dist;
-      best = d.id;
-    }
-  }
-  return best;
-}
-
-let ptrDownX = 0;
-let ptrDownY = 0;
-canvas.addEventListener('pointerdown', (e) => {
-  ptrDownX = e.clientX;
-  ptrDownY = e.clientY;
-});
-
-canvas.addEventListener('click', (e) => {
-  if (placingNfz) return; // 放置模式时不选机
-  if (Math.hypot(e.clientX - ptrDownX, e.clientY - ptrDownY) > 6) return; // 拖拽旋转视野不触发点选
-  const id = pickDrone(e.clientX, e.clientY);
-  if (!id && followId) exitFollow();
-  window.dispatchEvent(new CustomEvent('twin:select', { detail: { id, fromScene: true } }));
-});
-
-// 从运力池点选：选中 + 镜头飞过去
-window.addEventListener('twin:select', (e) => {
-  const id = e?.detail?.id ?? null;
-  selectedId = id;
-  selRing.visible = !!id;
-  if (id && e?.detail?.fly) {
-    const snap = fleet?.latest;
-    const d = snap?.drones?.find((x) => x.id === id);
-    if (d) {
-      const p = terrain.project(d.lon, d.lat);
-      flyToPoint(p.x, terrain.sampleHeight(p.x, p.z) + (d.alt || 0), p.z, 320);
-    }
-  }
-});
-
 // ---------------- 建筑点选：点哪栋，哪栋立起来 ----------------
-let placingHouse = false;
 const placedHouses = [];
 const HOUSE_KEY = 'twin.houses.v2';
 
@@ -696,7 +612,7 @@ window.addEventListener('keydown', (e) => {
     }
   }
   if (e.code === 'KeyZ' && !e.ctrlKey && !e.metaKey) {
-    if (placingNfz) undoNfzPoint();
+    if (nfz.isPlacing()) nfz.undoPoint();
     else undoHouse();
   }
 });
@@ -723,413 +639,6 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyT' && scenery) {
     scenery.trees.visible = !scenery.trees.visible;
-  }
-});
-
-// 沉浸模式（隐藏所有面板，只留 3D）
-const focusBtn = document.getElementById('focus-btn');
-function toggleFocus() {
-  document.body.classList.toggle('focus');
-}
-focusBtn?.addEventListener('click', toggleFocus);
-
-// 禁飞区 3D 空域渲染、手绘任意多边形标注与自动绕飞路径渲染
-const nfzGroup = new THREE.Group();
-const nfzDraftGroup = new THREE.Group();
-const detourLinesGroup = new THREE.Group();
-scene.add(nfzGroup);
-scene.add(nfzDraftGroup);
-scene.add(detourLinesGroup);
-let lastNfzSig = '';
-let lastDetourSig = '';
-let placingNfz = false;
-let nfzDraftPoints = [];
-let nfzHoverPoint = null;
-let nfzPointerDown = null;
-
-function disposeGroupChildren(group) {
-  while (group.children.length) {
-    const ch = group.children.pop();
-    ch.geometry?.dispose?.();
-    ch.material?.dispose?.();
-  }
-}
-
-function buildPolygonZoneMeshes(group, rawPts, { fillColor = 0xff3b52, lineColor = 0xff4d5e, wallOpacity = 0.22, fillOpacity = 0.16, closed = true } = {}) {
-  if (!terrain || rawPts.length < 1) return;
-  const pts = rawPts.map((pt) => {
-    const p = pt.x != null ? pt : terrain.project(Number(pt.lon), Number(pt.lat));
-    const gy = terrain.sampleHeight(p.x, p.z);
-    return { x: p.x, z: p.z, gy };
-  });
-
-  const minY = Math.min(...pts.map((p) => p.gy)) - 12;
-  const maxY = Math.max(...pts.map((p) => p.gy));
-  const groundY = maxY + 6;
-  const topY = maxY + 190;
-
-  if (closed && pts.length >= 3) {
-    // 1. 垂直围栏墙体
-    const wallVerts = [];
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % pts.length];
-      wallVerts.push(
-        a.x, minY, a.z, b.x, minY, b.z, b.x, topY, b.z,
-        a.x, minY, a.z, b.x, topY, b.z, a.x, topY, a.z
-      );
-    }
-    const wallGeo = new THREE.BufferGeometry();
-    wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallVerts, 3));
-    const wallMat = new THREE.MeshBasicMaterial({
-      color: fillColor,
-      transparent: true,
-      opacity: wallOpacity,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    group.add(new THREE.Mesh(wallGeo, wallMat));
-
-    // 2. 顶部与贴地水平面填充
-    const contour = pts.map((p) => new THREE.Vector2(p.x, p.z));
-    const faces = THREE.ShapeUtils.triangulateShape(contour, []);
-    if (faces.length) {
-      const fillVerts = [];
-      for (const [i0, i1, i2] of faces) {
-        const p0 = pts[i0], p1 = pts[i1], p2 = pts[i2];
-        fillVerts.push(p0.x, groundY, p0.z, p1.x, groundY, p1.z, p2.x, groundY, p2.z);
-      }
-      const fillGeo = new THREE.BufferGeometry();
-      fillGeo.setAttribute('position', new THREE.Float32BufferAttribute(fillVerts, 3));
-      const fillMat = new THREE.MeshBasicMaterial({
-        color: fillColor,
-        transparent: true,
-        opacity: fillOpacity,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      group.add(new THREE.Mesh(fillGeo, fillMat));
-    }
-
-    // 3. 底部与顶部边界框线
-    for (const yLevel of [groundY + 0.5, topY]) {
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(
-        pts.map((p) => new THREE.Vector3(p.x, yLevel, p.z))
-      );
-      const lineMat = new THREE.LineBasicMaterial({ color: lineColor, transparent: true, opacity: yLevel === topY ? 0.55 : 0.92 });
-      group.add(new THREE.LineLoop(lineGeo, lineMat));
-    }
-  } else if (pts.length >= 2) {
-    const lineGeo = new THREE.BufferGeometry().setFromPoints(
-      pts.map((p) => new THREE.Vector3(p.x, p.gy + 8, p.z))
-    );
-    group.add(new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: lineColor, transparent: true, opacity: 0.9 })));
-  }
-}
-
-function updateNoFlyZones(zones) {
-  if (!terrain) return;
-  const sig = JSON.stringify(zones || []);
-  if (sig === lastNfzSig) return;
-  lastNfzSig = sig;
-  disposeGroupChildren(nfzGroup);
-  for (const z of zones || []) {
-    if (!z.active) continue;
-    if (z.shape === 'polygon' && Array.isArray(z.polygon) && z.polygon.length >= 3) {
-      buildPolygonZoneMeshes(nfzGroup, z.polygon, {
-        fillColor: 0xff3b52,
-        lineColor: 0xff4d5e,
-        wallOpacity: 0.24,
-        fillOpacity: 0.18,
-        closed: true,
-      });
-      continue;
-    }
-    const p = terrain.project(Number(z.lon), Number(z.lat));
-    const gy = terrain.sampleHeight(p.x, p.z);
-    const cylGeo = new THREE.CylinderGeometry(z.radiusM, z.radiusM, 190, 32, 1, true);
-    const cylMat = new THREE.MeshBasicMaterial({
-      color: 0xff3b52,
-      transparent: true,
-      opacity: 0.22,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const dome = new THREE.Mesh(cylGeo, cylMat);
-    dome.position.set(p.x, gy + 95, p.z);
-    nfzGroup.add(dome);
-
-    const ringGeo = new THREE.RingGeometry(Math.max(4, z.radiusM - 4), z.radiusM, 40);
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0xff4d5e, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(p.x, gy + 6, p.z);
-    nfzGroup.add(ring);
-  }
-}
-
-const nfzDrawBar = document.getElementById('nfz-draw-bar');
-const nfzDrawStatus = document.getElementById('nfz-draw-status');
-const nfzDrawName = document.getElementById('nfz-draw-name');
-const nfzDrawDone = document.getElementById('nfz-draw-done');
-const nfzDrawUndo = document.getElementById('nfz-draw-undo');
-const nfzDrawCancel = document.getElementById('nfz-draw-cancel');
-
-function syncNfzDrawBar() {
-  if (!nfzDrawBar) return;
-  nfzDrawBar.classList.toggle('on', placingNfz);
-  const cnt = nfzDraftPoints.length;
-  if (nfzDrawStatus) {
-    nfzDrawStatus.textContent = cnt < 3
-      ? `手绘禁飞区：已标 ${cnt} 个顶点（左键点击地图加点，至少 3 个点）`
-      : `手绘禁飞区：已标 ${cnt} 个顶点（双击地图或点「完成闭合」生成）`;
-  }
-  if (nfzDrawDone) nfzDrawDone.disabled = cnt < 3;
-  if (nfzDrawUndo) nfzDrawUndo.disabled = cnt === 0;
-}
-
-function renderNfzDraft() {
-  disposeGroupChildren(nfzDraftGroup);
-  if (!placingNfz || !terrain) return;
-  for (let i = 0; i < nfzDraftPoints.length; i++) {
-    const pt = nfzDraftPoints[i];
-    const dot = new THREE.Mesh(
-      new THREE.SphereGeometry(7, 12, 12),
-      new THREE.MeshBasicMaterial({ color: i === 0 ? 0x2be08a : 0x28d7ff })
-    );
-    dot.position.set(pt.x, pt.gy + 10, pt.z);
-    nfzDraftGroup.add(dot);
-  }
-  const previewPts = nfzHoverPoint ? [...nfzDraftPoints, nfzHoverPoint] : [...nfzDraftPoints];
-  if (previewPts.length >= 2) {
-    buildPolygonZoneMeshes(nfzDraftGroup, previewPts, {
-      fillColor: 0x28d7ff,
-      lineColor: 0x6bf2c6,
-      wallOpacity: 0.14,
-      fillOpacity: 0.14,
-      closed: previewPts.length >= 3,
-    });
-  }
-}
-
-let nfzReturnRole = null;
-
-function stopNfzDrawing() {
-  placingNfz = false;
-  nfzDraftPoints = [];
-  nfzHoverPoint = null;
-  nfzPointerDown = null;
-  canvas.style.cursor = '';
-  disposeGroupChildren(nfzDraftGroup);
-  syncNfzDrawBar();
-  const coordEl = document.getElementById('coord');
-  if (coordEl && coordEl.textContent.includes('手绘禁飞区')) coordEl.classList.remove('on');
-  document.body.classList.remove('nfz-drawing-overlay');
-  if (nfzReturnRole === 'D') {
-    nfzReturnRole = null;
-    window.dispatchEvent(new CustomEvent('twin:nfz-done'));
-  }
-}
-
-function updateDetourRoutes(drones = []) {
-  if (!terrain) return;
-  const detours = drones.filter(
-    (d) => (d.status === 'enroute' || d.status === 'returning')
-      && Array.isArray(d.routeWaypoints)
-      && d.routeWaypoints.length > 2
-  );
-  const sig = detours.map((d) => `${d.id}:${d.routeWaypoints.map((p) => p.join(',')).join(';')}`).join('|');
-  if (sig === lastDetourSig) return;
-  lastDetourSig = sig;
-  disposeGroupChildren(detourLinesGroup);
-  for (const d of detours) {
-    const pts = [];
-    const baseAlt = Math.max(36, Number(d.alt || 48));
-    for (let i = 0; i < d.routeWaypoints.length; i++) {
-      const [lon, lat] = d.routeWaypoints[i];
-      const p = terrain.project(lon, lat);
-      const gy = terrain.sampleHeight(p.x, p.z);
-      const arch = i > 0 && i < d.routeWaypoints.length - 1 ? 16 : 6;
-      pts.push(new THREE.Vector3(p.x, gy + Math.max(baseAlt, 42) + arch, p.z));
-    }
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const line = new THREE.Line(
-      geo,
-      new THREE.LineBasicMaterial({ color: 0x28d7ff, transparent: true, opacity: 0.92 })
-    );
-    line.renderOrder = 6;
-    detourLinesGroup.add(line);
-    for (let i = 1; i < pts.length - 1; i++) {
-      const wpDot = new THREE.Mesh(
-        new THREE.SphereGeometry(4.5, 10, 10),
-        new THREE.MeshBasicMaterial({ color: 0xffd176 })
-      );
-      wpDot.position.copy(pts[i]);
-      detourLinesGroup.add(wpDot);
-    }
-  }
-}
-
-function undoNfzPoint() {
-  if (!nfzDraftPoints.length) return;
-  nfzDraftPoints.pop();
-  syncNfzDrawBar();
-  renderNfzDraft();
-}
-
-async function finishNfzDrawing() {
-  if (nfzDraftPoints.length < 3) return;
-  const polygon = nfzDraftPoints.map((p) => ({ lon: p.lon, lat: p.lat }));
-  const name = (nfzDrawName?.value || '').trim();
-  const prevReturn = nfzReturnRole;
-  if (nfzDrawName) nfzDrawName.value = '';
-  try {
-    const r = await fetch('/api/zones/add', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, polygon }),
-    });
-    const data = await r.json();
-    const banner = document.getElementById('role-switch-banner');
-    if (banner && data?.zone) {
-      banner.textContent = prevReturn === 'D'
-        ? `✓ 已生成自定义禁飞区「${data.zone.name}」(${data.zone.id})`
-        : `✓ 已生成自定义禁飞区「${data.zone.name}」(${data.zone.id}) · 切至 D 岗可管理`;
-      banner.classList.add('show');
-      setTimeout(() => banner.classList.remove('show'), 2200);
-    }
-  } catch {}
-  stopNfzDrawing();
-}
-
-function pickTerrainPoint(e) {
-  if (!terrain) return null;
-  const rect = canvas.getBoundingClientRect();
-  ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-  ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-  raycaster.setFromCamera(ndc, camera);
-  const hit = raycaster.intersectObject(terrain.mesh, true)[0];
-  if (!hit) return null;
-  const g = terrain.unproject(hit.point.x, hit.point.z);
-  const gy = terrain.sampleHeight(hit.point.x, hit.point.z);
-  return { lon: g.lon, lat: g.lat, x: hit.point.x, z: hit.point.z, gy };
-}
-
-window.addEventListener('twin:nfz-place', (e) => {
-  const next = e?.detail?.on != null ? !!e.detail.on : !placingNfz;
-  if (!next) {
-    stopNfzDrawing();
-    return;
-  }
-  placingHouse = false;
-  placingNfz = true;
-  nfzReturnRole = e?.detail?.returnRole || null;
-  document.body.classList.toggle('nfz-drawing-overlay', nfzReturnRole === 'D');
-  nfzDraftPoints = [];
-  nfzHoverPoint = null;
-  canvas.style.cursor = 'crosshair';
-  if (nfzDrawName) nfzDrawName.value = '';
-  syncNfzDrawBar();
-  renderNfzDraft();
-});
-
-nfzDrawDone?.addEventListener('click', finishNfzDrawing);
-nfzDrawUndo?.addEventListener('click', undoNfzPoint);
-nfzDrawCancel?.addEventListener('click', stopNfzDrawing);
-
-canvas.addEventListener('pointerdown', (e) => {
-  if (!placingNfz) return;
-  nfzPointerDown = { x: e.clientX, y: e.clientY };
-});
-
-canvas.addEventListener('pointermove', (e) => {
-  if (!placingNfz || !terrain || !nfzDraftPoints.length) return;
-  const pt = pickTerrainPoint(e);
-  if (pt) {
-    nfzHoverPoint = pt;
-    renderNfzDraft();
-  }
-});
-
-canvas.addEventListener('contextmenu', (e) => {
-  if (!placingNfz) return;
-  e.preventDefault();
-  undoNfzPoint();
-});
-
-canvas.addEventListener('click', (e) => {
-  if (!placingNfz || !terrain) return;
-  if (nfzPointerDown && Math.hypot(e.clientX - nfzPointerDown.x, e.clientY - nfzPointerDown.y) > 6) {
-    return;
-  }
-  const pt = pickTerrainPoint(e);
-  if (!pt) return;
-  const prev = nfzDraftPoints[nfzDraftPoints.length - 1];
-  if (prev && Math.hypot(pt.x - prev.x, pt.z - prev.z) < 4) return;
-  nfzDraftPoints.push(pt);
-  syncNfzDrawBar();
-  renderNfzDraft();
-});
-
-canvas.addEventListener('dblclick', (e) => {
-  if (!placingNfz) return;
-  e.preventDefault();
-  if (nfzDraftPoints.length >= 3) finishNfzDrawing();
-});
-
-// 跟随视角
-let followId = null;
-let followMode = 'chase'; // chase | fpv
-let chaseHeading = null;
-const _chaseTarget = new THREE.Vector3();
-const _chaseBack = new THREE.Vector3();
-const cockpit = document.getElementById('cockpit');
-const fpvReticle = document.getElementById('fpv-reticle');
-
-function exitFollow(notify = true) {
-  const wasFollowing = !!followId;
-  followId = null;
-  chaseHeading = null;
-  controls.minDistance = 80;
-  controls.maxPolarAngle = Math.PI * 0.4;
-  cockpit?.classList.remove('on');
-  fpvReticle?.classList.remove('on');
-  if (notify && wasFollowing) {
-    window.dispatchEvent(new CustomEvent('twin:follow-changed', { detail: { id: null, mode: null } }));
-  }
-}
-
-controls.addEventListener('start', () => {
-  camTween = null;
-  if (followId && followMode === 'chase') {
-    exitFollow();
-  }
-});
-
-window.addEventListener('twin:follow', (e) => {
-  const id = e?.detail?.id || null;
-  const mode = e?.detail?.mode || 'chase';
-  if (!id) {
-    exitFollow(false);
-    return;
-  }
-  followId = id;
-  followMode = mode;
-  camTween = null;
-  chaseHeading = null;
-  controls.autoRotate = false;
-  controls.minDistance = mode === 'fpv' ? 5 : 22;
-  controls.maxPolarAngle = mode === 'fpv' ? Math.PI * 0.85 : Math.PI * 0.48;
-  const onFpv = mode === 'fpv';
-  cockpit?.classList.toggle('on', onFpv);
-  fpvReticle?.classList.toggle('on', onFpv);
-});
-
-window.addEventListener('keydown', (e) => {
-  if (e.code === 'KeyF' || e.code === 'Escape') {
-    exitFollow();
-    stopNfzDrawing();
   }
 });
 
@@ -1167,73 +676,10 @@ renderer.setAnimationLoop(() => {
     conflictGeo.setDrawRange(0, ci * 2);
     conflictGeo.attributes.position.needsUpdate = true;
 
-    // 选中环
-    if (selectedId) {
-      const t = placed.find((p) => p.id === selectedId);
-      if (t) {
-        selRing.position.set(t.x, terrain.sampleHeight(t.x, t.z) + 2, t.z);
-        selRing.visible = true;
-      } else {
-        selRing.visible = false;
-      }
-    } else {
-      selRing.visible = false;
-    }
 
-    if (followId) {
-      const t = placed.find((x) => x.id === followId);
-      if (t) {
-        if (followMode === 'fpv') {
-          const h = THREE.MathUtils.degToRad(t.heading || 0);
-          const fx = Math.sin(h);
-          const fz = -Math.cos(h);
-          const eye = new THREE.Vector3(t.pos.x + fx * 6, t.pos.y + 7, t.pos.z + fz * 6);
-          const look = new THREE.Vector3(t.pos.x + fx * 320, t.pos.y - 26, t.pos.z + fz * 320);
-          camera.position.lerp(eye, 0.35);
-          controls.target.lerp(look, 0.35);
-          if (cockpit) {
-            const spdMps = Number(t.speedMps ?? 0);
-            cockpit.querySelector('.cp-alt').textContent = Math.round(t.pos.y - terrain.sampleHeight(t.x, t.z)) + ' m';
-            cockpit.querySelector('.cp-hdg').textContent = String(Math.round(t.heading || 0)).padStart(3, '0') + '°';
-            cockpit.querySelector('.cp-spd').textContent = `${(spdMps * 3.6).toFixed(1)} km/h (${spdMps.toFixed(1)} m/s)`;
-            cockpit.querySelector('.cp-bat').textContent = Number(t.battery).toFixed(1) + '%';
-            const zName = latestZoneByDrone.get(t.id);
-            cockpit.querySelector('.cp-id').textContent = t.id + (t.offRoute ? ` ⚠禁飞区(${zName || '越界'})` : '');
-            const distEl = cockpit.querySelector('.cp-dist');
-            if (distEl) distEl.textContent = `${t.stationDistM || 0} / ${t.cumDistM || 0} m`;
-          }
-        } else {
-          const airborne = t.status !== 'idle' && t.status !== 'charging' && t.status !== 'fault' && t.status !== 'landed';
-          const rawH = Number.isFinite(t.heading) ? t.heading : 0;
-          if (chaseHeading === null) chaseHeading = rawH;
-          const dAng = ((rawH - chaseHeading + 540) % 360) - 180;
-          chaseHeading = ((chaseHeading + dAng * Math.min(1, 1 - Math.exp(-4.5 * dt))) % 360 + 360) % 360;
-
-          const rad = THREE.MathUtils.degToRad(chaseHeading + (airborne ? 0 : 32));
-          const bx = -Math.sin(rad);
-          const bz = Math.cos(rad);
-          const backDist = airborne ? 64 : 42;
-          const backUp = airborne ? 21 : 17;
-          const camX = t.pos.x + bx * backDist;
-          const camZ = t.pos.z + bz * backDist;
-          const groundUnderCam = terrain ? terrain.sampleHeight(camX, camZ) : 0;
-          const camY = Math.max(t.pos.y + backUp, groundUnderCam + 6);
-
-          _chaseTarget.set(t.pos.x, t.pos.y + (airborne ? 2.5 : 1.5), t.pos.z);
-          _chaseBack.set(camX, camY, camZ);
-          controls.target.lerp(_chaseTarget, 1 - Math.exp(-9.0 * dt));
-          camera.position.lerp(_chaseBack, 1 - Math.exp(-4.8 * dt));
-        }
-      }
-    }
-  }
-
-  if (camTween) {
-    const k = Math.min(1, (performance.now() - camTween.start) / camTween.dur);
-    const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
-    camera.position.lerpVectors(camTween.fromPos, camTween.toPos, e);
-    controls.target.lerpVectors(camTween.fromTarget, camTween.toTarget, e);
-    if (k >= 1) camTween = null;
+    cam.updateFrame(placed, dt, latestZoneByDrone);
+  } else {
+    cam.updateFrame(null, dt, latestZoneByDrone);
   }
 
   // FPS 统计
@@ -1273,37 +719,3 @@ renderer.setAnimationLoop(() => {
     else loading.textContent = '加载失败：' + err.message;
   }
 });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
