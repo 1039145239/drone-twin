@@ -1,6 +1,6 @@
 # 云翼农飞 · 彭城坝低空物流调度数字孪生系统（Drone-Twin）
 
-基于 **React 19 + TypeScript + Vite + Three.js + Node.js + MySQL 8.0** 构建的山地农业低空物流调度数字孪生平台（当前版本 `v0.2.0`），面向四川省阆中市彭城坝 `3.65 km²` 示范区，打通 **农户/飞手移动端（H5 + 微信小程序）** 与 **后台四岗协同工作台（A 数据分析 / B 装备作业 / C 调度撮合 / D 平台运营 + 超级管理员 RBAC 权限控制）** 的全链路实时闭环。
+基于 **React 19 + TypeScript + Vite + Three.js + Node.js + MySQL 8.0** 构建的山地农业低空物流调度数字孪生平台（当前版本 `v0.3.0`），面向四川省阆中市彭城坝 `3.65 km²` 示范区，打通 **农户/飞手移动端（H5 + 微信小程序）** 与 **后台四岗协同工作台（A 数据分析 / B 装备作业 / C 调度撮合 / D 平台运营 + 超级管理员 RBAC 权限控制）** 的全链路实时闭环。
 
 ---
 
@@ -71,7 +71,7 @@ drone-twin/
 │   ├── geo/                    # 地形分块、拼缝色彩统一、高程剖面与屋顶识别
 │   ├── scene/                  # 3D 机队、航网、村标、建筑、植被与大棚渲染
 │   └── ui/                     # 3D 控制器与桥接层（cameraController/nfzController/panels/authAdmin）
-├── tests/                      # Node 原生 node:test 自动化回归测试套件（8 套件 24 用例）
+├── tests/                      # Node 原生 node:test 自动化回归测试（59 用例）
 ├── scripts/                    # 一键启动与更新检查脚本（start-all.ps1 / update.ps1）
 ├── miniprogram/                # 微信小程序原生工程（可直接导入微信开发者工具）
 ├── public/                     # 三维模型（.glb）、Three.js 与本地离线瓦片（tiles/、tiles2/）
