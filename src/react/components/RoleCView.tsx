@@ -35,6 +35,8 @@ export function RoleCView() {
   const [userPickedMode, setUserPickedMode] = useState(false);
   const [cDispatchNotice, setCDispatchNotice] = useState('');
   const [pending, setPending] = useState<OrderMatchPending | null>(null);
+  const [verifiedMatch, setVerifiedMatch] = useState<string | null>(null);
+  const [businessDispatching, setBusinessDispatching] = useState(false);
   const [gateAnimStep, setGateAnimStep] = useState(5);
   const [liveFormOpen, setLiveFormOpen] = useState(false);
   const [pendingPreflightIds, setPendingPreflightIds] = useState<string[]>([]);
@@ -116,25 +118,47 @@ export function RoleCView() {
     }
   }
 
-  async function refreshOpenMatch() {
-    if (!pending) return;
-    try {
-      const url = '/api/orders/score?' + new URLSearchParams({ orderId: pending.order.id, mode: cDispatchMode });
-      const res = await fetch(url, { cache: 'no-store' });
-      const updated = res.ok ? ((await res.json()) as OrderMatchPending) : null;
-      setPending(updated || null);
-    } catch {
-      setPending(null);
-    }
-  }
+  const matchOrderId = pending?.order.id;
+  const matchKey = `${matchOrderId}:${cDispatchMode}`;
 
   useEffect(() => {
-    const handler = () => {
-      void refreshOpenMatch();
+    if (role !== 'C' || !authenticated || !matchOrderId || businessDispatching) return;
+    const controller = new AbortController();
+    const url = '/api/orders/score?' + new URLSearchParams({ orderId: matchOrderId, mode: cDispatchMode });
+    let inFlight = false;
+    const refresh = async () => {
+      if (inFlight || document.visibilityState !== 'visible') return;
+      inFlight = true;
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]);
+        const res = await fetch(url, { cache: 'no-store', signal });
+        const updated = res.ok ? (await res.json()) as OrderMatchPending : null;
+        if (controller.signal.aborted || document.visibilityState !== 'visible') return;
+        setVerifiedMatch(updated ? matchKey : null);
+        if (updated || res.status === 404 || res.status === 409) {
+          setPending((current) => current?.order.id === matchOrderId ? updated : current);
+        }
+      } catch {
+        if (!controller.signal.aborted) setVerifiedMatch(null);
+      } finally {
+        inFlight = false;
+      }
     };
-    window.addEventListener('twin:refresh-open-match', handler);
-    return () => window.removeEventListener('twin:refresh-open-match', handler);
-  });
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') setVerifiedMatch(null);
+      else void refresh();
+    };
+    void refresh();
+    const interval = window.setInterval(refresh, 1000);
+    window.addEventListener('twin:refresh-open-match', refresh);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      window.removeEventListener('twin:refresh-open-match', refresh);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [role, authenticated, matchOrderId, cDispatchMode, matchKey, businessDispatching]);
 
   // Clear open match if order cancelled or no longer pending
   const memOrders = snap?.orders ?? EMPTY_ORDERS;
@@ -156,6 +180,7 @@ export function RoleCView() {
       const r = await fetch(url, options);
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || '撮合请求失败');
+      setVerifiedMatch(null);
       setPending(data as OrderMatchPending);
     } catch (e) {
       window.alert(e instanceof Error ? e.message : '撮合请求失败');
@@ -172,11 +197,11 @@ export function RoleCView() {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || '派单失败');
-      if (pending?.order.id === orderId) setPending(null);
+      setPending((current) => current?.order.id === orderId ? null : current);
       const count = data.queuedCount ?? 0;
       if (data.taskId) {
         const stage = data.mode === 'confirm_b' ? '等待 B 岗安检' : '按指令自动飞行';
-        setCDispatchNotice(`${orderId} 已派给 ${data.drone}，${stage}${count ? `。同组另有 ${count} 个架次已入队` : ''}`);
+        setCDispatchNotice(`${orderId} ${data.businessOverride ? '已经营特批派给' : '已派给'} ${data.drone}，${stage}${count ? `。同组另有 ${count} 个架次已入队` : ''}`);
       } else {
         const stage = data.mode === 'confirm_b' ? '等待派给 B 岗' : '等待自动派单';
         setCDispatchNotice(`${orderId} · ${count} 架次已入队，${stage}${data.waitingReason ? `。${data.waitingReason}` : ''}`);
@@ -189,6 +214,16 @@ export function RoleCView() {
 
   function releaseOrder(orderId: string) {
     return sendDispatchAction('/api/orders/release', orderId, { mode: cDispatchMode });
+  }
+
+  async function dispatchWithBusinessOverride(orderId: string, droneId: string) {
+    setBusinessDispatching(true);
+    setVerifiedMatch(null);
+    try {
+      await sendDispatchAction('/api/orders/dispatch', orderId, { droneId, mode: cDispatchMode, businessOverride: true });
+    } finally {
+      setBusinessDispatching(false);
+    }
   }
 
   async function handleNewOrder() {
@@ -222,7 +257,6 @@ export function RoleCView() {
       setUserPickedMode(true);
       setCDispatchMode(result.defaultDispatchMode);
       setCDispatchNotice('');
-      await refreshOpenMatch();
     } catch (err) {
       window.alert(err instanceof Error ? err.message : '派单模式切换失败');
     }
@@ -281,6 +315,7 @@ export function RoleCView() {
   const conflicts = snap?.conflicts || [];
   const cands = pending?.candidates || [];
   const eligibleCount = cands.filter((c) => !c.reject).length;
+  const visibleCandidates = cands.filter((c, index) => index < 6 || c.businessOverrideEligible);
 
   return (
     <>
@@ -381,24 +416,45 @@ export function RoleCView() {
                   <div className={eligibleCount ? 'muted small' : 'bad small'}>
                     {eligibleCount ? `${eligibleCount} 架设备通过全部五项约束` : '当前没有设备同时通过五项约束'}
                   </div>
-                  {cands.slice(0, 6).map((c) => (
-                    <div key={c.drone} className={`match-row${c.reject ? ' rejected' : ''}`}>
+                  <div className="muted small">同一机体前四项全绿、仅第⑤项毛利未达标时可经营特批。</div>
+                  {visibleCandidates.map((c) => (
+                    <div key={c.drone} role="group" aria-label={`${c.drone} 派单校核`}
+                      className={`match-row${c.reject && !c.businessOverrideEligible ? ' rejected' : ''}`}>
                       <span className="m-id">{c.drone}</span>
-                      <span className="m-meta">
-                        {c.reject
-                          ? c.reject
-                          : `${c.dist_m}m · ${c.battery}% · 成本¥${c.unit_cost}/利¥${c.est_margin}${c.is_aged ? ' [老年机降权]' : ''}`}
-                      </span>
+                      <div className="m-meta">
+                        <div className="match-gates">
+                          {GATE_DEFS.map(([key, label]) => {
+                            const gate = c.gates?.[key];
+                            const description = `${label}${gate?.detail ? `：${gate.detail}` : ''}`;
+                            return (
+                              <span key={key} className={`gate-lamp ${gate?.ok ? 'pass' : 'fail'}`} role="img"
+                                title={description} aria-label={`${label} ${gate?.ok ? '达标' : '未达标'}`} />
+                            );
+                          })}
+                        </div>
+                        {c.reject || `${c.dist_m}m · ${c.battery}% · 成本¥${c.unit_cost}/利¥${c.est_margin}${c.is_aged ? ' [老年机降权]' : ''}`}
+                      </div>
                       <b className="m-score">{c.reject ? '—' : c.score.toFixed(3)}</b>
-                      {!c.reject && (
+                      <div className="match-actions">
+                        {!c.reject && (
+                          <button
+                            type="button"
+                            className="cmd tiny"
+                            disabled={businessDispatching}
+                            onClick={() => sendDispatchAction('/api/orders/dispatch', pending.order.id, { droneId: c.drone, mode: cDispatchMode })}
+                          >
+                            {cDispatchMode === 'confirm_b' ? '派给 B 岗' : '派它'}
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className="cmd tiny"
-                          onClick={() => sendDispatchAction('/api/orders/dispatch', pending.order.id, { droneId: c.drone, mode: cDispatchMode })}
+                          className="cmd tiny warn business-override"
+                          disabled={businessDispatching || isMelt || verifiedMatch !== matchKey || !c.businessOverrideEligible}
+                          onClick={() => void dispatchWithBusinessOverride(pending.order.id, c.drone)}
                         >
-                          {cDispatchMode === 'confirm_b' ? '派给 B 岗' : '派它'}
+                          经营特批派发
                         </button>
-                      )}
+                      </div>
                     </div>
                   ))}
                 </>

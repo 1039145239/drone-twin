@@ -683,6 +683,35 @@
     opacity: 0.45;
   }
 
+  .match-gates {
+    display: flex;
+    gap: 5px;
+    margin-bottom: 3px;
+  }
+
+  .match-gates .gate-lamp {
+    width: 6px;
+    height: 6px;
+  }
+
+  .match-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+
+  .cmd.business-override:enabled {
+    background: rgba(255, 176, 32, 0.16);
+  }
+
+  .cmd.business-override:disabled {
+    background: rgba(143, 162, 180, 0.1);
+    border-color: rgba(143, 162, 180, 0.25);
+    color: #8a97a5;
+    cursor: not-allowed;
+  }
+
   .m-id {
     width: 32px;
     color: #cfe6ff;

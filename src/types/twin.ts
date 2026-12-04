@@ -473,6 +473,7 @@ export interface MatchGateResult {
 
 export interface MatchCandidate {
   drone: string;
+  businessOverrideEligible?: boolean;
   reject?: string;
   is_aged?: boolean;
   dist_m?: number;

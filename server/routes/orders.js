@@ -267,10 +267,17 @@ const postRoutes = {
   },
 
   // 人工确认派单（支持 mode: 'auto' 自动飞行 | 'confirm_b' B岗确认）
-  '/api/orders/dispatch': async (body) => {
+  '/api/orders/dispatch': async (body, req) => {
     const orderId = body.orderId;
-    const r = await sim.dispatchManual(orderId, body.droneId || null, body.mode || 'auto');
-    await writeAuditLog({
+    const r = await sim.dispatchManual(orderId, body.droneId || null, body.mode || 'auto', { businessOverride: body.businessOverride });
+    await writeAuditLog(r.businessOverride ? {
+      query,
+      actor: 'C岗调度',
+      actionType: 'order_dispatch_business_override',
+      targetId: orderId,
+      summary: `订单 ${orderId} 经营特批派给 ${r.drone}（${r.mode}）`,
+      meta: { operatorId: req.userId, taskId: r.taskId, droneId: r.drone, mode: r.mode, estimatedMargin: r.estimatedMargin },
+    } : {
       query,
       actor: 'C岗调度',
       actionType: 'order_dispatch',

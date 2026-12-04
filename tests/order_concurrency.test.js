@@ -27,11 +27,11 @@ async function insertOrder(t, { id = fixtureId('O'), status = 'pending', extra =
   return { id, status, extra, from_port: 'P04', to_port: 'P05', weight_kg: 20, confirmStatus: 'confirmed', hold: true };
 }
 
-async function dispatchFixture(t, currentTask = null) {
+async function dispatchFixture(t, { currentTask = null, extra = {} } = {}) {
   const from = { id: 'P04', name: 'A', lat: 31.4645, lon: 106.0133 };
   const to = { id: 'P05', name: 'B', lat: 31.4693, lon: 106.0095 };
   const droneId = fixtureId('D');
-  const order = await insertOrder(t, { extra: { source: 'miniapp', payMode: 'credit', serviceType: 'lift', amount: 999999 } });
+  const order = await insertOrder(t, { extra: { source: 'miniapp', payMode: 'credit', serviceType: 'lift', amount: 999999, ...extra } });
   t.after(async () => {
     await query('DELETE FROM event_log WHERE drone_id=?', [droneId]);
     await query('DELETE FROM drone WHERE id=?', [droneId]);
@@ -44,7 +44,8 @@ async function dispatchFixture(t, currentTask = null) {
   sim.state.ports.set(to.id, to);
   sim.state.drones.set(droneId, { id: droneId, home: from, phase: 'idle', battery: 100, lat: from.lat, lon: from.lon });
   sim.state.profiles.set(droneId, {
-    maxPayloadKg: 50, radiusKm: 5, reviewStatus: 'approved', serviceTypes: 'lift', weeklySlots: '全周 全天', airspaceZone: '全区适飞走廊',
+    maxPayloadKg: 50, radiusKm: 5, healthScore: 95, reviewStatus: 'approved',
+    serviceTypes: 'lift', weeklySlots: '全周 全天', airspaceZone: '全区适飞走廊',
   });
   sim.state.dispatchCostModel = { perTripCost: 1 };
   sim.state.orders = [order];
@@ -104,11 +105,77 @@ test('cancelling and dispatching the same order concurrently commit exactly one 
 
 test('a persisted drone claim unseen by the simulation rolls back dispatch and leaves the order pending', async (t) => {
   const otherTaskId = fixtureId('T');
-  const { order, droneId } = await dispatchFixture(t, otherTaskId);
+  const { order, droneId } = await dispatchFixture(t, { currentTask: otherTaskId });
   await assert.rejects(sim.dispatchManual(order.id, droneId), { statusCode: 409, message: /已有新任务/ });
   const [drone] = await query('SELECT current_task_id FROM drone WHERE id=?', [droneId]);
   const [stored] = await query('SELECT status, dispatch_hold FROM delivery_order WHERE id=?', [order.id]);
   assert.equal(drone.current_task_id, otherTaskId);
   assert.deepEqual(stored, { status: 'pending', dispatch_hold: 1 });
+  assert.equal((await query('SELECT id FROM task WHERE order_id=?', [order.id])).length, 0);
+});
+
+test('business override assigns only the selected loss-making sortie and preserves B preflight', async (t) => {
+  const group = { splitGroupId: fixtureId('SP'), originalKg: 40, totalSorties: 2, groupMinSortieAmount: 0, sortieAmount: 0 };
+  const { order, droneId } = await dispatchFixture(t, { extra: { ...group, splitIdx: 1 } });
+  const sibling = await insertOrder(t, { id: `${order.id}-2`, extra: { ...group, splitIdx: 2 } });
+  const { candidates: [candidate] } = await sim.scoreForOrder(order.id, 'confirm_b');
+  assert.deepEqual(Object.values(candidate.gates).map(({ ok }) => ok), [true, true, true, true, false]);
+  assert.equal(candidate.businessOverrideEligible, true);
+  await assert.rejects(sim.dispatchManual(order.id, droneId, 'confirm_b'), { statusCode: 409 });
+  await assert.rejects(sim.dispatchManual(order.id, null, 'confirm_b', { businessOverride: true }), { statusCode: 400 });
+
+  const result = await sim.dispatchManual(order.id, droneId, 'confirm_b', { businessOverride: true });
+  assert.equal(result.businessOverride, true);
+  assert.equal(result.mode, 'confirm_b');
+  assert.equal(result.queuedCount, 0);
+  assert.equal(order.status, 'awaiting_b');
+  const [storedSibling] = await query('SELECT dispatch_hold FROM delivery_order WHERE id=?', [sibling.id]);
+  assert.equal(storedSibling.dispatch_hold, 1);
+  const [decision] = await query('SELECT reason FROM dispatch_decision WHERE task_id=?', [result.taskId]);
+  assert.match(decision.reason, /^经营特批.*毛利/);
+});
+
+test('business override rejects each failed operating gate even after a green preview', async (t) => {
+  const { order, droneId } = await dispatchFixture(t, { extra: { amount: 0 } });
+  const drone = sim.state.drones.get(droneId);
+  const profile = sim.state.profiles.get(droneId);
+  const checks = [
+    ['radius', profile, 'radiusKm', 0.1, /超半径/],
+    ['payload', profile, 'maxPayloadKg', 10, /超载荷/],
+    ['battery', drone, 'battery', 10, /剩余电量不足/],
+    ['schedule', sim.state.weatherMeltdown, 'active', true, /气象熔断/],
+  ];
+  for (const [gate, target, key, value, message] of checks) {
+    const { candidates: [before] } = await sim.scoreForOrder(order.id, 'auto');
+    assert.equal(before.businessOverrideEligible, true);
+    const original = target[key];
+    target[key] = value;
+    try {
+      const { candidates: [after] } = await sim.scoreForOrder(order.id, 'auto');
+      assert.equal(after.gates[gate].ok, false);
+      assert.equal(after.businessOverrideEligible, false);
+      await assert.rejects(sim.dispatchManual(order.id, droneId, 'auto', { businessOverride: true }), { statusCode: 409, message });
+    } finally {
+      target[key] = original;
+    }
+  }
+  const [stored] = await query('SELECT status, dispatch_hold FROM delivery_order WHERE id=?', [order.id]);
+  assert.deepEqual(stored, { status: 'pending', dispatch_hold: 1 });
+  assert.equal((await query('SELECT id FROM task WHERE order_id=?', [order.id])).length, 0);
+});
+
+test('business override requires a computed loss and rejects healthy margins or missing quotes', async (t) => {
+  const { order, droneId } = await dispatchFixture(t);
+  const { candidates: [profitable] } = await sim.scoreForOrder(order.id, 'auto');
+  assert.equal(profitable.gates.cost.ok, true);
+  assert.equal(profitable.businessOverrideEligible, false);
+  await assert.rejects(sim.dispatchManual(order.id, droneId, 'auto', { businessOverride: true }), { statusCode: 409, message: /第五项/ });
+
+  order.extra = { ...order.extra, splitGroupId: fixtureId('SP') };
+  await query('UPDATE delivery_order SET extra=? WHERE id=?', [JSON.stringify(order.extra), order.id]);
+  const { candidates: [unknown] } = await sim.scoreForOrder(order.id, 'auto');
+  assert.equal(unknown.gates.cost.ok, false);
+  assert.equal(unknown.businessOverrideEligible, false);
+  await assert.rejects(sim.dispatchManual(order.id, droneId, 'auto', { businessOverride: true }), { statusCode: 409, message: /缺少整单报价或架次分摊/ });
   assert.equal((await query('SELECT id FROM task WHERE order_id=?', [order.id])).length, 0);
 });
