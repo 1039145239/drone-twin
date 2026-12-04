@@ -522,22 +522,17 @@ const postRoutes = {
 
     const pFrom = portMap.get(fromPort);
     const pTo = portMap.get(toPort);
-    const R = 6371000, rad = Math.PI / 180;
-    const dLat = (Number(pTo.lat) - Number(pFrom.lat)) * rad;
-    const dLon = (Number(pTo.lon) - Number(pFrom.lon)) * rad;
-    const a = Math.sin(dLat / 2) ** 2 + Math.cos(Number(pFrom.lat) * rad) * Math.cos(Number(pTo.lat) * rad) * Math.sin(dLon / 2) ** 2;
-    const km = (2 * R * Math.asin(Math.sqrt(a))) / 1000;
-
-    let amount = 0;
-    if (serviceType === 'lift') {
-      amount = 80 + Math.max(0, weightKg - 5) * 5 + Math.max(0, km - 3) * 7;
-    } else if (serviceType === 'spray') {
-      amount = 30 + Math.max(3, acreage || 10) * 14;
-    } else {
-      amount = 25 + Math.max(3, acreage || 10) * 11 + Math.max(0, Number(body.fertilizerKg || 0)) * 0.4;
-    }
-    if (priority === 'urgent') amount += 25;
-    amount = Math.round(amount);
+    const { haversineKm, estimateOrderPricing } = require('../../shared/pricing.mjs');
+    const km = haversineKm(pFrom, pTo);
+    const pricing = estimateOrderPricing({
+      serviceType,
+      weightKg,
+      acreage: acreage || 10,
+      km,
+      priority,
+      fertilizerKg: body.fertilizerKg,
+    });
+    const amount = pricing.roundedTotal;
     if (!Number.isFinite(weightKg) || !Number.isFinite(amount) || amount <= 0 || amount > 99999999.99) {
       throw Object.assign(new Error('订单计价参数无效'), { statusCode: 400 });
     }

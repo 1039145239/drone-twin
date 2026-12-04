@@ -1,0 +1,472 @@
+// 小程序预约下单、实时统一计价、支付与订单列表渲染
+import { haversineKm, estimateOrderPricing } from '../../shared/pricing.mjs';
+import { state, CROPS_BY_SVC, PRESETS, $, $$, toast, api, requireLogin, switchTab, hooks } from './state.js';
+import { isDroneStillEnroute, undeliveredSortieSet, openTrackView } from './trackMap.js';
+import { syncCreditCapability, loadMe, openCertModal } from './auth.js';
+
+export function calcEstimate() {
+  const f = state.form;
+  const ports = state.home?.vertiports || [];
+  const p1 = ports.find((p) => p.id === f.fromPort);
+  const p2 = ports.find((p) => p.id === f.toPort);
+  const km = haversineKm(p1, p2);
+  const pricing = estimateOrderPricing({
+    serviceType: f.serviceType,
+    weightKg: f.weightKg,
+    acreage: f.acreage,
+    km,
+    priority: f.priority,
+  });
+  $('#estPrice').textContent = '¥' + pricing.roundedTotal;
+  $('#estDesc').textContent = pricing.desc;
+}
+
+function renderCropPills() {
+  const list = CROPS_BY_SVC[state.form.serviceType] || CROPS_BY_SVC.lift;
+  if (!list.includes(state.form.crop)) state.form.crop = list[0];
+  $('#cropPills').innerHTML = list
+    .map((c) => `<button class="choice-pill ${state.form.crop === c ? 'active' : ''}" data-crop="${c}">${c}</button>`)
+    .join('');
+  $$('#cropPills .choice-pill').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      state.form.crop = btn.dataset.crop;
+      renderCropPills();
+    })
+  );
+}
+
+function syncFormUI() {
+  const svc = state.form.serviceType;
+  $$('#serviceTabs .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.svc === svc));
+  const isLift = svc === 'lift';
+  $('#rowFromPort').style.display = isLift ? 'flex' : 'none';
+  $('#lblTo').textContent = isLift ? '送达地点' : '作业村落 / 就近起降点';
+  $('#rowPlotName').style.display = isLift ? 'none' : 'flex';
+  $('#rowWeight').style.display = isLift ? 'flex' : 'none';
+  $('#rowAcreage').style.display = isLift ? 'none' : 'flex';
+  $('#lblCrop').textContent = isLift ? '吊运货物类型' : svc === 'spray' ? '作物与防虫对象' : '肥料 / 播撒物';
+  $('#valWeight').textContent = state.form.weightKg + ' kg';
+  $('#valAcre').textContent = state.form.acreage + ' 亩';
+  $('#inpFromPort').value = state.form.fromPort;
+  $('#inpToPort').value = state.form.toPort;
+  $('#inpPlotName').value = state.form.plotName;
+  renderCropPills();
+  calcEstimate();
+}
+
+
+
+export function openOrderSheet(svc, preset = null) {
+  requireLogin(async () => {
+    if (state.user?.certStatus !== 'approved') {
+      await loadMe(true);
+    }
+    if (state.user?.certStatus !== 'approved') {
+      const msg = state.user?.certStatus === 'pending'
+        ? '实名认证正在 A/D 岗审核中，通过后即可下单'
+        : state.user?.certStatus === 'rejected'
+        ? '实名认证未通过，请重新提交审核后再下单'
+        : '未完成实名认证不能下单，请先提交实名信息';
+      toast(msg);
+      openCertModal();
+      return;
+    }
+    state.form.serviceType = svc || 'lift';
+    if (preset) Object.assign(state.form, preset);
+    if (state.form.serviceType === 'lift' && state.form.fromPort === state.form.toPort) {
+      state.form.toPort = state.home?.vertiports?.find((p) => p.id !== state.form.fromPort)?.id || 'P05';
+    }
+    syncCreditCapability();
+    syncFormUI();
+    $('#orderSheet').classList.add('open');
+  });
+}
+
+
+
+function bindChoiceGroup(selector, key) {
+  $$(selector + ' .choice-pill').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (key === 'payMode' && b.dataset.val === 'credit' && !state.user?.canCredit) {
+        toast(state.user?.certStatus === 'pending' ? '实名审核中，通过后可用挂账' : '请先在「我的」提交实名认证审核');
+        return;
+      }
+      $$(selector + ' .choice-pill').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      state.form[key] = b.dataset.val;
+      calcEstimate();
+    })
+  );
+}
+
+
+export async function payMiniappOrder(orderId) {
+  const pending = await api('/api/miniapp/order/pay', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId }),
+  });
+  if (pending.paymentStatus === 'succeeded') {
+    toast('该订单已付款');
+    return true;
+  }
+  if (!window.confirm(`确认模拟支付 ¥${Number(pending.amount).toFixed(2)}？`)) return false;
+  const result = await api('/api/miniapp/payment/confirm', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paymentId: pending.paymentId }),
+  });
+  if (result.paymentStatus !== 'succeeded') throw new Error('支付仍未完成');
+  toast('模拟支付成功');
+  return true;
+}
+
+function renderOrders() {
+  let list = state.orders;
+  if (state.filter === 'active') {
+    list = list.filter((o) => o.isActive);
+  } else if (state.filter === 'credit') {
+    list = list.filter((o) => o.isCreditPending || o.isUnpaid);
+  } else if (state.filter === 'done') {
+    list = list.filter((o) => o.settlementStatus === 'settled');
+  }
+
+  const box = $('#orderList');
+  if (!list.length) {
+    box.innerHTML = `
+      <div style="background:#fff;border-radius:18px;padding:44px 20px;text-align:center;color:var(--muted);border:1px solid var(--line)">
+        <div style="font-size:28px;margin-bottom:8px">🌾</div>
+        <b style="color:var(--pine);display:block;margin-bottom:4px">暂无该状态订单</b>
+        <span style="font-size:12px">点击底部“首页”即可随时预约无人机作业</span>
+      </div>`;
+    return;
+  }
+
+  box.innerHTML = list
+    .map((o) => {
+      let badgeCls = 'st-done';
+      let badgeTxt = '已完成';
+      let stepLevel = 4;
+      if (o.status === 'pending') {
+        badgeCls = 'st-pending'; badgeTxt = o.canPay && o.payMode === 'wechat' ? '等待付款' : '待飞手接单'; stepLevel = 1;
+      } else if (o.status === 'assigned') {
+        badgeCls = 'st-flying'; badgeTxt = '飞手已接单·准备起飞'; stepLevel = 2;
+      } else if (o.status === 'in_flight') {
+        badgeCls = 'st-flying'; badgeTxt = '无人机作业飞行中'; stepLevel = 3;
+      } else if (o.status === 'cancelled') {
+        badgeCls = 'st-done'; badgeTxt = '已取消'; stepLevel = 0;
+      } else if (o.status === 'partial') {
+        badgeCls = 'st-credit'; badgeTxt = '合运部分取消 · 待处理'; stepLevel = o.deliveredCount > 0 ? 3 : 1;
+      } else if (o.isCreditPending) {
+        badgeCls = 'st-credit'; badgeTxt = '已完工·挂账待结'; stepLevel = 4;
+      }
+
+      const routeDesc = o.serviceType === 'lift'
+        ? `航线：${o.fromName} → ${o.toName}`
+        : `地块：${o.plotName}（就近 ${o.toName}）`;
+      const workSpec = o.serviceType === 'lift'
+        ? `吊运 ${o.weightKg} kg${o.crop ? ' · ' + o.crop : ''}`
+        : `${o.acreage || 10} 亩${o.crop ? ' · ' + o.crop : ''}`;
+
+      const pendingSortieIds = undeliveredSortieSet(o);
+      const matchingLive = Object.values(state.liveDrones).filter(
+        (dr) => isDroneStillEnroute(dr) && pendingSortieIds.has(dr.orderId)
+      );
+      const allPickup = matchingLive.length
+        ? matchingLive.every((dr) => dr.legTarget === 'pickup')
+        : (o.legTarget === 'pickup');
+      const targetWord = allPickup ? '距取货点' : '距终点';
+      const arriveSuffix = allPickup ? '到达取货点' : '到达';
+      const liveDist = matchingLive.length
+        ? Math.max(...matchingLive.map((d) => (allPickup ? (d.distToPickupM ?? d.legDistM ?? 0) : (d.legDistM ?? d.distToDestM ?? 0))))
+        : o.distToDestM;
+      const liveEta = matchingLive.length
+        ? Math.max(...matchingLive.map((d) => (allPickup ? (d.legEtaSec ?? d.etaSec ?? 0) : (d.legEtaSec ?? d.etaSec ?? 0))))
+        : o.etaSec;
+      const isTrackable = o.isActive || o.status === 'partial';
+      const distText = liveDist != null
+        ? (liveDist >= 1000 ? `${(liveDist / 1000).toFixed(2)} km` : `${Math.round(liveDist)} m`)
+        : null;
+      const droneSummary = o.sortieCount > 1
+        ? `${o.sortieCount}架次协同 · 已达 ${o.deliveredCount || 0}/${o.sortieCount}${o.cancelledCount ? ` · 已取消 ${o.cancelledCount} 架次` : ''}${o.droneIds?.length ? ` (${o.droneIds.join('/')})` : ''}`
+        : (o.droneId ? `派单机体：<b>${o.droneId}</b>` : '');
+
+      const paymentText = { unpaid: '未付款', pending: '付款待确认', partial: '部分已付', succeeded: '已付款', cancelled: '支付已关闭' }[o.paymentStatus];
+      const settlementText = { not_due: o.payMode === 'credit' ? '挂账待履约' : '待履约', pending: '待结算', settled: '已结清', cancelled: '结算已关闭', review: '待核对' }[o.settlementStatus];
+      const financialText = o.refundStatus === 'succeeded'
+        ? `已退款 ¥${Number(o.refundAmount).toFixed(2)}` : [paymentText, settlementText].filter(Boolean).join(' · ');
+      return `
+        <div class="order-card">
+          <div class="oc-top">
+            <span class="oc-svc">${o.serviceLabel} <span style="font-weight:400;color:var(--muted);font-size:11.5px">#${o.id}</span></span>
+            <span class="oc-badge ${badgeCls}">${badgeTxt}</span>
+          </div>
+          <div class="oc-body">
+            <div>${routeDesc}</div>
+            <div class="oc-meta">
+              <span>${workSpec}</span>
+              <span>预约：${o.schedule}</span>
+              ${droneSummary ? `<span>${droneSummary}</span>` : ''}
+            </div>
+            ${isTrackable ? `
+            <div class="oc-track-bar" data-track="${o.id}">
+              <span>🛰️ ${distText ? `${targetWord} <b>${distText}</b>${liveEta ? ` · 约 ${liveEta} 秒${arriveSuffix}` : ''}` : '正在等待无人机起飞...'}</span>
+              <span style="font-weight:700">实时位置 ›</span>
+            </div>` : ''}
+            ${stepLevel > 0 ? `
+            <div class="oc-steps">
+              <span class="oc-step ${stepLevel >= 1 ? 'done' : ''}"><i></i>下单</span>
+              <span class="oc-step ${stepLevel >= 2 ? 'done' : ''}"><i></i>接单</span>
+              <span class="oc-step ${stepLevel >= 3 ? 'done' : ''}"><i></i>作业</span>
+              <span class="oc-step ${stepLevel >= 4 ? 'done' : ''}"><i></i>完成</span>
+            </div>` : ''}
+          </div>
+          <div class="oc-foot">
+            <div class="oc-price">¥${o.amount}<small>${financialText}</small></div>
+            <div class="oc-btns">
+              ${o.canCancel ? `<button class="btn-sm" data-cancel="${o.id}">取消</button>` : ''}
+              ${isTrackable ? `<button class="btn-sm primary" data-track="${o.id}">地图追踪</button>` : `<button class="btn-sm primary" data-reorder="${o.id}">再来一单</button>`}
+              ${o.canPay ? `<button class="btn-sm amber" data-pay="${o.id}">${o.canSettle ? '支付待结账单' : '立即付款'}</button>` : ''}
+            </div>
+          </div>
+        </div>`;
+    })
+    .join('');
+
+  $$('[data-track]').forEach((b) =>
+    b.addEventListener('click', () => openTrackView(b.dataset.track))
+  );
+
+  $$('[data-pay]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      if (b.disabled) return;
+      b.disabled = true;
+      try {
+        await payMiniappOrder(b.dataset.pay);
+      } catch (e) { toast(e.message); }
+      finally { b.disabled = false; loadOrders(); }
+    })
+  );
+
+  $$('[data-cancel]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      try {
+        const result = await api('/api/miniapp/order/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderId: b.dataset.cancel }),
+        });
+        toast(result.refundStatus === 'succeeded' ? `订单已取消，已模拟退款 ¥${Number(result.refundAmount).toFixed(2)}` : '订单已取消');
+        loadOrders();
+      } catch (e) { toast(e.message); }
+    })
+  );
+
+  $$('[data-reorder]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const o = state.orders.find((x) => x.id === b.dataset.reorder);
+      if (!o) return;
+      openOrderSheet(o.serviceType, {
+        fromPort: o.fromPort,
+        toPort: o.toPort,
+        plotName: o.plotName,
+        weightKg: o.weightKg,
+        acreage: o.acreage || 12,
+        crop: o.crop || CROPS_BY_SVC[o.serviceType][0],
+      });
+    })
+  );
+}
+
+
+
+let homeReqInFlight = false;
+export async function loadHome() {
+  if (homeReqInFlight) return;
+  homeReqInFlight = true;
+  try {
+    const data = await api('/api/miniapp/home');
+    state.home = data;
+    $('#homeFleetText').textContent = `附近 ${data.availableDrones} 架空闲 / 共 ${data.totalDrones} 架 T100S`;
+    $('#homeEta').textContent = `最快 ${data.etaMin} 分钟到场`;
+    $('#weatherBadge').textContent = data.weather.badge;
+    $('#weatherShort').innerHTML = `${data.weather.tempC}°C · ${data.weather.wind} · <span style="white-space:nowrap">降水${data.weather.rainProb}</span>`;
+
+    const optsHtml = data.vertiports
+      .map((p) => `<option value="${p.id}">${p.name} (${p.id})</option>`)
+      .join('');
+    $('#inpFromPort').innerHTML = optsHtml;
+    $('#inpToPort').innerHTML = optsHtml;
+    syncFormUI();
+  } catch (e) {
+    console.warn('home load fail', e);
+  } finally {
+    homeReqInFlight = false;
+  }
+}
+
+let ordersReqInFlight = false;
+export async function loadOrders() {
+  if (!state.token || !state.user) return;
+  if (ordersReqInFlight) return;
+  ordersReqInFlight = true;
+  try {
+    const data = await api('/api/miniapp/orders');
+    state.orders = data.orders;
+    state.stats = data.stats;
+
+    const active = data.orders.filter((o) => o.isActive);
+    const badge = $('#tabOrderBadge');
+    badge.textContent = active.length;
+    badge.classList.toggle('show', active.length > 0);
+
+    if (active.length > 0) {
+      const top = active[0];
+      const sIds = undeliveredSortieSet(top);
+      const mLive = Object.values(state.liveDrones).filter((d) => isDroneStillEnroute(d) && sIds.has(d.orderId));
+      const allPick = mLive.length ? mLive.every((d) => d.legTarget === 'pickup') : (top.legTarget === 'pickup');
+      const dM = mLive.length
+        ? Math.max(...mLive.map((d) => (allPick ? (d.distToPickupM ?? d.legDistM ?? 0) : (d.legDistM ?? d.distToDestM ?? 0))))
+        : top.distToDestM;
+      const fleetTxt = top.sortieCount > 1
+        ? `${top.droneIds?.length ? top.droneIds.join('/') + ' ' : ''}${top.sortieCount}架协同`
+        : (top.droneId ? `${top.droneId} 飞行中` : '正在派单');
+      $('#liveBanner').style.display = 'flex';
+      $('#liveBanner').dataset.orderId = top.id;
+      $('#liveBannerTitle').textContent = `${top.serviceLabel}（#${top.id}）· ${fleetTxt}`;
+      $('#liveBannerSub').textContent = dM != null
+        ? `${allPick ? '距取货点' : '距终点'} ${Math.round(dM)} m · 点击实时追踪无人机位置`
+        : `${top.plotName || top.toName} · 点击查看实时地图定位`;
+    } else {
+      $('#liveBanner').style.display = 'none';
+      delete $('#liveBanner').dataset.orderId;
+    }
+
+    $('#kpiTotal').textContent = data.stats.total || 0;
+    $('#kpiCredit').textContent = '¥' + (data.stats.creditAmount || 0);
+    $('#kpiAcres').textContent = (data.stats.totalAcres || 0) + '亩';
+    const cBadge = $('#creditBadge');
+    if (data.stats.creditCount > 0) {
+      cBadge.style.display = 'inline-block';
+      cBadge.textContent = `${data.stats.creditCount} 笔待结`;
+    } else {
+      cBadge.style.display = 'none';
+    }
+
+    if (state.tab === 'orders') renderOrders();
+  } catch (e) {
+    console.warn('orders load fail', e);
+  } finally {
+    ordersReqInFlight = false;
+  }
+}
+
+
+
+export function bindOrderEvents() {
+  $$('[data-open-order]').forEach((el) =>
+    el.addEventListener('click', () => openOrderSheet(el.dataset.openOrder))
+  );
+
+  $('#closeOrderSheet').addEventListener('click', () => $('#orderSheet').classList.remove('open'));
+  $('#closeModalSheet').addEventListener('click', () => $('#modalSheet').classList.remove('open'));
+  ['#orderSheet', '#modalSheet', '#authSheet'].forEach((sel) => {
+    const mask = $(sel);
+    mask?.addEventListener('click', (e) => {
+      if (e.target !== mask) return;
+      if (sel === '#authSheet') state.pendingAction = null;
+      mask.classList.remove('open');
+    });
+  });
+
+  $$('#serviceTabs .seg-btn').forEach((b) =>
+    b.addEventListener('click', () => {
+      state.form.serviceType = b.dataset.svc;
+      syncFormUI();
+    })
+  );
+
+  $$('.step-btn').forEach((b) =>
+    b.addEventListener('click', () => {
+      const delta = Number(b.dataset.step);
+      if (b.dataset.target === 'weight') {
+        state.form.weightKg = Math.max(5, Math.min(95, state.form.weightKg + delta));
+      } else {
+        state.form.acreage = Math.max(3, Math.min(200, state.form.acreage + delta));
+      }
+      syncFormUI();
+    })
+  );
+
+
+
+  bindChoiceGroup('#schedulePills', 'schedule');
+  bindChoiceGroup('#payPills', 'payMode');
+  bindChoiceGroup('#prioPills', 'priority');
+
+  $('#inpFromPort').addEventListener('change', (e) => { state.form.fromPort = e.target.value; calcEstimate(); });
+  $('#inpToPort').addEventListener('change', (e) => { state.form.toPort = e.target.value; calcEstimate(); });
+  $('#inpPlotName').addEventListener('input', (e) => { state.form.plotName = e.target.value; });
+
+
+
+  $$('.preset-item').forEach((el) =>
+    el.addEventListener('click', () => {
+      const p = PRESETS[el.dataset.preset];
+      if (p) openOrderSheet(p.serviceType, p);
+    })
+  );
+
+  // 提交订单
+  $('#submitOrderBtn').addEventListener('click', async () => {
+    const btn = $('#submitOrderBtn');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = '发布中...';
+    try {
+      const payload = {
+        ...state.form,
+        remark: $('#inpRemark').value.trim(),
+        fromPort: state.form.serviceType === 'lift' ? state.form.fromPort : 'P04',
+      };
+      const res = await api('/api/miniapp/order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      $('#orderSheet').classList.remove('open');
+      switchTab('orders');
+      if (res.order.payMode === 'wechat') {
+        try { await payMiniappOrder(res.order.id); }
+        catch (e) { toast('付款未完成：' + e.message); }
+      } else {
+        openTrackView(res.order.id);
+      }
+      Promise.all([loadOrders(), loadHome()]).catch(() => {});
+    } catch (e) {
+      toast('下单失败：' + e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '确认发布订单';
+    }
+  });
+
+
+
+  $$('#orderFilters .f-chip').forEach((b) =>
+    b.addEventListener('click', () => {
+      $$('#orderFilters .f-chip').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      state.filter = b.dataset.filter;
+      renderOrders();
+    })
+  );
+
+
+
+  $('#liveBanner').addEventListener('click', () => {
+    const oid = $('#liveBanner').dataset.orderId;
+    if (oid) openTrackView(oid);
+    else switchTab('orders');
+  });
+}
+
+hooks.loadOrders = loadOrders;
+hooks.openOrderSheet = openOrderSheet;
+hooks.payMiniappOrder = payMiniappOrder;
