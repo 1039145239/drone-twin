@@ -17,11 +17,14 @@ export function createAAnalyticsRefresh(update) {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(4500)]);
     try {
       const response = await fetch('/api/a/analytics', { cache: 'no-store', signal });
-      if (!response.ok) return;
+      if (!response.ok) return false;
       const data = await response.json();
-      if (!signal.aborted) update(data);
+      if (signal.aborted) return false;
+      update(data);
+      return true;
     } catch {
       // Keep the previous report and retry on the next refresh.
+      return false;
     } finally {
       if (current === request) current = undefined;
     }

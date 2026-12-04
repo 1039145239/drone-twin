@@ -271,6 +271,7 @@ export interface AnalyticsComparePoint {
 
 export interface AnalyticsPayload {
   fixedTotal: number;
+  perTripBattery: number;
   trips: number;
   perTripCost: number;
   revenueTrip: number;

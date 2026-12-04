@@ -1,7 +1,7 @@
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { query, pool } = require('../server/db');
-const { getFullAnalytics } = require('../server/analytics');
+const { calcCostModel, getFullAnalytics } = require('../server/analytics');
 const { dayKey, getPortsMap, getBillingOrders, summarizeOrderMonth } = require('../server/order_reporting');
 
 const API_BASE = process.env.API_BASE_URL || 'http://127.0.0.1:5180';
@@ -30,6 +30,28 @@ describe('Monthly Analytics & Village Drilldown Consistency', () => {
       }).catch(() => {});
     }
     await pool.end();
+  });
+
+  it('calculates equipment depreciation and all batteries across the annual sortie plan', () => {
+    const base = calcCostModel();
+    assert.equal(base.param.amort_years, 5);
+    assert.equal(base.param.battery_count, 4);
+    assert.equal(base.insuranceYear, 1200);
+    assert.equal(base.pilotYear, 20000);
+    assert.equal(base.depreciation, 13600);
+    assert.equal(base.perTripBattery, 76);
+    assert.equal(base.annualBattery, 13680);
+    assert.equal(base.fixedTotal, 48480);
+    assert.equal(base.perTripCost, 269.33);
+
+    const adjusted = calcCostModel({ ...base.param, amort_years: 4, battery_count: 6, insurance_year: 0, pilot_year: 0 }, {
+      batteryDeltaPct: 10, dailySorties: 2,
+    });
+    assert.equal(adjusted.depreciation, 17000);
+    assert.equal(adjusted.perTripBattery, 125.4);
+    assert.equal(adjusted.annualBattery, 91542);
+    assert.equal(adjusted.fixedTotal, 108542);
+    assert.equal(adjusted.perTripCost, 148.69);
   });
 
   it('matches getFullAnalytics monthly and village drilldown totals against order_reporting ledger', async () => {
@@ -105,5 +127,42 @@ describe('Monthly Analytics & Village Drilldown Consistency', () => {
     assert.ok(Number.isFinite(sens.monthlySummary.settledRevenue));
     assert.equal(sens.sensitivity.model.revenueTrip, 300);
     assert.ok(Number.isFinite(sens.sensitivity.model.perTripCost));
+  });
+
+  it('persists the four editable cost parameters and recalculates base and sensitivity reports', async () => {
+    cookieA ??= await loginRoleA();
+    const get = async (path) => {
+      const res = await fetch(`${API_BASE}${path}`, { headers: { Cookie: cookieA } });
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+    const save = (body) => fetch(`${API_BASE}/api/cost/param`, {
+      method: 'POST',
+      headers: { Cookie: cookieA, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const { param: original } = await get('/api/cost');
+    const edits = { amort_years: 4, battery_count: 6, insurance_year: 825.5, pilot_year: 0 };
+    const restore = Object.fromEntries(Object.keys(edits).map((key) => [key, original[key]]));
+
+    try {
+      const invalid = await save({ amort_years: 0, battery_count: 1.5 });
+      assert.equal(invalid.status, 400);
+      assert.deepEqual((await invalid.json()).issues.map(({ field }) => field), ['body.amort_years', 'body.battery_count']);
+
+      assert.equal((await save(edits)).status, 200);
+      const { param, calc } = await get('/api/cost');
+      for (const [field, value] of Object.entries(edits)) assert.equal(param[field], value);
+      const report = await get('/api/a/analytics?batteryDeltaPct=10&dailySorties=2');
+      const batteryCost = param.battery_price / param.battery_cycles * edits.battery_count;
+      const annualCost = param.purchase_price / edits.amort_years + batteryCost * param.annual_trips + edits.insurance_year;
+      assert.equal(report.perTripBattery, Number(batteryCost.toFixed(2)));
+      assert.equal(report.fixedTotal, Number(annualCost.toFixed(2)));
+      assert.equal(calc.perTrip, Number((annualCost / param.annual_trips).toFixed(2)));
+      assert.equal(report.forC.perTripCost, calc.perTrip);
+      assert.equal(report.sensitivity.model.perTripBattery, Number((batteryCost * 1.1).toFixed(2)));
+    } finally {
+      assert.equal((await save(restore)).status, 200);
+    }
   });
 });

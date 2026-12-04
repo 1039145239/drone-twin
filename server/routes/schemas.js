@@ -9,6 +9,8 @@ const optionalText = text.optional();
 const numericText = text.trim().regex(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i).transform(Number);
 const number = z.union([z.number(), numericText]).pipe(z.number());
 const optionalNumber = number.nullish();
+const positiveTinyInt = number.pipe(z.int().min(1).max(127)).nullish();
+const nonnegativeNumber = number.pipe(z.number().nonnegative()).nullish();
 const count = z.union([z.literal('').transform(() => undefined), numericText.pipe(z.int().nonnegative())]).optional();
 const override = z.union([z.literal('').transform(() => 0), numericText.pipe(z.number())]).optional();
 const phone = z.union([text, z.int().transform(String)]).pipe(text.trim().regex(/^1\d{10}$/));
@@ -79,10 +81,12 @@ const postSchemas = {
   '/api/admin/users/update': z.object({ ...account, ...accountId, status: z.enum(['active', 'disabled']).optional() }),
   '/api/admin/users/reset-password': z.object({ ...accountId, newPassword: text.min(6) }),
   '/api/admin/farmer/judge': z.object({ userId: id, decision, reason: optionalText, actorRole: optionalText }),
-  '/api/cost/param': z.object(Object.fromEntries([
-    'purchase_price', 'amort_years', 'battery_price', 'battery_count', 'battery_cycles',
-    'insurance_year', 'pilot_year', 'annual_trips', 'revenue_trip',
-  ].map((key) => [key, number.pipe(z.number().nonnegative()).nullish()]))),
+  '/api/cost/param': z.object({
+    purchase_price: nonnegativeNumber, amort_years: positiveTinyInt,
+    battery_price: nonnegativeNumber, battery_count: positiveTinyInt, battery_cycles: nonnegativeNumber,
+    insurance_year: nonnegativeNumber, pilot_year: nonnegativeNumber,
+    annual_trips: nonnegativeNumber, revenue_trip: nonnegativeNumber,
+  }),
   '/api/cost/reset': empty,
   '/api/settle': z.object({ ...orderId, ...settlement }),
   '/api/d/settle-batch': z.object({ orderIds: z.array(id).min(1), ...settlement }),

@@ -24,15 +24,15 @@ function calcCostModel(paramRow, overrides = {}) {
     revenue_trip: 260,
   };
 
-  const purchasePrice = Number(p.purchase_price || 68000);
+  const purchasePrice = Number(p.purchase_price ?? 68000);
   const amortYears = Math.max(1, Number(p.amort_years || 5));
   const batteryDeltaPct = Number(overrides.batteryDeltaPct || 0);
-  const baseBatteryPrice = Number(p.battery_price || 5700);
+  const baseBatteryPrice = Number(p.battery_price ?? 5700);
   const batteryPrice = baseBatteryPrice * (1 + batteryDeltaPct / 100);
   const batteryCount = Math.max(1, Number(p.battery_count || 4));
   const batteryCycles = Math.max(1, Number(p.battery_cycles || 300));
-  const insuranceYear = Number(p.insurance_year || 1200);
-  const pilotYear = Number(p.pilot_year || 20000);
+  const insuranceYear = Number(p.insurance_year ?? 1200);
+  const pilotYear = Number(p.pilot_year ?? 20000);
   const trips = overrides.dailySorties != null
     ? Math.max(1, Math.round(Number(overrides.dailySorties) * 365))
     : Math.max(1, Number(p.annual_trips || 180));
@@ -41,8 +41,8 @@ function calcCostModel(paramRow, overrides = {}) {
     : Number(p.revenue_trip || 260);
 
   const depreciation = purchasePrice / amortYears;
-  const perTripBattery = batteryPrice / batteryCycles;
-  const annualBattery = perTripBattery * batteryCount * trips;
+  const perTripBattery = batteryPrice / batteryCycles * batteryCount;
+  const annualBattery = perTripBattery * trips;
   const fixedTotal = depreciation + annualBattery + insuranceYear + pilotYear;
   const perTripCost = fixedTotal / trips;
   const margin = revenueTrip - perTripCost;
@@ -54,7 +54,7 @@ function calcCostModel(paramRow, overrides = {}) {
       model: p.model || 'DJI T100S',
       purchase_price: purchasePrice,
       amort_years: amortYears,
-      battery_price: Math.round(batteryPrice),
+      battery_price: Number(batteryPrice.toFixed(2)),
       battery_count: batteryCount,
       battery_cycles: batteryCycles,
       insurance_year: insuranceYear,
@@ -62,14 +62,14 @@ function calcCostModel(paramRow, overrides = {}) {
       annual_trips: trips,
       revenue_trip: revenueTrip,
     },
-    depreciation: Math.round(depreciation),
+    depreciation: Number(depreciation.toFixed(2)),
     perTripBattery: Number(perTripBattery.toFixed(2)),
-    annualBattery: Math.round(annualBattery),
-    insuranceYear: Math.round(insuranceYear),
-    pilotYear: Math.round(pilotYear),
-    fixedTotal: Math.round(fixedTotal),
-    perTripCost: Number(perTripCost.toFixed(1)),
-    margin: Number(margin.toFixed(1)),
+    annualBattery: Number(annualBattery.toFixed(2)),
+    insuranceYear,
+    pilotYear,
+    fixedTotal: Number(fixedTotal.toFixed(2)),
+    perTripCost: Number(perTripCost.toFixed(2)),
+    margin: Number(margin.toFixed(2)),
     breakeven,
     trips,
     revenueTrip,
@@ -222,6 +222,7 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
       { key: 'flight', label: '飞手运维', value: baseModel.pilotYear, color: '#9b7bff' },
     ],
     fixedTotal: baseModel.fixedTotal,
+    perTripBattery: baseModel.perTripBattery,
     perTripCost: baseModel.perTripCost,
     breakeven: baseModel.breakeven,
     trips: baseModel.trips,

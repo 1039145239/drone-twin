@@ -14,6 +14,7 @@ import type {
 } from '../../types/twin';
 
 type RoleATab = 'monitor' | 'ledger' | 'health' | 'profit';
+const AMORT_YEAR_PRESETS = [3, 4, 5, 6];
 
 export function RoleAView() {
   const role = useTwinSelector((s) => s.role);
@@ -43,25 +44,30 @@ export function RoleAView() {
   const [sensData, setSensData] = useState<AnalyticsPayload | null>(null);
 
   const saveTimerRef = useRef<number | null>(null);
+  const costSaveQueueRef = useRef(Promise.resolve());
   const revisionRef = useRef(0);
+  const sensRef = useRef(sens);
   const sensReqRef = useRef(0);
 
   const boardEl = typeof document !== 'undefined' ? document.getElementById('react-board-a') : null;
 
+  async function loadCost() {
+    const response = await fetch('/api/cost', { cache: 'no-store', signal: AbortSignal.timeout(4500) });
+    if (!response.ok) throw new Error('成本参数读取失败');
+    const data = (await response.json()) as { param: CostParam | null };
+    if (data.param) setCostParam(data.param);
+  }
+
   async function loadExtras() {
     try {
-      const [lRes, cRes] = await Promise.all([
+      const [lRes] = await Promise.all([
         fetch('/api/a/ledger', { cache: 'no-store' }),
-        fetch('/api/cost', { cache: 'no-store' }),
+        loadCost().catch(() => {}),
         analyticsRefresh.refresh(),
       ]);
       if (lRes.ok) {
         const lData = (await lRes.json()) as { devices?: LedgerDevice[] };
         setLedger(lData.devices || []);
-      }
-      if (cRes.ok) {
-        const cData = (await cRes.json()) as { param?: CostParam };
-        if (cData?.param) setCostParam(cData.param);
       }
     } catch {
       /* ignore */
@@ -110,7 +116,7 @@ export function RoleAView() {
     }
   }
 
-  async function refreshSensitivity(nextSens = sens) {
+  async function refreshSensitivity(nextSens = sensRef.current) {
     const req = ++sensReqRef.current;
     const qs = new URLSearchParams({
       batteryDeltaPct: String(nextSens.batteryDeltaPct),
@@ -118,13 +124,20 @@ export function RoleAView() {
       unitPrice: String(nextSens.unitPrice),
     });
     try {
-      const r = await fetch('/api/a/analytics?' + qs.toString(), { cache: 'no-store' });
-      if (!r.ok) return;
+      const r = await fetch('/api/a/analytics?' + qs.toString(), { cache: 'no-store', signal: AbortSignal.timeout(4500) });
+      if (!r.ok) return false;
       const data = (await r.json()) as AnalyticsPayload;
       if (req === sensReqRef.current) setSensData(data);
+      return true;
     } catch {
-      /* ignore */
+      return false;
     }
+  }
+
+  function changeSensitivity(next: typeof sens) {
+    sensRef.current = next;
+    setSens(next);
+    void refreshSensitivity(next);
   }
 
   useEffect(() => {
@@ -159,8 +172,7 @@ export function RoleAView() {
         unitPrice: Number(costParam.revenue_trip || 260),
       };
       setSensInit(true);
-      setSens(next);
-      void refreshSensitivity(next);
+      changeSensitivity(next);
     }
   }, [role, sensInit, costParam]);
 
@@ -185,51 +197,51 @@ export function RoleAView() {
     return () => window.clearInterval(id);
   }, [role, tab, selectedDroneId]);
 
-  function scheduleCostSave(field: keyof CostParam, value: number) {
+  function queueCostWrite(draft: Partial<CostParam> | null, rev: number) {
+    const reset = draft === null;
+    costSaveQueueRef.current = costSaveQueueRef.current.then(async () => {
+      try {
+        const res = await fetch(reset ? '/api/cost/reset' : '/api/cost/param', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(draft ?? {}),
+        });
+        if (!res.ok) throw new Error(((await res.json()) as { error?: string }).error || '接口请求失败');
+      } catch (err) {
+        if (rev === revisionRef.current) {
+          setCostStatus(`${reset ? '还原' : '保存'}失败 · ${err instanceof Error ? err.message : '接口请求失败'}`);
+        }
+        return;
+      }
+      window.dispatchEvent(new CustomEvent('twin:refresh-open-match'));
+      if (rev !== revisionRef.current) return;
+      const [cost, report, sensitivity] = await Promise.allSettled([
+        loadCost(), analyticsRefresh.refresh(), refreshSensitivity(),
+      ]);
+      if (rev !== revisionRef.current) return;
+      if (cost.status === 'fulfilled') setCostDraft({});
+      const refreshed = cost.status === 'fulfilled' && report.status === 'fulfilled' && report.value &&
+        sensitivity.status === 'fulfilled' && sensitivity.value;
+      setCostStatus(`${reset ? '已还原基线' : '已保存'}，${refreshed ? '结果已刷新' : '部分结果刷新失败'}`);
+    });
+  }
+
+  function scheduleCostSave(field: keyof CostParam, value: number, immediate = false) {
     const nextDraft = { ...costDraft, [field]: value };
     setCostDraft(nextDraft);
     const rev = ++revisionRef.current;
     setCostStatus('正在保存成本参数…');
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(async () => {
-      if (rev !== revisionRef.current) return;
-      try {
-        const res = await fetch('/api/cost/param', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(nextDraft),
-        });
-        if (!res.ok) throw new Error(((await res.json()) as { error?: string }).error || '成本参数保存失败');
-        setCostDraft({});
-        await loadExtras();
-        await refreshSensitivity();
-        window.dispatchEvent(new CustomEvent('twin:refresh-open-match'));
-        if (rev === revisionRef.current) setCostStatus('已保存，结果已刷新');
-      } catch (err) {
-        if (rev === revisionRef.current) {
-          setCostStatus(`保存失败 · ${err instanceof Error ? err.message : '保存失败'}`);
-        }
-      }
-    }, 600);
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    if (immediate) queueCostWrite(nextDraft, rev);
+    else saveTimerRef.current = window.setTimeout(() => queueCostWrite(nextDraft, rev), 600);
   }
 
-  async function handleResetCost() {
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+  function handleResetCost() {
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
     const rev = ++revisionRef.current;
     setCostDraft({});
     setCostStatus('正在还原基线…');
-    try {
-      const res = await fetch('/api/cost/reset', { method: 'POST' });
-      if (!res.ok) throw new Error(((await res.json()) as { error?: string }).error || '基线还原失败');
-      await loadExtras();
-      await refreshSensitivity();
-      window.dispatchEvent(new CustomEvent('twin:refresh-open-match'));
-      if (rev === revisionRef.current) setCostStatus('已还原基线，结果已刷新');
-    } catch (err) {
-      if (rev === revisionRef.current) {
-        setCostStatus(`还原或刷新失败 · ${err instanceof Error ? err.message : '还原失败'}`);
-      }
-    }
+    queueCostWrite(null, rev);
   }
 
   async function handleJudge(droneId: string, decision: 'approved' | 'rejected') {
@@ -838,7 +850,7 @@ export function RoleAView() {
               </div>
 
               <div className="a-card" id="a-base-cost-result">
-                <h3 className="panel-title">年总成本（¥{fmt(analytics?.fixedTotal || 0)}）</h3>
+                <h3 className="panel-title">年总成本（¥{fmt(analytics?.fixedTotal || 0, 2)}）</h3>
                 <div className="chart-row">
                   <div>
                     <DonutSvg parts={analytics?.costBreakdown || [{ value: 1, color: '#28d7ff' }]} size={104} unit="元" />
@@ -848,16 +860,22 @@ export function RoleAView() {
                       <div key={c.label} className="legend-row">
                         <i style={{ background: c.color }} />
                         <span>{c.label}</span>
-                        <b>¥{fmt(c.value)}</b>
+                        <b>¥{fmt(c.value, 2)}</b>
                       </div>
                     ))}
                   </div>
                 </div>
                 {analytics && (
-                  <div className="small" style={{ marginTop: 8 }}>
-                    ¥{fmt(analytics.fixedTotal)} ÷ {fmt(analytics.trips)} 架次 ={' '}
-                    <b>¥{fmt(analytics.perTripCost, 2)}/架次</b>，供 C 岗撮合使用
-                  </div>
+                  <>
+                    <div className="kv">
+                      <span className="k">单次电池分摊</span>
+                      <b className="v">¥{fmt(analytics.perTripBattery, 2)}/架次</b>
+                    </div>
+                    <div className="small" style={{ marginTop: 8 }}>
+                      ¥{fmt(analytics.fixedTotal, 2)} ÷ {fmt(analytics.trips)} 架次 ={' '}
+                      <b>¥{fmt(analytics.perTripCost, 2)}/架次</b>，供 C 岗撮合使用
+                    </div>
+                  </>
                 )}
                 <div className="muted small">建议定价 ¥{(analytics?.suggestedPriceRange || [0, 0]).join('~')}/架次</div>
               </div>
@@ -865,7 +883,7 @@ export function RoleAView() {
               <div className="a-card">
                 <div className="panel-head">
                   <h3 className="panel-title">成本基础参数</h3>
-                  <button type="button" className="cmd tiny" id="a-cost-reset" onClick={() => void handleResetCost()}>
+                  <button type="button" className="cmd tiny" id="a-cost-reset" onClick={handleResetCost}>
                     还原基线
                   </button>
                 </div>
@@ -873,18 +891,25 @@ export function RoleAView() {
                   {(
                     [
                       ['purchase_price', '购机价(元)', 0, 0.01, 68000],
-                      ['battery_price', '电池单价(元)', 0, 1, 5700],
+                      ['battery_price', '电池单价(元)', 0, 0.01, 5700],
                       ['battery_cycles', '电池循环(次)', 1, 1, 300],
                       ['annual_trips', '年作业架次', 1, 1, 180],
+                      ['insurance_year', '保险分摊(元/年)', 0, 0.01, 1200],
                       ['pilot_year', '飞手运维(元/年)', 0, 0.01, 20000],
                       ['revenue_trip', '单次收入(元)', 0, 0.01, 260],
-                    ] as Array<[keyof CostParam, string, number, number, number]>
-                  ).map(([field, label, min, step, fallback]) => (
-                    <label key={field}>
+                      ['amort_years', '折旧年限（年）', 1, 1, 5, 127],
+                      ['battery_count', '配套电池数量（块）', 1, 1, 4, 127],
+                    ] as Array<[keyof CostParam, string, number, number, number, number?]>
+                  ).map(([field, label, min, step, fallback, max]) => (
+                    <label
+                      key={field}
+                      style={field === 'amort_years' || field === 'battery_count' ? { gridColumn: '1 / -1' } : undefined}
+                    >
                       {label}
                       <input
                         type="number"
                         min={min}
+                        max={max}
                         step={step}
                         required
                         value={draftParam[field] ?? fallback}
@@ -896,6 +921,25 @@ export function RoleAView() {
                       />
                     </label>
                   ))}
+                </div>
+                <div role="group" aria-label="切换折旧年限" style={{ marginTop: 8 }}>
+                  <div className="muted small" style={{ marginBottom: 4 }}>切换折旧年限</div>
+                  <div className="subtabs pill-wrap">
+                    {AMORT_YEAR_PRESETS.map((years) => {
+                      const selected = (draftParam.amort_years ?? 5) === years;
+                      return (
+                        <button
+                          key={years}
+                          type="button"
+                          className={`subtab ${selected ? 'on' : ''}`}
+                          aria-pressed={selected}
+                          onClick={() => scheduleCostSave('amort_years', years, true)}
+                        >
+                          {years}年
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 <div className="muted small" id="a-cost-status" role="status" style={{ marginTop: 6 }}>
                   {costStatus}
@@ -963,8 +1007,7 @@ export function RoleAView() {
                     value={sens.batteryDeltaPct}
                     onChange={(e) => {
                       const next = { ...sens, batteryDeltaPct: Number(e.target.value) };
-                      setSens(next);
-                      void refreshSensitivity(next);
+                      changeSensitivity(next);
                     }}
                   />
                   <b id="sl-bat-v">
@@ -983,8 +1026,7 @@ export function RoleAView() {
                     value={sens.dailySorties}
                     onChange={(e) => {
                       const next = { ...sens, dailySorties: Number(e.target.value) };
-                      setSens(next);
-                      void refreshSensitivity(next);
+                      changeSensitivity(next);
                     }}
                   />
                   <b id="sl-trips-v">{sens.dailySorties} 架次/日</b>
@@ -1000,8 +1042,7 @@ export function RoleAView() {
                     value={sens.unitPrice}
                     onChange={(e) => {
                       const next = { ...sens, unitPrice: Number(e.target.value) };
-                      setSens(next);
-                      void refreshSensitivity(next);
+                      changeSensitivity(next);
                     }}
                   />
                   <b id="sl-price-v">¥{sens.unitPrice}</b>
