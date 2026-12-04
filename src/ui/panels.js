@@ -21,15 +21,8 @@ import {
   resetCost,
   openDroneDetailModal,
   pickFromPool,
-  sendCmd,
-  getActiveBDrone,
 } from './panelState.js';
 import { twinStore } from '../react/mountReact.tsx';
-import {
-  renderB,
-  updateBTelemetryInPlace,
-  isManualKeysActive,
-} from './roleB.js';
 
 // ---------------- 入口 ----------------
 export function mountPanels(root, authUser = null) {
@@ -63,26 +56,20 @@ export function mountPanels(root, authUser = null) {
     try {
       const is2DBoard = state.role === 'A' || state.role === 'D';
       bottom.style.display = is2DBoard ? 'none' : 'flex';
-      if (state.role === 'C') {
+      if (state.role === 'C' || state.role === 'B') {
         legacyLeft.innerHTML = '';
         legacyRight.innerHTML = '';
         legacyBottom.innerHTML = '';
         return;
       }
-      // 输入表单焦点、虚拟摇杆拖拽/操控中、A/D宽屏工作台或刚点按时，不重建 DOM，避免丢失焦点或打断交互
+      // A/D 宽屏工作台保留期间由各自 controller 控制刷新
       const activeTag = document.activeElement?.tagName;
       const inForm = (activeTag === 'INPUT' || activeTag === 'SELECT') && root.contains(document.activeElement);
       const wbOpen = Boolean(document.querySelector('.wb-modal.open'));
       const isAView = state.role === 'A';
       const isDView = state.role === 'D';
-      const activeB = state.role === 'B' ? getActiveBDrone() : null;
-      const isBManualDom = state.role === 'B' && !!state.manualId && activeB?.id === state.manualId;
-      const isBJoyBusy = state.role === 'B' && (state.manualJoyDragging || isManualKeysActive() || isBManualDom);
 
-      if (fromSnapshot && (inForm || wbOpen || isAView || isDView || isBJoyBusy || Date.now() < state.uiLockUntil)) {
-        if (state.role === 'B' && legacyRight.querySelector('[data-b-tel]')) {
-          updateBTelemetryInPlace(legacyRight, Date.now() >= state.uiLockUntil ? legacyLeft : null);
-        }
+      if (fromSnapshot && (inForm || wbOpen || isAView || isDView || Date.now() < state.uiLockUntil)) {
         if (!is2DBoard) renderBottom();
         return;
       }
@@ -91,8 +78,6 @@ export function mountPanels(root, authUser = null) {
       const rScroll = right.scrollTop;
       if (state.role === 'A') {
         roleA.renderBoard(boardA);
-      } else if (state.role === 'B') {
-        renderB(legacyLeft, legacyRight);
       } else {
         roleD.renderBoard(boardD);
       }
@@ -108,7 +93,7 @@ export function mountPanels(root, authUser = null) {
     if (!legacyBottom) return;
     legacyBottom.innerHTML = '';
     const snap = state.snapshot || {};
-    if (state.role === 'C') return;
+    if (state.role === 'C' || state.role === 'B') return;
 
     if (state.role === 'A') {
       if (!state.cost || !state.cost.param) return;
@@ -132,37 +117,6 @@ export function mountPanels(root, authUser = null) {
       const btn = el('button', 'cmd inline', '还原基线');
       btn.addEventListener('click', resetCost);
       legacyBottom.append(btn);
-      return;
-    }
-
-    if (state.role === 'B') {
-      const active = getActiveBDrone();
-      if (!active) return;
-
-      const bar = el('div', 'ctrl-bar');
-      const mkBtn = (label, cmd, kind) => {
-        const b = el('button', 'ctrl' + (kind ? ' ' + kind : ''), label);
-        b.addEventListener('click', async () => {
-          b.classList.add('flash');
-          await sendCmd(active.id, cmd);
-          setTimeout(() => b.classList.remove('flash'), 220);
-          await refreshSnapshot();
-          drawAll();
-        });
-        bar.append(b);
-      };
-      mkBtn('运行/恢复', 'resume', 'go');
-      mkBtn('悬停暂停', 'pause');
-      mkBtn('自动返航', 'return');
-      mkBtn('稳定降落', 'land');
-      mkBtn('切换航线', 'reroute');
-      mkBtn('故障复位', 'reset');
-      mkBtn('紧急停止', 'estop', 'danger');
-      legacyBottom.append(bar);
-
-      const tag = el('div', 'ctrl-tag');
-      tag.textContent = active.id + ' · ' + (KIND_STATUS[active.status] || active.status);
-      legacyBottom.append(tag);
       return;
     }
 

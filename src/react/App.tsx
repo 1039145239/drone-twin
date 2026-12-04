@@ -7,6 +7,7 @@ import { RbacModal } from './components/RbacModal';
 import { DroneDetailModal } from './components/DroneDetailModal';
 import { GlobalBPopup } from './components/GlobalBPopup';
 import { RoleCView } from './components/RoleCView';
+import { RoleBView } from './components/RoleBView';
 
 interface BoundaryState {
   hasError: boolean;
@@ -70,6 +71,7 @@ export function App() {
       <BridgeStatus />
       <UserBar />
       <RoleCView />
+      <RoleBView />
       <GlobalBPopup />
       <DroneDetailModal />
       <PasswordModal />

@@ -471,18 +471,9 @@ export function renderPool(box, onPick) {
 }
 
 export function pickFromPool(id) {
-  if (state.selectedDrone === id && state.bCamMode === 'chase') {
-    state.selectedDrone = null;
-    state.bCamMode = null;
-    window.dispatchEvent(new CustomEvent('twin:select', { detail: { id: null } }));
-    window.dispatchEvent(new CustomEvent('twin:follow', { detail: { id: null } }));
-    drawAll();
-    return;
-  }
-  state.selectedDrone = id;
-  state.bCamMode = 'chase';
-  window.dispatchEvent(new CustomEvent('twin:select', { detail: { id, fly: true } }));
-  window.dispatchEvent(new CustomEvent('twin:follow', { detail: { id, mode: 'chase' } }));
+  twinStore.pickDrone(id);
+  state.selectedDrone = twinStore.getState().selectedDroneId;
+  state.bCamMode = twinStore.getState().bCamMode;
   drawAll();
 }
 

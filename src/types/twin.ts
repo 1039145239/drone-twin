@@ -185,6 +185,14 @@ export interface ConflictItem {
   vDist?: number;
 }
 
+export interface MaintAdviceItem {
+  droneId: string;
+  cycles: number;
+  maxCycles: number;
+  level: 'warn' | 'critical' | string;
+  advice: string;
+}
+
 export interface PortItem {
   id: string;
   name: string;
