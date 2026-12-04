@@ -1,12 +1,47 @@
-﻿# 彭城坝低空孪生 · 一键启动
+﻿# 彭城坝低空孪生 · 一键启动（仅本地服务：3306 / 5181 / 5180）
 # 双击 启动大屏.bat 即可，不需要懂命令行
 
 $ErrorActionPreference = 'SilentlyContinue'
-$Root   = 'D:\DSH\drone-twin'
-$Node   = 'D:\DSH\tools\node-v24.9.0-win-x64\node.exe'
-$Mysqld = 'D:\DSH\tools\mysql-8.0.28-winx64\bin\mysqld.exe'
-$MysqlTmp = 'D:\DSH\tools\mysql-tmp'
-$MyIni  = 'D:\DSH\tools\mysql-8.0.28-winx64\my.ini'
+$Root = Split-Path -Parent $PSScriptRoot
+$ParentTools = Join-Path (Split-Path -Parent $Root) 'tools'
+$LocalTools = Join-Path $Root 'tools'
+
+function Resolve-Tool([string[]]$Candidates, [string]$CommandName) {
+  foreach ($p in $Candidates) {
+    if ($p -and (Test-Path $p)) { return $p }
+  }
+  $cmd = Get-Command $CommandName -ErrorAction SilentlyContinue
+  if ($cmd) { return $cmd.Source }
+  return $null
+}
+
+$Node = Resolve-Tool @(
+  (Join-Path $LocalTools 'node-v24.9.0-win-x64\node.exe'),
+  (Join-Path $ParentTools 'node-v24.9.0-win-x64\node.exe'),
+  'C:\Program Files\nodejs\node.exe'
+) 'node'
+
+$Mysqld = Resolve-Tool @(
+  (Join-Path $LocalTools 'mysql-8.0.28-winx64\bin\mysqld.exe'),
+  (Join-Path $ParentTools 'mysql-8.0.28-winx64\bin\mysqld.exe')
+) 'mysqld'
+
+$MyIni = Resolve-Tool @(
+  (Join-Path $LocalTools 'mysql-8.0.28-winx64\my.ini'),
+  (Join-Path $ParentTools 'mysql-8.0.28-winx64\my.ini')
+) $null
+
+$MysqlTmp = if (Test-Path (Join-Path $ParentTools 'mysql-8.0.28-winx64')) {
+  Join-Path $ParentTools 'mysql-tmp'
+} else {
+  Join-Path $Root 'mysql-tmp'
+}
+
+if (-not $Node) {
+  Write-Host '  [错误] 未找到 node.exe，请安装 Node.js 24+ 或放入 tools 目录' -ForegroundColor Red
+  pause
+  exit 1
+}
 
 function Test-Port([int]$p) {
   try {
@@ -34,9 +69,17 @@ Write-Host '  ------------------------------------'
 if (Test-Port 3306) {
   Write-Host '  [1/3] MySQL 已在运行，跳过' -ForegroundColor DarkGray
 } else {
+  if (-not $Mysqld) {
+    Write-Host '  [错误] 未找到 mysqld.exe，请先安装或启动本地 MySQL (3306)' -ForegroundColor Red
+    pause
+    exit 1
+  }
   Write-Host '  [1/3] 启动 MySQL ...' -ForegroundColor Yellow
   New-Item -ItemType Directory -Force -Path $MysqlTmp | Out-Null
-  Start-Process -FilePath $Mysqld -ArgumentList "--defaults-file=`"$MyIni`"", "--tmpdir=`"$MysqlTmp`"" -WindowStyle Hidden
+  $mysqlArgs = @()
+  if ($MyIni) { $mysqlArgs += "--defaults-file=`"$MyIni`"" }
+  $mysqlArgs += "--tmpdir=`"$MysqlTmp`""
+  Start-Process -FilePath $Mysqld -ArgumentList $mysqlArgs -WindowStyle Hidden
   if (-not (Wait-Port 3306 'MySQL' 40)) { Write-Host '  启动失败，请把这句话截图给开发' -ForegroundColor Red; pause; exit 1 }
 }
 
@@ -45,7 +88,7 @@ if (Test-Port 5181) {
   Write-Host '  [2/3] 后端已在运行，跳过' -ForegroundColor DarkGray
 } else {
   Write-Host '  [2/3] 启动后端 (5181) ...' -ForegroundColor Yellow
-  Start-Process -FilePath $Node -ArgumentList 'index.js' -WorkingDirectory "$Root\server" -WindowStyle Hidden
+  Start-Process -FilePath $Node -ArgumentList 'index.js' -WorkingDirectory (Join-Path $Root 'server') -WindowStyle Hidden
   if (-not (Wait-Port 5181 '后端' 25)) { pause; exit 1 }
 }
 

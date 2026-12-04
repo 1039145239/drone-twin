@@ -6,13 +6,11 @@ const $ = (sel, root = document) => root.querySelector(sel);
 
 const state = {
   role: 'C',
-  dMode: 'view', // 'view' 只读总控 | 'admin' 运营管理
   cDispatchMode: 'auto', // 'auto' | 'confirm_b'
   cDispatchNotice: '',
   cLiveFormOpen: false,
   animateMiniForm: false,
   cOrderSortiePick: {}, // { orderId: droneId }
-  dFilter: 'all',
   bHolder: 'B-' + Math.random().toString(36).slice(2, 6),
   bPopupMinimized: new Set(),
   bPreflightRequests: new Set(),
@@ -42,7 +40,6 @@ const state = {
   perSortie: 4,
   report: null,
   bCamMode: null,
-  dCamPreset: null,
   uiLockUntil: 0,
   manualJoyDragging: false,
   joyLeft: { x: 0, y: 0 },
@@ -2204,21 +2201,7 @@ function updateBTelemetryInPlace(right, left) {
   return updated > 0;
 }
 
-// ---------------- D 平台运营（明确划分 只读总控大屏 vs 运营结算管理） ----------------
-async function settleOrder(orderId) {
-  try {
-    await fetch('/api/settle', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderId }),
-    });
-    await refreshReport();
-    drawAll();
-  } catch (e) {
-    console.warn('settle fail', e);
-  }
-}
-
+// ---------------- D 平台运营报告刷新 ----------------
 async function refreshReport() {
   try {
     const [p, r] = await Promise.all([
@@ -2229,146 +2212,6 @@ async function refreshReport() {
     state.report = r;
   } catch (e) {
     /* ignore */
-  }
-}
-
-function renderD(left, right) {
-  const snap = state.snapshot || {};
-  const rep = state.report?.summary || {};
-  const isAdmin = state.dMode === 'admin';
-
-  left.innerHTML = '';
-  // 权限切换：只读总控大屏 vs 运营结算管理
-  const modeBar = el('div', 'seg-row');
-  for (const [m, lbl] of [['view', '👁 只读总控大屏'], ['admin', '⚙ 运营结算管理']]) {
-    const b = el('button', state.dMode === m ? 'on' : '', lbl);
-    b.addEventListener('click', () => { state.dMode = m; drawAll(); });
-    modeBar.append(b);
-  }
-  left.append(modeBar);
-
-  // 多视角大屏导览预设机位（带激活高亮）
-  left.append(el('h3', 'panel-title', '大屏多视角导览'));
-  const cams = el('div', 'ctrl-grid');
-  for (const [preset, lbl] of [['overview', '全村俯瞰'], ['routes', '骨干航线'], ['hub', '场镇枢纽'], ['alert', '告警特写']]) {
-    const b = el('button', 'ctrl small' + (state.dCamPreset === preset ? ' on' : ''), lbl);
-    b.addEventListener('click', () => {
-      state.dCamPreset = preset;
-      window.dispatchEvent(new CustomEvent('twin:camera-preset', { detail: { preset } }));
-      drawAll();
-    });
-    cams.append(b);
-  }
-  left.append(cams);
-
-  left.append(el('h3', 'panel-title', '平台全局运营驾驶舱'));
-  const rows = [
-    ['今日总订单', rep.orders_today ?? 0],
-    ['累计已送达', rep.delivered_all ?? 0],
-    ['已核销结算', rep.settled_count ?? 0],
-    ['实收结算额', '¥' + fmt(rep.settled_amount ?? 0, 2)],
-    ['当前在飞架次', snap.moving ?? 0],
-    ['已准入运力', (snap.matchMetrics?.approvedCount ?? snap.count ?? 0) + ' 架'],
-  ];
-  for (const [k, v] of rows) {
-    const row = el('div', 'kv');
-    row.append(el('span', 'k', k));
-    row.append(el('b', 'v', String(v)));
-    left.append(row);
-  }
-
-  // 安全告警汇总
-  left.append(el('h3', 'panel-title', `双屏告警监控 (${(snap.alerts || []).length})`));
-  const alts = (snap.alerts || []).slice(0, 3);
-  if (!alts.length) left.append(el('div', 'muted small', '当前空域与订单时效运行正常'));
-  for (const a of alts) {
-    const ac = el('div', 'alert-card ' + (a.level || 'info'));
-    ac.innerHTML = `<b>${a.title}</b><span>${a.detail || ''}</span>`;
-    left.append(ac);
-  }
-
-  // 右侧栏：只读查看 vs 管理动作（禁飞区控制 + 待回单核销）
-  right.innerHTML = '';
-  const head = el('div', 'panel-head');
-  head.append(el('h3', 'panel-title', isAdmin ? '空域管理与结算台' : '只读监控 · 禁飞区与订单'));
-  const exp = el('button', 'cmd tiny', '导出报表');
-  exp.addEventListener('click', () => {
-    const a = document.createElement('a');
-    a.href = '/api/report/export';
-    a.download = 'pengchengba-report.csv';
-    document.body.append(a);
-    a.click();
-    a.remove();
-  });
-  head.append(exp);
-  right.append(head);
-
-  if (!isAdmin) {
-    const tip = el('div', 'alert-card');
-    tip.innerHTML = '<b>🔒 当前处于只读演示模式</b><span>切换左侧「运营结算管理」后可划定禁飞区与核销回单。</span>';
-    right.append(tip);
-  }
-
-  // 禁飞空域列表
-  const nfzHead = el('div', 'panel-head');
-  nfzHead.append(el('h3', 'panel-title', `禁飞/风险空域 (${(snap.noflyZones || []).filter((z) => z.active).length} 生效)`));
-  if (isAdmin) {
-    const addZ = el('button', 'cmd tiny warn', '+ 地图手绘空域');
-    addZ.addEventListener('click', () => window.dispatchEvent(new CustomEvent('twin:nfz-place', { detail: { on: true } })));
-    nfzHead.append(addZ);
-  }
-  right.append(nfzHead);
-
-  for (const z of snap.noflyZones || []) {
-    const r = el('div', 'match-row');
-    r.append(el('span', 'm-id', z.id));
-    r.append(el('span', 'm-meta', z.shape === 'polygon' ? `${z.name} (${z.polygon?.length || 0}点多边形)` : `${z.name} (${z.radiusM}m)`));
-    if (isAdmin) {
-      const tg = el('button', 'cmd tiny', z.active ? '撤除' : '启用');
-      tg.addEventListener('click', async () => {
-        await fetch('/api/zones/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: z.id }) });
-        await refreshSnapshot(); drawAll();
-      });
-      r.append(tg);
-    } else {
-      r.append(el('span', 'badge ' + (z.active ? 'bad' : 'info'), z.active ? '禁飞中' : '未启用'));
-    }
-    right.append(r);
-  }
-
-  // 订单筛选与待结算回单
-  right.append(el('h3', 'panel-title', '订单回单与挂账结算'));
-  const fBar = el('div', 'subtabs');
-  for (const [f, lbl] of [['all', '全部'], ['lift', '吊运'], ['spray', '打药'], ['spread', '撒肥']]) {
-    const b = el('button', 'subtab' + (state.dFilter === f ? ' on' : ''), lbl);
-    b.addEventListener('click', () => { state.dFilter = f; drawAll(); });
-    fBar.append(b);
-  }
-  right.append(fBar);
-
-  const list = (state.pendingSettle || []).filter((o) => {
-    if (state.dFilter === 'all') return true;
-    let ex = {};
-    try { ex = o.extra ? (typeof o.extra === 'string' ? JSON.parse(o.extra) : o.extra) : {}; } catch {}
-    return (ex.serviceType || 'lift') === state.dFilter;
-  });
-
-  if (!list.length) {
-    right.append(el('div', 'muted small', '当前筛选下暂无待核销回单。'));
-    return;
-  }
-  for (const o of list.slice(0, 6)) {
-    const row = el('div', 'order');
-    row.append(el('span', 'order-id', o.id));
-    row.append(el('span', 'order-route', `${o.from_port} → ${o.to_port} · ${o.weight_kg}kg`));
-    if (isAdmin) {
-      const go = el('button', 'cmd tiny', '核销结算');
-      go.addEventListener('click', () => settleOrder(o.id));
-      row.append(go);
-    } else {
-      row.append(el('span', 'badge warn', '待结算'));
-    }
-    right.append(row);
   }
 }
 
