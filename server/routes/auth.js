@@ -1,5 +1,6 @@
 const { query } = require('../db');
 const { listAdminFarmers, judgeFarmerCert } = require('../miniapp_users');
+const { withAuthAttemptLimit, withAdminAccountLimit } = require('../middleware/rate_limit');
 const {
   resolveAdminSession,
   requireAdminAuth,
@@ -28,7 +29,10 @@ const getRoutes = {
 
 const postRoutes = {
   '/api/admin/farmer/judge': async (body) => judgeFarmerCert(body || {}),
-  '/api/admin/auth/login': async (body, req, res) => loginAdminUser(query, body, res),
+  '/api/admin/auth/login': async (body, req, res) =>
+    withAuthAttemptLimit(req, res, 'admin-login', '', () =>
+      loginAdminUser(query, body, res, (id, authenticate) => withAdminAccountLimit(res, id, authenticate))
+    ),
   '/api/admin/auth/logout': async (body, req, res) => logoutAdminUser(query, req, res),
   '/api/admin/auth/change-password': async (body, req) => {
     const { user } = await requireAdminAuth(query, req);

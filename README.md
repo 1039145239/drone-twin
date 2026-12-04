@@ -299,6 +299,10 @@ docker compose -f compose.redis.yml up -d --wait
 
 Compose 将 Redis 发布到 `127.0.0.1:6379`，用于本地开发。将 `.env` 中的 `REDIS_ENABLED` 设为 `true` 后重启应用，连接成功时服务日志会记录 `Redis ready`。设置 `REDIS_ENABLED=false` 时，应用跳过 Redis 连接，可直接在 MySQL 环境中运行。
 
+后台登录、小程序登录和短信重置密码分别限流。每个 15 分钟计数窗口内，单个账号或手机号最多失败 5 次，单个来源 IP 在同一接口最多失败 30 次。验证码有效期为 5 分钟，验证成功后立即消费。每个手机号最短 60 秒可重发，且每小时最多发送 5 次。每个来源 IP 在 10 分钟内最多发送 12 次。达到上限时返回 `429` 和 `Retry-After`。
+
+显式关闭 Redis 时，验证码和限流由当前进程内存处理。启用 Redis 后若连接不可用，受保护的认证写入接口返回 `503`。生产环境继续关闭模拟短信。部署在同机 Nginx 后时，可在代理覆盖 `X-Real-IP` 的条件下设置 `TRUST_PROXY=true`，按可信来源 IP 限流。
+
 ```powershell
 docker compose -f compose.redis.yml stop redis
 ```

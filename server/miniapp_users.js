@@ -2,10 +2,11 @@ const { randomBytes, randomUUID, scryptSync, timingSafeEqual } = require('node:c
 const { transaction } = require('./db');
 const { writeAuditLog } = require('./d_service');
 const { AppError } = require('./lib/errors');
+const { CODE_TTL_MS, issueVerificationCode, consumeVerificationCode } = require('./lib/verification_codes');
+const { limitVerificationSend } = require('./middleware/rate_limit');
 const { parseOrderExtra } = require('./order_fulfillment');
 
 const SESSION_TTL_MS = 7 * 24 * 3600 * 1000;
-const CODE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_VILLAGE = '彭城坝社区';
 
 const DEMO_USERS = [
@@ -55,9 +56,6 @@ const DEMO_USERS = [
     plots: [],
   },
 ];
-
-// 模拟短信验证码存储：key = `${purpose}:${phone}`
-const smsCodes = new Map();
 
 function httpError(message, statusCode = 400) {
   return new AppError(message, statusCode);
@@ -315,35 +313,20 @@ async function getDemoAccounts(query) {
   };
 }
 
-function sendVerificationCode(body = {}) {
+function sendVerificationCode(body = {}, req, res) {
   requireDemoCode();
   const phone = normalizePhone(body.phone);
   const purpose = body.purpose === 'reset' ? 'reset' : 'login';
-  const code = String(Math.floor(100000 + Math.random() * 900000));
-  smsCodes.set(`${purpose}:${phone}`, {
-    code,
-    expiresAt: Date.now() + CODE_TTL_MS,
+  return limitVerificationSend(req, res, phone).then(async () => {
+    const code = await issueVerificationCode(phone, purpose);
+    return {
+      ok: true,
+      phone: maskPhone(phone),
+      purpose,
+      expiresInSec: CODE_TTL_MS / 1000,
+      demoCode: code,
+    };
   });
-  return {
-    ok: true,
-    phone: maskPhone(phone),
-    purpose,
-    expiresInSec: Math.round(CODE_TTL_MS / 1000),
-    demoCode: code,
-  };
-}
-
-function consumeVerificationCode(phone, purpose, inputCode) {
-  requireDemoCode();
-  const key = `${purpose}:${phone}`;
-  const entry = smsCodes.get(key);
-  const code = String(inputCode || '').trim();
-  if (!entry || entry.expiresAt < Date.now()) {
-    smsCodes.delete(key);
-    throw httpError('验证码已过期或尚未发送，请重新获取', 400);
-  }
-  if (entry.code !== code) throw httpError('验证码错误', 400);
-  smsCodes.delete(key);
 }
 
 async function registerUser(query, body = {}) {
@@ -386,7 +369,8 @@ async function loginUser(query, body = {}) {
   if (!demoMiniappEnabled() && demoUserIds.includes(userRow.id)) throw httpError('该账号未启用', 403);
 
   if (mode === 'code') {
-    consumeVerificationCode(phone, 'login', body.code);
+    requireDemoCode();
+    await consumeVerificationCode(phone, 'login', body.code);
   } else {
     if (!verifyPassword(body.password, userRow.password_hash)) {
       throw httpError('手机号或密码错误', 401);
@@ -405,7 +389,8 @@ async function loginUser(query, body = {}) {
 
 async function resetPassword(query, body = {}) {
   const phone = normalizePhone(body.phone);
-  consumeVerificationCode(phone, 'reset', body.code);
+  requireDemoCode();
+  await consumeVerificationCode(phone, 'reset', body.code);
   const newHash = hashPassword(body.newPassword ?? body.password);
 
   const rows = await query('SELECT id, name FROM miniapp_user WHERE phone=? LIMIT 1', [phone]);

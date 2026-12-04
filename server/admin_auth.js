@@ -251,18 +251,20 @@ async function requireAdminAuth(query, req, requiredPerms = null) {
   return session;
 }
 
-async function loginAdminUser(query, body, res) {
+async function loginAdminUser(query, body, res, limitAccount = (_id, authenticate) => authenticate()) {
   const username = String(body?.username || '').trim();
   const password = String(body?.password || '');
   if (!username || !password) throw httpError('请输入账号与密码', 400);
 
   const [row] = await query('SELECT * FROM admin_user WHERE username=?', [username]);
-  if (!row || !verifyPassword(password, row.password_hash)) {
-    throw httpError('账号或密码错误', 401);
-  }
-  if (row.status !== 'active' || (!demoAdminEnabled() && demoAdminIds.includes(row.id))) {
-    throw httpError('该后台账号已被禁用，请联系超级管理员', 403);
-  }
+  await limitAccount(row?.id, () => {
+    if (!row || !verifyPassword(password, row.password_hash)) {
+      throw httpError('账号或密码错误', 401);
+    }
+    if (row.status !== 'active' || (!demoAdminEnabled() && demoAdminIds.includes(row.id))) {
+      throw httpError('该后台账号已被禁用，请联系超级管理员', 403);
+    }
+  });
 
   const token = randomBytes(32).toString('hex');
   const expiresAt = Date.now() + SESSION_TTL_MS;

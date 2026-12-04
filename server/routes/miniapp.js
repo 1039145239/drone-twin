@@ -2,6 +2,7 @@ const { query } = require('../db');
 const sim = require('../sim');
 const { orderGroupKeySql, summarizeFulfillment, parseOrderExtra } = require('../order_fulfillment');
 const { AppError } = require('../lib/errors');
+const { withAuthAttemptLimit } = require('../middleware/rate_limit');
 const { getBillingOrders, getPortsMap, orderFinancialState } = require('../order_reporting');
 const { createMiniappPayment, confirmMiniappPayment, refundCancelledMiniappOrder } = require('../miniapp_payments');
 const {
@@ -457,19 +458,25 @@ const getRoutes = {
   },
 };
 
+function phoneForLimit(raw) {
+  const phone = typeof raw === 'string' || typeof raw === 'number' ? String(raw).trim() : '';
+  return /^1\d{10}$/.test(phone) ? phone : '';
+}
+
 const postRoutes = {
-  '/api/miniapp/auth/send-code': async (body) => sendVerificationCode(body),
+  '/api/miniapp/auth/send-code': async (body, req, res) => sendVerificationCode(body, req, res),
   '/api/miniapp/auth/register': async (body, req) => {
     const result = await registerUser(query, body);
     req.userId = result.user.id;
     return result;
   },
-  '/api/miniapp/auth/login': async (body, req) => {
-    const result = await loginUser(query, body);
+  '/api/miniapp/auth/login': async (body, req, res) => {
+    const result = await withAuthAttemptLimit(req, res, 'miniapp-login', phoneForLimit(body?.phone), () => loginUser(query, body));
     req.userId = result.user.id;
     return result;
   },
-  '/api/miniapp/auth/reset-password': async (body) => resetPassword(query, body),
+  '/api/miniapp/auth/reset-password': async (body, req, res) =>
+    withAuthAttemptLimit(req, res, 'miniapp-reset', phoneForLimit(body?.phone), () => resetPassword(query, body)),
   '/api/miniapp/auth/logout': async (body, req) => logoutUser(query, req),
   '/api/miniapp/profile': async (body, req) => {
     const { user } = await requireAuthUser(query, req);
