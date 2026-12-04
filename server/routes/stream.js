@@ -1,6 +1,5 @@
 const { AppError } = require('../lib/errors');
 const { logger } = require('../lib/logger');
-const { corsHeaders } = require('../middleware/http_utils');
 
 const log = logger.child({ module: 'sse' });
 const SESSION_CHECK_MS = 1000;
@@ -102,18 +101,19 @@ function createStreamHandlers({
       if (!error) {
         lastSseFrameAt = Date.now();
       } else if (!res.destroyed) {
-        log.warn({ err: error, requestId: res._req?.requestId }, 'SSE write failed');
+        log.warn({ err: error, requestId: res.req?.requestId }, 'SSE write failed');
         res.destroy();
       }
     });
   }
 
-  function openStream(req, res, clients, token, initialFrame) {
+  function openStream(req, res, clients, token, initialFrame, takeOver) {
     if (res.destroyed) return;
     if (stopping) throw new AppError('服务正在停止', 503);
     const data = JSON.stringify(initialFrame);
+    takeOver?.();
     res.writeHead(200, {
-      ...corsHeaders(req),
+      'Cache-Control': 'no-store',
       'Content-Type': 'text/event-stream; charset=utf-8',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
@@ -128,18 +128,17 @@ function createStreamHandlers({
     });
   }
 
-  async function handleAdminStream(req, res) {
+  async function handleAdminStream(req, res, takeOver) {
     const session = await requireAdminAuth(query, req, []);
-    openStream(req, res, sseClients, session.token, sim.snapshot());
+    openStream(req, res, sseClients, session.token, sim.snapshot(), takeOver);
   }
 
-  async function handleMiniappStream(url, req, res) {
-    const tok = url.searchParams.get('token') || '';
+  async function handleMiniappStream(tok, req, res, takeOver) {
     const fakeReq = tok ? { headers: { authorization: `Bearer ${tok}` } } : req;
     const authUser = await resolveAuthUser(query, fakeReq);
     if (!authUser) throw new AppError('请先登录小程序账号', 401, { code: 'UNAUTHORIZED' });
     req.userId = authUser.user.id;
-    openStream(req, res, miniappSseClients, authUser.token, { ts: Date.now(), drones: sim.snapshot().drones });
+    openStream(req, res, miniappSseClients, authUser.token, { ts: Date.now(), drones: sim.snapshot().drones }, takeOver);
   }
 
   function closeStream(clients, res) {

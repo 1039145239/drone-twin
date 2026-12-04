@@ -6,7 +6,6 @@ const { withAuthAttemptLimit } = require('../middleware/rate_limit');
 const { getBillingOrders, getPortsMap, orderFinancialState } = require('../order_reporting');
 const { createMiniappPayment, confirmMiniappPayment, refundCancelledMiniappOrder } = require('../miniapp_payments');
 const {
-  requireAuthUser,
   getDemoAccounts,
   sendVerificationCode,
   registerUser,
@@ -27,10 +26,7 @@ const { bookingForNewOrder } = require('./orders');
 const getRoutes = {
   '/api/miniapp/auth/demo-accounts': async () => getDemoAccounts(query),
 
-  '/api/miniapp/me': async (url, res, req) => {
-    const { user } = await requireAuthUser(query, req);
-    return getMe(query, user);
-  },
+  '/api/miniapp/me': async (input, reply, req, user) => getMe(query, user),
 
   // ---- 农户端微信小程序专用读接口 ----
   '/api/miniapp/home': async () => {
@@ -72,10 +68,8 @@ const getRoutes = {
     };
   },
 
-  '/api/miniapp/orders': async (url, res, req) => {
-    const { user } = await requireAuthUser(query, req);
-    const requestedLimit = Number(url.searchParams.get('limit') || 60);
-    const limit = Number.isInteger(requestedLimit) ? Math.min(120, Math.max(1, requestedLimit)) : 60;
+  '/api/miniapp/orders': async ({ limit: requestedLimit = 60 }, reply, req, user) => {
+    const limit = Math.min(120, Math.max(1, requestedLimit));
     const rows = await query(`
       SELECT o.id, o.priority, o.from_port, o.to_port, o.weight_kg, o.status, o.extra, o.created_at,
              ${orderGroupKeySql} AS order_group,
@@ -287,10 +281,7 @@ const getRoutes = {
   },
 
   // 实时追踪单笔订单（供小程序美团式地图追踪页面调用）
-  '/api/miniapp/order/track': async (url, res, req) => {
-    const { user } = await requireAuthUser(query, req);
-    const orderId = url.searchParams.get('id');
-    if (!orderId) throw new AppError('缺少 id');
+  '/api/miniapp/order/track': async ({ id: orderId }, reply, req, user) => {
     await assertOrderOwner(query, orderId, user);
     const rows = await query(`
       SELECT o.id, o.priority, o.from_port, o.to_port, o.weight_kg, o.status, o.extra, o.created_at,
@@ -478,26 +469,21 @@ const postRoutes = {
   '/api/miniapp/auth/reset-password': async (body, req, res) =>
     withAuthAttemptLimit(req, res, 'miniapp-reset', phoneForLimit(body?.phone), () => resetPassword(query, body)),
   '/api/miniapp/auth/logout': async (body, req) => logoutUser(query, req),
-  '/api/miniapp/profile': async (body, req) => {
-    const { user } = await requireAuthUser(query, req);
+  '/api/miniapp/profile': async (body, req, res, user) => {
     return updateProfile(query, user, body);
   },
-  '/api/miniapp/cert/apply': async (body, req) => {
-    const { user } = await requireAuthUser(query, req);
+  '/api/miniapp/cert/apply': async (body, req, res, user) => {
     return applyCertification(query, user, body);
   },
-  '/api/miniapp/plots/save': async (body, req) => {
-    const { user } = await requireAuthUser(query, req);
+  '/api/miniapp/plots/save': async (body, req, res, user) => {
     return savePlot(query, user, body);
   },
-  '/api/miniapp/plots/delete': async (body, req) => {
-    const { user } = await requireAuthUser(query, req);
+  '/api/miniapp/plots/delete': async (body, req, res, user) => {
     return deletePlot(query, user, body);
   },
 
   // ---- 农户端微信小程序下单、结算、取消 ----
-  '/api/miniapp/order': async (body, req) => {
-    const { user } = await requireAuthUser(query, req);
+  '/api/miniapp/order': async (body, req, res, user) => {
     if (user.cert_status !== 'approved') {
       const reason = user.cert_status === 'pending'
         ? '您的实名认证正在 A/D 岗审核中，审核通过后方可下单'
@@ -576,28 +562,22 @@ const postRoutes = {
     return { ok: true, order: { ...safeOrder, ...extra, paymentStatus: 'unpaid', refundStatus: 'none', settlementStatus: 'not_due' } };
   },
 
-  '/api/miniapp/order/pay': async (body, req) => {
-    const { user } = await requireAuthUser(query, req);
-    const orderId = String(body.orderId || '').trim();
-    if (!orderId) throw Object.assign(new Error('缺少 orderId'), { statusCode: 400 });
+  '/api/miniapp/order/pay': async (body, req, res, user) => {
+    const { orderId } = body;
     await assertOrderOwner(query, orderId, user);
     return createMiniappPayment(orderId);
   },
 
-  '/api/miniapp/payment/confirm': async (body, req) => {
-    const { user } = await requireAuthUser(query, req);
-    const paymentId = String(body?.paymentId || '').trim();
-    if (!/^PAY-[0-9a-f-]{36}$/i.test(paymentId)) throw Object.assign(new Error('支付单号无效'), { statusCode: 400 });
+  '/api/miniapp/payment/confirm': async (body, req, res, user) => {
+    const { paymentId } = body;
     await assertPaymentOwner(query, paymentId, user);
     const { memberIds, releasedIds, ...result } = await confirmMiniappPayment(query, paymentId);
     if (memberIds) sim.markPaymentSucceeded(memberIds, releasedIds);
     return result;
   },
 
-  '/api/miniapp/order/cancel': async (body, req) => {
-    const { user } = await requireAuthUser(query, req);
-    const orderId = String(body.orderId || '').trim();
-    if (!orderId) throw Object.assign(new Error('缺少 orderId'), { statusCode: 400 });
+  '/api/miniapp/order/cancel': async (body, req, res, user) => {
+    const { orderId } = body;
     await assertOrderOwner(query, orderId, user);
     return sim.cancelOrder(orderId, refundCancelledMiniappOrder);
   },

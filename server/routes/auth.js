@@ -17,7 +17,7 @@ const {
 const getRoutes = {
   '/api/admin/auth/demo-accounts': async () => ({ accounts: getDemoAdminAccounts() }),
 
-  '/api/admin/auth/me': async (url, res, req) => {
+  '/api/admin/auth/me': async (input, reply, req) => {
     const sess = await resolveAdminSession(query, req);
     return sess ? { authenticated: true, user: sess.user } : { authenticated: false, user: null };
   },

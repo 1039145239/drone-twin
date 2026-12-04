@@ -1,27 +1,35 @@
-﻿const http = require('node:http');
-const { randomUUID } = require('node:crypto');
+const { loadDotEnvFallback, readEnv } = require('./lib/env');
+
+loadDotEnvFallback();
+const environment = readEnv();
+
 const { pool, query, testConnection, drainDatabase } = require('./db');
-const { AppError } = require('./lib/errors');
 const { logger } = require('./lib/logger');
+const { createGateway, parseBody, takeOverResponse } = require('./lib/gateway');
 const { startRedis, closeRedis } = require('./lib/redis');
 const { invalidateReports } = require('./lib/report_cache');
 const sim = require('./sim');
 const { ensureAuditTable, ensureSettlementMetadata } = require('./d_service');
 const { ensureMiniappPaymentTables } = require('./miniapp_payments');
-const { ensureMiniappUserTables, resolveAuthUser, liveMiniappSessionTokens } = require('./miniapp_users');
+const { ensureMiniappUserTables, requireAuthUser, resolveAuthUser, liveMiniappSessionTokens } = require('./miniapp_users');
 const { ensureAdminAuthTables, liveAdminSessionTokens } = require('./admin_auth');
-const { corsHeaders, json, sendText, readRawBody, parseJsonChunks, serveStatic, withRequestContext } = require('./middleware/http_utils');
 const { GET_ADMIN_PERMS, POST_ADMIN_PERMS, enforceAdminRoutePerm, requireAdminAuth } = require('./middleware/auth');
 const { createStreamHandlers } = require('./routes/stream');
 const authRoutes = require('./routes/auth');
 const { createSimOpsRoutes } = require('./routes/sim_ops');
 const ordersRoutes = require('./routes/orders');
 const miniappRoutes = require('./routes/miniapp');
+const { empty, getSchemas, postSchemas, droneHealthParams, validateInput } = require('./routes/schemas');
 
-const PORT = Number(process.env.PORT || process.env.WEB_PORT || 5180);
 const log = logger.child({ module: 'http' });
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
+const MINIAPP_SESSION_ROUTES = new Set([
+  '/api/miniapp/me', '/api/miniapp/orders', '/api/miniapp/order/track',
+  '/api/miniapp/profile', '/api/miniapp/cert/apply', '/api/miniapp/plots/save', '/api/miniapp/plots/delete',
+  '/api/miniapp/order', '/api/miniapp/order/pay', '/api/miniapp/payment/confirm', '/api/miniapp/order/cancel',
+  '/api/pilot/register',
+]);
 const REPORT_WRITES = new Set([
   '/api/orders/new', '/api/orders/split-demo', '/api/miniapp/order',
   '/api/orders/dispatch', '/api/orders/redispatch', '/api/orders/confirm',
@@ -32,10 +40,10 @@ const REPORT_WRITES = new Set([
 
 function mergeRoutes(...maps) {
   const out = {};
-  for (const m of maps) {
-    for (const [k, fn] of Object.entries(m)) {
-      if (Object.hasOwn(out, k)) throw new Error(`Duplicate route registration: ${k}`);
-      out[k] = fn;
+  for (const map of maps) {
+    for (const [route, handler] of Object.entries(map)) {
+      if (Object.hasOwn(out, route)) throw new Error(`Duplicate route registration: ${route}`);
+      out[route] = handler;
     }
   }
   return out;
@@ -45,84 +53,69 @@ const stream = createStreamHandlers({
   sim, query, requireAdminAuth, resolveAuthUser, liveAdminSessionTokens, liveMiniappSessionTokens,
 });
 const simOpsRoutes = createSimOpsRoutes({ getStreamStats: stream.getStreamStats });
-
-const routes = mergeRoutes(
-  simOpsRoutes.getRoutes,
-  ordersRoutes.getRoutes,
-  authRoutes.getRoutes,
-  miniappRoutes.getRoutes
-);
-
-const posts = mergeRoutes(
-  simOpsRoutes.postRoutes,
-  ordersRoutes.postRoutes,
-  authRoutes.postRoutes,
-  miniappRoutes.postRoutes
-);
+const routeModules = [simOpsRoutes, ordersRoutes, authRoutes, miniappRoutes];
+const routes = mergeRoutes(...routeModules.map((module) => module.getRoutes));
+const posts = mergeRoutes(...routeModules.map((module) => module.postRoutes));
 
 let shuttingDown = false;
 const activeRequests = new Set();
-const handle = withRequestContext(async (req, res, url) => {
-  if (shuttingDown) {
-    res.setHeader('Connection', 'close');
-    throw new AppError('服务正在停止', 503);
-  }
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204, corsHeaders(req));
-    return res.end();
-  }
 
-  const path = url.pathname;
-
-  // ---- 写接口 ----
-  if (req.method === 'POST') {
-    const fn = posts[path];
-    if (!fn) return json(res, 404, { error: 'not found', path });
-    const chunks = await readRawBody(req);
-    if (res.destroyed) return;
-    await enforceAdminRoutePerm(query, req, POST_ADMIN_PERMS, path);
-    const body = parseJsonChunks(chunks);
-    const result = await fn(body, req, res);
-    if (REPORT_WRITES.has(path) && result?.ok !== false) await invalidateReports();
-    return json(res, 200, result);
-  }
-
-  // ---- 静态资源（同源统一托管） ----
-  if (!path.startsWith('/api')) {
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      return sendText(res, 405, 'method not allowed');
+function track(handler) {
+  return async (request, reply) => {
+    const task = handler(request, reply);
+    activeRequests.add(task);
+    try {
+      return await task;
+    } finally {
+      activeRequests.delete(task);
     }
-    return serveStatic(req, res, path);
+  };
+}
+
+async function authorize(request, permissions, route) {
+  await enforceAdminRoutePerm(query, request.raw, permissions, route);
+  if (MINIAPP_SESSION_ROUTES.has(route)) return (await requireAuthUser(query, request.raw)).user;
+}
+
+function registerRoutes(app) {
+  for (const [path, handler] of Object.entries(routes)) {
+    const schema = getSchemas[path] || empty;
+    app.get(path, track(async (request, reply) => {
+      const user = await authorize(request, GET_ADMIN_PERMS, path);
+      const input = validateInput(schema, request.query, 'query');
+      return handler(input, reply, request.raw, user);
+    }));
   }
 
-  // ---- SSE 实时流 ----
-  if (path === '/api/stream') return stream.handleAdminStream(req, res);
-  if (path === '/api/miniapp/stream') return stream.handleMiniappStream(url, req, res);
+  for (const [path, handler] of Object.entries(posts)) {
+    const schema = postSchemas[path];
+    if (!schema) throw new Error(`Missing body schema for ${path}`);
+    app.post(path, track(async (request, reply) => {
+      const user = await authorize(request, POST_ADMIN_PERMS, path);
+      if (reply.raw.destroyed) return;
+      const input = validateInput(schema, parseBody(request.body), 'body');
+      const result = await handler(input, request.raw, reply.raw, user);
+      if (REPORT_WRITES.has(path) && result?.ok !== false) await invalidateReports();
+      return result;
+    }));
+  }
 
-  // ---- 读接口 ----
-  if (path.startsWith('/api/a/health/')) return simOpsRoutes.handleDroneHealth(path, req, res);
+  // Wildcard keeps the historical health suffix, including encoded device IDs.
+  app.get('/api/a/health/*', track(async (request) => {
+    await requireAdminAuth(query, request.raw, ['A']);
+    return simOpsRoutes.handleDroneHealth(validateInput(droneHealthParams, { droneId: request.params['*'] }, 'params'));
+  }));
 
-  const handler = routes[path];
-  if (!handler) return json(res, 404, { error: 'not found', path });
+  const streamOptions = { compress: false, exposeHeadRoute: false };
+  app.get('/api/stream', streamOptions, track(async (request, reply) =>
+    stream.handleAdminStream(request.raw, reply.raw, () => takeOverResponse(reply))));
+  app.get('/api/miniapp/stream', streamOptions, track(async (request, reply) => {
+    const { token } = validateInput(getSchemas['/api/miniapp/stream'], request.query, 'query');
+    return stream.handleMiniappStream(token, request.raw, reply.raw, () => takeOverResponse(reply));
+  }));
+}
 
-  await enforceAdminRoutePerm(query, req, GET_ADMIN_PERMS, path);
-  const data = await handler(url, res, req);
-  if (data !== undefined) json(res, 200, data);
-}, log);
-
-const server = http.createServer((req, res) => {
-  const task = handle(req, res);
-  activeRequests.add(task);
-  task.then(() => activeRequests.delete(task), (err) => fatal('request handler failed', err));
-});
-
-server.on('clientError', (err, socket) => {
-  const requestId = randomUUID();
-  log.warn({ err, requestId }, 'HTTP parser rejected a connection');
-  if (!socket.writable || err.code === 'ECONNRESET') return socket.destroy();
-  const status = err.code === 'HPE_HEADER_OVERFLOW' ? '431 Request Header Fields Too Large' : '400 Bad Request';
-  socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\nX-Request-Id: ${requestId}\r\n\r\n`);
-});
+const app = createGateway({ log, allowedOrigins: environment.allowedOrigins, isStopping: () => shuttingDown, registerRoutes });
 
 let stopSimulation;
 let pruneTimer;
@@ -143,6 +136,8 @@ function schedulePrune() {
 }
 
 async function start() {
+  await app.ready();
+  if (shuttingDown) return;
   const v = await testConnection();
   log.info({ mysqlVersion: v.v }, 'MySQL connected');
 
@@ -157,10 +152,9 @@ async function start() {
 
   void startRedis();
   stream.startSseBroadcast();
-  server.listen(PORT, '127.0.0.1', () => {
-    log.info({ host: '127.0.0.1', port: server.address().port }, 'drone-twin ready');
-  });
-
+  await app.listen({ port: environment.port, host: '127.0.0.1' });
+  if (shuttingDown) return;
+  log.info({ host: '127.0.0.1', port: app.server.address().port }, 'drone-twin ready');
   schedulePrune();
   pruneTimer = setInterval(schedulePrune, 3600 * 1000);
 }
@@ -175,13 +169,10 @@ async function shutdown(signal) {
   shuttingDown = true;
   log.info({ signal }, 'shutdown started');
   const deadline = setTimeout(() => fatal('shutdown timed out'), SHUTDOWN_TIMEOUT_MS);
-  const closed = new Promise((resolve, reject) => server.close((error) => {
-    if (error && error.code !== 'ERR_SERVER_NOT_RUNNING') return reject(error);
-    resolve();
-  }));
   clearInterval(pruneTimer);
   try {
-    const requestsDrained = Promise.all(activeRequests);
+    const closed = app.close();
+    const requestsDrained = Promise.allSettled(activeRequests);
     const simulationDrained = stopSimulation?.(requestsDrained);
     stream.stop();
     await Promise.all([startup, closed, simulationDrained, pruneTask, requestsDrained]);
@@ -196,7 +187,7 @@ async function shutdown(signal) {
   }
 }
 
-server.on('error', (err) => fatal('HTTP server failed', err));
+app.server.on('error', (err) => fatal('HTTP server failed', err));
 process.on('uncaughtException', (err) => fatal('uncaught exception', err));
 process.on('unhandledRejection', (err) => fatal('unhandled rejection', err));
 process.on('SIGINT', () => void shutdown('SIGINT'));

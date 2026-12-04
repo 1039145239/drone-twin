@@ -136,7 +136,7 @@ npm run build
 cd server && npm install --omit=dev
 ```
 
-2. **检查环境变量**（参考根目录 `.env`；`server/db.js` 会自动兜底加载，也可通过系统环境变量覆盖）：
+2. **检查环境变量**（参考根目录 `.env`，系统环境变量优先）。Fastify 服务启动前用 Zod 校验配置，失败时只报告变量名。
 
 | 变量名 | 默认值 | 说明 |
 |---|---|---|
@@ -153,6 +153,8 @@ cd server && npm install --omit=dev
 | `CORS_ALLOWED_ORIGINS` | 空 | 允许跨域访问的完整 Origin，以逗号分隔。同源访问无需配置 |
 | `COOKIE_SECURE` / `TRUST_PROXY` | `false` | 显式要求 Secure Cookie，或从可信同机代理识别 HTTPS |
 | `SEED_ADMIN_ACCOUNTS` / `DEMO_MINIAPP_ENABLED` | 开发时启用 | 设置 `false` 关闭相应演示功能，生产环境强制关闭 |
+
+网关校验 GET 查询、路径参数及 POST JSON 请求体。校验失败返回 HTTP `400`、`code: "VALIDATION_ERROR"`、首个错误 `field` 和 `issues` 列表。请求体仍以 1 MiB 为上限。静态资源和支持的 REST 响应可协商压缩，两条 SSE 保持实时发送。
 
 3. **验证数据库连通性**：
 

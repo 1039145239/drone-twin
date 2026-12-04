@@ -1,26 +1,24 @@
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { once } = require('node:events');
 const { scryptSync } = require('node:crypto');
 const { test } = require('node:test');
 const { Writable } = require('node:stream');
 const { AppError } = require('../server/lib/errors');
 const { createLogger } = require('../server/lib/logger');
-const { corsHeaders, json, readRawBody, parseJsonChunks, withRequestContext, serveStatic } = require('../server/middleware/http_utils');
+const { createGateway, parseBody, takeOverResponse } = require('../server/lib/gateway');
 const { escapeCsvCell } = require('../server/d_service');
 const { ensureAdminAuthTables, getDemoAdminAccounts, loginAdminUser, logoutAdminUser, resolveAdminSession } = require('../server/admin_auth');
 const { ensureMiniappUserTables, getDemoAccounts, resolveAuthUser, sendVerificationCode } = require('../server/miniapp_users');
 const { createStreamHandlers } = require('../server/routes/stream');
 
-async function listen(t, handler, log = createLogger(new Writable({ write(_chunk, _encoding, done) { done(); } }))) {
-  const server = http.createServer(withRequestContext(handler, log));
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(() => new Promise((resolve) => {
-    server.close(resolve);
-    server.closeAllConnections();
-  }));
-  return `http://127.0.0.1:${server.address().port}`;
+async function listen(t, registerRoutes, options) {
+  const log = createLogger(new Writable({ write(_chunk, _encoding, done) { done(); } }));
+  const app = createGateway({ log, registerRoutes, ...options });
+  t.after(() => {
+    app.server.closeAllConnections();
+    return app.close();
+  });
+  return app.listen({ host: '127.0.0.1', port: 0 });
 }
 
 function setEnv(t, changes) {
@@ -41,14 +39,14 @@ test('request diagnostics preserve business errors and redact system details', a
     records.push(JSON.parse(chunk.toString()));
     done();
   } }));
-  const base = await listen(t, async (req, res, url) => {
-    if (url.pathname === '/system') {
-      req.userId = 'test-user';
+  const base = await listen(t, (routes) => {
+    routes.get('/system', async (request) => {
+      request.raw.userId = 'test-user';
       throw Object.assign(new Error('private SQL details\n    at private-sql'), { code: 'ER_PARSE_ERROR', sql: 'private SQL' });
-    }
-    if (url.pathname === '/business') throw new AppError('缺少名称', 400, { code: 'INVALID_NAME', field: 'name' });
-    return json(res, 200, parseJsonChunks(await readRawBody(req, 12)));
-  }, log);
+    });
+    routes.get('/business', async () => { throw new AppError('缺少名称', 400, { code: 'INVALID_NAME', field: 'name' }); });
+    routes.post('/body', async (request) => parseBody(request.body));
+  }, { log, bodyLimit: 12 });
 
   const failed = await fetch(`${base}/system?token=private-query-token`);
   const requestId = failed.headers.get('x-request-id');
@@ -84,13 +82,8 @@ test('request diagnostics preserve business errors and redact system details', a
 });
 
 test('CORS preflight and responses use the configured origin allowlist', async (t) => {
-  setEnv(t, { CORS_ALLOWED_ORIGINS: ' https://console.example.test, https://ops.example.test ' });
-  const base = await listen(t, (req, res) => {
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, corsHeaders(req)).end();
-      return;
-    }
-    json(res, 200, {});
+  const base = await listen(t, (routes) => routes.get('/', async () => ({})), {
+    allowedOrigins: ['https://console.example.test', 'https://ops.example.test'],
   });
   const allowed = await fetch(base, { method: 'OPTIONS', headers: { Origin: 'https://ops.example.test' } });
   assert.equal(allowed.status, 204);
@@ -104,7 +97,7 @@ test('CORS preflight and responses use the configured origin allowlist', async (
 });
 
 test('static pages and assets support validators and keep server files private', async (t) => {
-  const base = await listen(t, (req, res, url) => serveStatic(req, res, url.pathname));
+  const base = await listen(t, () => {});
   const head = await fetch(`${base}/vendor/three/three.module.js`, { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.ok(Number(head.headers.get('content-length')) > 0);
@@ -203,12 +196,16 @@ test('stopping SSE closes both open streams and prevents a pending login from op
     liveAdminSessionTokens: async (_query, tokens) => new Set(tokens),
     liveMiniappSessionTokens: async (_query, tokens) => new Set(tokens),
   });
-  const base = await listen(t, (req, res, url) => url.pathname === '/admin'
-    ? stream.handleAdminStream(req, res) : stream.handleMiniappStream(url, req, res));
+  const base = await listen(t, (routes) => {
+    routes.get('/admin', async (request, reply) =>
+      stream.handleAdminStream(request.raw, reply.raw, () => takeOverResponse(reply)));
+    routes.get('/mini', async (request, reply) =>
+      stream.handleMiniappStream(request.query.token, request.raw, reply.raw, () => takeOverResponse(reply)));
+  });
   t.after(() => { stream.stop(); finishAuth?.(); });
   stream.startSseBroadcast();
   const admin = await fetch(`${base}/admin`);
-  const miniapp = await fetch(`${base}/miniapp`);
+  const miniapp = await fetch(`${base}/mini`);
   const pending = fetch(`${base}/admin`, { headers: { 'X-Pending-Auth': '1' } });
   await authStarted;
   stream.stop();

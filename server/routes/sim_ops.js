@@ -2,10 +2,7 @@ const { query, testConnection } = require('../db');
 const sim = require('../sim');
 const { getFullAnalytics, getOperationalMonitor, getDroneHealthProfile } = require('../analytics');
 const { writeAuditLog } = require('../d_service');
-const { requireAuthUser, maskPhone } = require('../miniapp_users');
-const { requireAdminAuth } = require('../admin_auth');
-const { json } = require('../middleware/http_utils');
-const { AppError } = require('../lib/errors');
+const { maskPhone } = require('../miniapp_users');
 const { logger } = require('../lib/logger');
 
 const log = logger.child({ module: 'simulation-api' });
@@ -90,8 +87,8 @@ function createSimOpsRoutes({ getStreamStats }) {
       return { totals: totals[0], byStatus };
     },
 
-    '/api/events': async (url) => {
-      const limit = Math.min(Number(url.searchParams.get('limit') || 20), 100);
+    '/api/events': async ({ limit: requestedLimit = 20 }) => {
+      const limit = Math.min(requestedLimit, 100);
       const rows = await query(
         `SELECT id, ts, drone_id, task_id, kind, severity, payload
          FROM event_log ORDER BY ts DESC LIMIT ${limit}`
@@ -100,8 +97,8 @@ function createSimOpsRoutes({ getStreamStats }) {
     },
 
     // 回放：取最近 N 分钟的遥测，按秒聚合成帧
-    '/api/replay': async (url) => {
-      const sec = Math.min(Number(url.searchParams.get('sec') || 300), 1800);
+    '/api/replay': async ({ sec: requestedSeconds = 300 }) => {
+      const sec = Math.min(requestedSeconds, 1800);
       const rows = await query(
         `SELECT drone_id, UNIX_TIMESTAMP(ts) AS t, lon, lat, alt_m, speed_mps, battery
          FROM telemetry_1s
@@ -167,18 +164,14 @@ function createSimOpsRoutes({ getStreamStats }) {
       return { advice: an.forB || [] };
     },
 
-    '/api/pilot/my-devices': async (url) => ({
-      devices: sim.getPilotDevices({
-        phone: url.searchParams.get('phone') || '',
-        droneId: url.searchParams.get('droneId') || '',
-      }),
+    '/api/pilot/my-devices': async ({ phone = '', droneId = '' }) => ({
+      devices: sim.getPilotDevices({ phone, droneId }),
     }),
   };
 
   const postRoutes = {
     // 改派：弃单重新分配
     '/api/orders/redispatch': async (body) => {
-      if (!body.orderId) throw new AppError('缺少 orderId');
       const r = await sim.redispatch(body.orderId);
       await writeAuditLog({
         query,
@@ -191,10 +184,7 @@ function createSimOpsRoutes({ getStreamStats }) {
     },
 
     // 冲突处置：descend 降高 / avoid 避让 / hold 悬停
-    '/api/conflict/resolve': async (body) => {
-      if (!body.a || !body.b) throw new AppError('缺少冲突机对');
-      return sim.resolveConflict(body.a, body.b, body.action || 'descend');
-    },
+    '/api/conflict/resolve': async ({ a, b, action = 'descend' }) => sim.resolveConflict(a, b, action),
 
     // 演示用：把一架在飞的机电池打到 8%，触发弃单
     '/api/demo/abort': async () => sim.injectAbort(),
@@ -203,25 +193,15 @@ function createSimOpsRoutes({ getStreamStats }) {
     '/api/demo/conflict': async () => sim.injectConflict(),
 
     // 手动接管：{droneId, on:true/false} 或 {droneId, heading, speed, climb}
-    '/api/drone/manual': async (body) => {
-      if (!body.droneId) throw new AppError('缺少 droneId');
-      return sim.manualControl(body.droneId, body);
-    },
+    '/api/drone/manual': async (body) => sim.manualControl(body.droneId, body),
 
     // 仿真倍速切换：{ scale: 1 | 2 | 3 }
     '/api/sim/speed': async (body) => sim.setTimeScale(body?.scale),
 
     // 地面指令：return 返航 / land 原地降落
-    '/api/drone/cmd': async (body) => {
-      if (!body.droneId) throw new AppError('缺少 droneId');
-      if (!body.cmd) throw new AppError('缺少 cmd');
-      return sim.droneCommand(body.droneId, body.cmd, { source: body.source || 'B' });
-    },
+    '/api/drone/cmd': async ({ droneId, cmd, source }) => sim.droneCommand(droneId, cmd, { source: source || 'B' }),
 
-    '/api/b/confirm': async (body) => {
-      if (!body.orderId) throw new AppError('缺少 orderId');
-      return sim.confirmByB(body.orderId, body.actor || 'B', body.taskId);
-    },
+    '/api/b/confirm': async ({ orderId, actor, taskId }) => sim.confirmByB(orderId, actor || 'B', taskId),
 
     '/api/demo/fault': async (body) => sim.injectFault(body?.droneId),
 
@@ -239,8 +219,7 @@ function createSimOpsRoutes({ getStreamStats }) {
       return r;
     },
 
-    '/api/pilot/register': async (body, req) => {
-      const { user } = await requireAuthUser(query, req);
+    '/api/pilot/register': async (body, req, res, user) => {
       const payload = {
         ...(body || {}),
         pilotName: String(body?.pilotName || user.name || '').trim(),
@@ -293,15 +272,8 @@ function createSimOpsRoutes({ getStreamStats }) {
     },
   };
 
-  async function handleDroneHealth(path, req, res) {
-    await requireAdminAuth(query, req, ['A']);
-    let droneId;
-    try {
-      droneId = decodeURIComponent(path.slice('/api/a/health/'.length));
-    } catch {
-      throw new AppError('设备编号无效');
-    }
-    return json(res, 200, await getDroneHealthProfile({ query, simState: sim.state, droneId }));
+  function handleDroneHealth({ droneId }) {
+    return getDroneHealthProfile({ query, simState: sim.state, droneId });
   }
 
   return { getRoutes, postRoutes, handleDroneHealth };

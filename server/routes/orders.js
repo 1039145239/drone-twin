@@ -1,7 +1,6 @@
 const { query } = require('../db');
 const sim = require('../sim');
 const { normalizeBooking } = require('../dispatch_policy');
-const { AppError } = require('../lib/errors');
 const { readReport } = require('../lib/report_cache');
 const { parseOrderExtra } = require('../order_fulfillment');
 const { calcCostModel, getFullAnalytics } = require('../analytics');
@@ -16,15 +15,10 @@ const {
   queryExportReport,
   escapeCsvCell,
 } = require('../d_service');
-const { corsHeaders } = require('../middleware/http_utils');
-
-async function handleExportRequest(url, res, defaultType = 'daily') {
-  const type = url?.searchParams?.get('type') === 'settlement' ? 'settlement' : defaultType;
-  const from = url?.searchParams?.get('from') || '';
-  const to = url?.searchParams?.get('to') || '';
-  const preview = url?.searchParams?.get('preview') === '1';
+async function handleExportRequest({ type: category, from = '', to = '', preview }, reply) {
+  const type = category || 'daily';
   const result = await queryExportReport({ query, type, from, to });
-  if (preview) return result;
+  if (preview === '1') return result;
 
   const lines = [result.headers.map(escapeCsvCell).join(',')];
   for (const row of result.rows) lines.push(row.map(escapeCsvCell).join(','));
@@ -41,12 +35,8 @@ async function handleExportRequest(url, res, defaultType = 'daily') {
     meta: { type, from, to, totalRows: result.totalRows, exportedRows: result.exportedRows, capped: result.capped },
   });
 
-  res.writeHead(200, {
-    ...corsHeaders(res._req),
-    'Content-Type': 'text/csv; charset=utf-8',
-    'Content-Disposition': `attachment; filename="${filename}"`,
-  });
-  res.end(csv);
+  return reply.type('text/csv; charset=utf-8')
+    .header('Content-Disposition', `attachment; filename="${filename}"`).send(csv);
 }
 
 function bookingForNewOrder(raw) {
@@ -83,9 +73,8 @@ const getRoutes = {
     };
   },
 
-  '/api/orders': async (url) => {
-    const status = url.searchParams.get('status');
-    const limit = Math.min(Number(url.searchParams.get('limit') || 50), 200);
+  '/api/orders': async ({ status, limit: requestedLimit = 50 }) => {
+    const limit = Math.min(requestedLimit, 200);
     const baseSql = `
       SELECT o.id, o.priority, o.from_port, o.to_port, o.weight_kg, o.deadline, o.status, o.extra, o.created_at,
              o.confirm_status, o.dispatch_hold, o.dispatch_mode,
@@ -143,11 +132,7 @@ const getRoutes = {
     return { orders: out };
   },
 
-  '/api/orders/score': async (url) => {
-    const orderId = url.searchParams.get('orderId');
-    if (!orderId) throw Object.assign(new Error('缺少 orderId'), { statusCode: 400 });
-    return sim.scoreForOrder(orderId, url.searchParams.get('mode') ?? undefined);
-  },
+  '/api/orders/score': async ({ orderId, mode }) => sim.scoreForOrder(orderId, mode),
 
   // 待回单（已送达但未结算）
   '/api/settle/pending': async () => {
@@ -158,21 +143,17 @@ const getRoutes = {
   '/api/report': async () => getOrderReport(query),
 
   // 报表导出（CSV，带 BOM，Excel 直接打开不乱码）
-  '/api/report/export': async (url, res) => handleExportRequest(url, res, 'daily'),
+  '/api/report/export': handleExportRequest,
 
   // D 岗三屏接口（D1 / D2 / D3 / 导出预览与下载）
   '/api/d/d1-overview': async () =>
     readReport('d1-overview', {}, () => getD1Overview({ query, simState: sim.state })),
-  '/api/d/d2-workbench': async (url) => getD2Workbench({ query, filter: url?.searchParams?.get('filter') || 'all' }),
+  '/api/d/d2-workbench': async ({ filter }) => getD2Workbench({ query, filter: filter || 'all' }),
   '/api/d/d3-reconcile': async () =>
     readReport('d3-reconcile', {}, () => getD3Reconcile({ query, simState: sim.state })),
-  '/api/d/export': async (url, res) => handleExportRequest(url, res, 'daily'),
+  '/api/d/export': handleExportRequest,
 
-  '/api/a/analytics': async (url) => {
-    const overrides = {};
-    if (url?.searchParams?.has('batteryDeltaPct')) overrides.batteryDeltaPct = Number(url.searchParams.get('batteryDeltaPct'));
-    if (url?.searchParams?.has('dailySorties')) overrides.dailySorties = Number(url.searchParams.get('dailySorties'));
-    if (url?.searchParams?.has('unitPrice')) overrides.unitPrice = Number(url.searchParams.get('unitPrice'));
+  '/api/a/analytics': async (overrides) => {
     return readReport('a-analytics', overrides, () => getFullAnalytics({ query, simState: sim.state, overrides }));
   },
 };
@@ -231,7 +212,6 @@ const postRoutes = {
   // 回单结算：按公式计费并写入 settlement + audit_log
   '/api/settle': async (body) => {
     const orderId = body.orderId;
-    if (!orderId) throw new AppError('缺少 orderId');
     const r = await settleOrdersBatch({ query, orderIds: [orderId], actor: body.actor, batchId: body.batchId });
     const item = r.items[0];
     return { ok: true, orderId: item.orderId, kg: item.kg, km: item.km, amount: item.amount, actor: r.actor, batchId: r.batchId };
@@ -250,7 +230,6 @@ const postRoutes = {
 
   // C 岗手动确认订单：{ orderId, action: 'match' | 'to_b' | 'auto_dispatch', droneId? }
   '/api/orders/confirm': async (body) => {
-    if (!body?.orderId) throw new AppError('缺少 orderId');
     const r = await sim.confirmOrder(body.orderId, body.action || 'match', body.droneId || null, body.mode);
     await writeAuditLog({
       query,
@@ -300,7 +279,6 @@ const postRoutes = {
   // 人工确认派单（支持 mode: 'auto' 自动飞行 | 'confirm_b' B岗确认）
   '/api/orders/dispatch': async (body) => {
     const orderId = body.orderId;
-    if (!orderId) throw new AppError('缺少 orderId');
     const r = await sim.dispatchManual(orderId, body.droneId || null, body.mode || 'auto');
     await writeAuditLog({
       query,
@@ -312,10 +290,7 @@ const postRoutes = {
     return { ok: true, ...r };
   },
 
-  '/api/orders/release': async (body) => {
-    if (!body?.orderId) throw new AppError('缺少 orderId');
-    return sim.releaseOrderHold(body.orderId, body.mode);
-  },
+  '/api/orders/release': async ({ orderId, mode }) => sim.releaseOrderHold(orderId, mode),
 
   '/api/orders/split-demo': async (body) => sim.createSplitOrder(body || {}),
 

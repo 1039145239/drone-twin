@@ -128,7 +128,7 @@ test('both active SSE streams close when their tokens are revoked in MySQL', asy
     liveMiniappSessionTokens: live,
   });
   const server = http.createServer((req, res) => req.url === '/admin'
-    ? stream.handleAdminStream(req, res) : stream.handleMiniappStream(new URL(req.url, 'http://localhost'), req, res));
+    ? stream.handleAdminStream(req, res) : stream.handleMiniappStream(undefined, req, res));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => {
