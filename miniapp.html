@@ -1,0 +1,4029 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>云翼农飞 · 农户端小程序</title>
+    <style>
+      :root {
+        --pine: #0b3b36;
+        --pine-mid: #13544d;
+        --pine-soft: #e6f0ed;
+        --cream: #f6f4ee;
+        --card: #ffffff;
+        --ink: #182321;
+        --muted: #6c7c77;
+        --line: rgba(11, 59, 54, 0.09);
+        --amber: #e67e22;
+        --amber-soft: #fdf0e3;
+        --sage: #2e8b57;
+        --blue: #2563eb;
+        --danger: #d94848;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+        background: radial-gradient(circle at 18% 15%, #dce7e2 0%, #ebe8df 48%, #d8e1dc 100%);
+        color: var(--ink);
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 36px;
+        padding: 20px;
+      }
+
+      /* 桌面端右侧配套后台说明卡片 */
+      .desk-aside {
+        width: 310px;
+        background: rgba(255, 255, 255, 0.82);
+        backdrop-filter: blur(16px);
+        border: 1px solid rgba(11, 59, 54, 0.12);
+        border-radius: 22px;
+        padding: 24px;
+        box-shadow: 0 20px 44px rgba(11, 59, 54, 0.10);
+      }
+      .desk-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--pine-mid);
+        background: var(--pine-soft);
+        padding: 5px 11px;
+        border-radius: 99px;
+        margin-bottom: 12px;
+      }
+      .desk-aside h2 {
+        font-size: 19px;
+        color: var(--pine);
+        margin-bottom: 8px;
+      }
+      .desk-aside p {
+        font-size: 13px;
+        line-height: 1.65;
+        color: var(--muted);
+        margin-bottom: 14px;
+      }
+      .desk-list {
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        margin-bottom: 18px;
+        font-size: 12.5px;
+        color: #2f433f;
+      }
+      .desk-list li {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .desk-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--amber);
+        flex-shrink: 0;
+      }
+      .desk-link {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        width: 100%;
+        padding: 12px 14px;
+        border-radius: 14px;
+        background: var(--pine);
+        color: #fff;
+        text-decoration: none;
+        font-size: 13.5px;
+        font-weight: 600;
+        transition: transform 0.15s ease, background 0.15s ease;
+      }
+      .desk-link:hover { background: var(--pine-mid); transform: translateY(-1px); }
+
+      @media (max-width: 860px) {
+        body { padding: 0; background: var(--cream); display: block; }
+        .desk-aside { display: none; }
+      }
+
+      /* 手机壳容器 */
+      .phone {
+        width: 394px;
+        height: 828px;
+        max-height: 94vh;
+        background: var(--cream);
+        border-radius: 42px;
+        box-shadow: 0 28px 65px rgba(11, 59, 54, 0.24), 0 0 0 10px #162220;
+        overflow: hidden;
+        overflow: clip;
+        position: relative;
+        display: flex;
+        flex-direction: column;
+      }
+      @media (max-width: 860px) {
+        .phone {
+          width: 100vw;
+          height: 100vh;
+          max-height: none;
+          border-radius: 0;
+          box-shadow: none;
+        }
+      }
+
+      /* 微信小程序顶部导航栏 */
+      .wx-nav {
+        background: var(--pine);
+        color: #fff;
+        padding: 14px 16px 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-shrink: 0;
+        z-index: 10;
+      }
+      .wx-role-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        background: rgba(255, 255, 255, 0.14);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        color: #fff;
+        font-size: 11.5px;
+        font-weight: 500;
+        padding: 5px 10px;
+        border-radius: 99px;
+        cursor: pointer;
+        transition: background 0.2s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .wx-role-pill:hover { background: rgba(255, 255, 255, 0.22); }
+      .wx-role-pill:active { transform: scale(0.95); }
+      .wx-title {
+        font-size: 15.5px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .wx-capsule {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        background: rgba(0, 0, 0, 0.22);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        padding: 5px 10px;
+        border-radius: 99px;
+        font-size: 12px;
+      }
+      .wx-capsule-sep { width: 1px; height: 12px; background: rgba(255, 255, 255, 0.26); }
+
+      /* 主滚动内容区 */
+      .viewport {
+        flex: 1;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding-bottom: 88px;
+        scrollbar-width: none;
+      }
+      .viewport::-webkit-scrollbar { display: none; }
+
+      .page { display: none; }
+      .page.active {
+        display: block;
+        animation: pageEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      @keyframes pageEnter {
+        from { opacity: 0; transform: translateY(10px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+
+      /* 首页顶部深青建筑感头图 + 定位条 */
+      .hero-head {
+        background: linear-gradient(155deg, #0b3b36 0%, #145b53 68%, #1d6b61 100%);
+        color: #fff;
+        padding: 10px 18px 46px;
+        position: relative;
+        overflow: hidden;
+        overflow: clip;
+      }
+      .hero-head::after {
+        content: '';
+        position: absolute;
+        right: -36px;
+        top: -28px;
+        width: 170px;
+        height: 170px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(230, 126, 34, 0.28) 0%, transparent 70%);
+        pointer-events: none;
+      }
+      .loc-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 12px;
+      }
+      .loc-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12.5px;
+        font-weight: 500;
+        background: rgba(255, 255, 255, 0.12);
+        padding: 5px 11px;
+        border-radius: 99px;
+        cursor: pointer;
+      }
+      .hero-slogan h1 {
+        font-size: 21px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        margin-bottom: 4px;
+      }
+      .hero-slogan p {
+        font-size: 12.5px;
+        color: rgba(255, 255, 255, 0.78);
+      }
+
+      /* 悬浮运力 + 气象卡 */
+      .telemetry-card {
+        margin: -30px 16px 14px;
+        background: var(--card);
+        border-radius: 18px;
+        padding: 13px 15px;
+        border: 1px solid var(--line);
+        box-shadow: 0 10px 26px rgba(11, 59, 54, 0.08);
+        position: relative;
+        z-index: 3;
+      }
+      .tele-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-bottom: 10px;
+        border-bottom: 1px dashed var(--line);
+      }
+      .tele-status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .pulse-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #20b46a;
+        box-shadow: 0 0 0 4px rgba(32, 180, 106, 0.18);
+      }
+      .tele-status b { font-size: 13.5px; color: var(--pine); }
+      .tele-eta {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--amber);
+        background: var(--amber-soft);
+        padding: 4px 9px;
+        border-radius: 99px;
+      }
+      .tele-weather {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-top: 10px;
+        cursor: pointer;
+      }
+      .weather-left {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .weather-badge {
+        font-size: 11px;
+        font-weight: 600;
+        color: #16794c;
+        background: #e3f5eb;
+        padding: 2px 7px;
+        border-radius: 6px;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .weather-more { font-size: 12px; color: var(--pine-mid); font-weight: 600; white-space: nowrap; flex-shrink: 0; }
+
+      /* 区块标题 */
+      .sec-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        padding: 4px 18px 10px;
+      }
+      .sec-head h2 { font-size: 16px; font-weight: 700; color: var(--pine); }
+      .sec-head span { font-size: 11.5px; color: var(--muted); }
+
+      /* 核心业务非对称卡片 */
+      .bento {
+        padding: 0 16px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 11px;
+      }
+      .svc-hero {
+        background: linear-gradient(135deg, #104943 0%, #092c28 100%);
+        color: #fff;
+        border-radius: 20px;
+        padding: 18px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        position: relative;
+        overflow: hidden;
+        overflow: clip;
+        cursor: pointer;
+        box-shadow: 0 12px 24px rgba(11, 59, 54, 0.16);
+        transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+      }
+      .svc-hero:hover { transform: translateY(-2px); box-shadow: 0 16px 30px rgba(11, 59, 54, 0.22); }
+      .svc-hero:active { transform: scale(0.982); }
+      .svc-hero::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+        background-size: 14px 14px;
+        opacity: 0.5;
+        pointer-events: none;
+      }
+      .svc-tag {
+        display: inline-block;
+        font-size: 10.5px;
+        font-weight: 600;
+        background: rgba(230, 126, 34, 0.24);
+        color: #ffbe7b;
+        border: 1px solid rgba(255, 190, 123, 0.35);
+        padding: 2px 8px;
+        border-radius: 99px;
+        margin-bottom: 8px;
+      }
+      .svc-hero h3 { font-size: 19px; font-weight: 700; margin-bottom: 4px; }
+      .svc-hero p { font-size: 12px; color: rgba(255, 255, 255, 0.78); margin-bottom: 12px; }
+      .svc-cta {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        background: var(--amber);
+        color: #fff;
+        font-size: 12.5px;
+        font-weight: 600;
+        padding: 7px 14px;
+        border-radius: 99px;
+      }
+      .svc-art {
+        width: 92px;
+        height: 92px;
+        flex-shrink: 0;
+        display: grid;
+        place-items: center;
+        background: rgba(255, 255, 255, 0.08);
+        border-radius: 22px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+      }
+
+      .svc-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 11px;
+      }
+      .svc-sub {
+        background: var(--card);
+        border-radius: 18px;
+        padding: 15px 14px;
+        border: 1px solid var(--line);
+        cursor: pointer;
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        min-height: 142px;
+        box-shadow: 0 6px 18px rgba(11, 59, 54, 0.04);
+        transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.2s ease;
+      }
+      .svc-sub:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(11, 59, 54, 0.08); }
+      .svc-sub:active { transform: scale(0.975); }
+      .svc-sub.spray {
+        background: linear-gradient(170deg, #ffffff 0%, #eef7f3 100%);
+      }
+      .svc-sub.spread {
+        background: linear-gradient(170deg, #ffffff 0%, #fdf5ea 100%);
+      }
+      .svc-icon-box {
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
+        display: grid;
+        place-items: center;
+        margin-bottom: 10px;
+      }
+      .spray .svc-icon-box { background: #dff2e8; color: #16794c; }
+      .spread .svc-icon-box { background: #fbead5; color: #c76514; }
+      .svc-sub h3 { font-size: 15.5px; font-weight: 700; color: var(--ink); margin-bottom: 4px; }
+      .svc-sub p { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin-bottom: 10px; }
+      .svc-price {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--pine-mid);
+      }
+      .svc-go {
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        background: var(--pine-soft);
+        color: var(--pine);
+        display: grid;
+        place-items: center;
+        font-size: 13px;
+      }
+
+      /* 农时推荐快捷下单 */
+      .presets {
+        padding: 0 16px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .preset-item {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 11px 13px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        cursor: pointer;
+        transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease;
+      }
+      .preset-item:hover { border-color: rgba(11, 59, 54, 0.22); background: #fcfbf8; }
+      .preset-item:active { transform: scale(0.985); }
+      .preset-left { display: flex; align-items: center; gap: 10px; }
+      .preset-pill {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 4px 8px;
+        border-radius: 8px;
+        background: var(--pine-soft);
+        color: var(--pine);
+      }
+      .preset-item h4 { font-size: 13.5px; font-weight: 600; margin-bottom: 2px; }
+      .preset-item span { font-size: 11.5px; color: var(--muted); }
+      .preset-btn {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--amber);
+        background: var(--amber-soft);
+        padding: 5px 10px;
+        border-radius: 99px;
+      }
+
+      /* 首页进行中横幅 */
+      .live-banner {
+        margin: 0 16px 14px;
+        background: #fff9f2;
+        border: 1px solid rgba(230, 126, 34, 0.35);
+        border-radius: 15px;
+        padding: 11px 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        cursor: pointer;
+      }
+      .live-banner b { font-size: 13px; color: #9c4a08; display: block; margin-bottom: 2px; }
+      .live-banner span { font-size: 11.5px; color: #7c5838; }
+
+      /* 订单页 */
+      .orders-head {
+        background: #fff;
+        padding: 14px 16px 10px;
+        border-bottom: 1px solid var(--line);
+        position: sticky;
+        top: 0;
+        z-index: 5;
+      }
+      .filter-row {
+        display: flex;
+        gap: 8px;
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding-bottom: 2px;
+      }
+      .filter-row::-webkit-scrollbar { display: none; }
+      .f-chip {
+        flex-shrink: 0;
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--muted);
+        background: var(--cream);
+        border: none;
+        padding: 6px 13px;
+        border-radius: 99px;
+        cursor: pointer;
+        transition: background-color 0.2s ease, color 0.2s ease, transform 0.16s ease;
+      }
+      .f-chip:active { transform: scale(0.95); }
+      .f-chip.active {
+        background: var(--pine);
+        color: #fff;
+        font-weight: 600;
+      }
+      .order-list {
+        padding: 12px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 11px;
+      }
+      .order-card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        padding: 14px;
+        box-shadow: 0 4px 14px rgba(11, 59, 54, 0.04);
+        transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+      }
+      .oc-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 10px;
+      }
+      .oc-svc {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--pine);
+      }
+      .oc-badge {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 3px 9px;
+        border-radius: 99px;
+      }
+      .st-pending { background: #fff3e0; color: #c76514; }
+      .st-flying { background: #e1f4ec; color: #13794b; }
+      .st-credit { background: #fdeaea; color: #c53030; }
+      .st-done { background: #edf2f0; color: #52635e; }
+
+      .oc-body {
+        font-size: 12.5px;
+        color: #31423e;
+        line-height: 1.65;
+        padding-bottom: 10px;
+        border-bottom: 1px dashed var(--line);
+      }
+      .oc-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 6px;
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+      .oc-steps {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 10px 0 4px;
+        font-size: 10.5px;
+        color: var(--muted);
+      }
+      .oc-step { display: flex; align-items: center; gap: 4px; }
+      .oc-step.done { color: var(--pine-mid); font-weight: 600; }
+      .oc-step i {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #cfd8d5;
+        display: inline-block;
+      }
+      .oc-step.done i { background: #19a363; }
+
+      .oc-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-top: 10px;
+      }
+      .oc-price { font-size: 16px; font-weight: 700; color: var(--ink); }
+      .oc-price small { font-size: 11px; font-weight: 500; color: var(--muted); margin-left: 4px; }
+      .oc-btns { display: flex; gap: 8px; }
+      .btn-sm {
+        border: 1px solid var(--line);
+        background: #fff;
+        color: var(--ink);
+        font-size: 12px;
+        font-weight: 600;
+        padding: 6px 12px;
+        border-radius: 99px;
+        cursor: pointer;
+        transition: transform 0.16s ease, background-color 0.2s ease, opacity 0.2s ease;
+      }
+      .btn-sm:active { transform: scale(0.95); }
+      .btn-sm.primary {
+        background: var(--pine);
+        color: #fff;
+        border-color: var(--pine);
+      }
+      .btn-sm.amber {
+        background: var(--amber);
+        color: #fff;
+        border-color: var(--amber);
+      }
+
+      /* 我的页面 */
+      .mine-hero {
+        background: linear-gradient(155deg, #0b3b36 0%, #165952 100%);
+        color: #fff;
+        padding: 18px 18px 54px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .mine-user { display: flex; align-items: center; gap: 13px; }
+      .avatar {
+        width: 54px;
+        height: 54px;
+        border-radius: 18px;
+        background: rgba(255, 255, 255, 0.16);
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        display: grid;
+        place-items: center;
+        font-size: 20px;
+        font-weight: 700;
+      }
+      .mine-user h3 { font-size: 17px; margin-bottom: 3px; }
+      .mine-user p { font-size: 12px; color: rgba(255, 255, 255, 0.78); }
+      .cert-tag {
+        font-size: 11px;
+        padding: 4px 10px;
+        border-radius: 99px;
+        background: rgba(230, 126, 34, 0.25);
+        color: #ffd09c;
+        border: 1px solid rgba(255, 208, 156, 0.3);
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .cert-tag.ok { background: rgba(46, 139, 87, 0.28); color: #a7f3d0; border-color: rgba(167, 243, 208, 0.35); }
+      .cert-tag.pending { background: rgba(245, 158, 11, 0.28); color: #fde68a; border-color: rgba(253, 230, 138, 0.35); }
+      .cert-tag.rejected { background: rgba(217, 72, 72, 0.3); color: #fecaca; border-color: rgba(254, 202, 202, 0.35); }
+      .choice-pill.disabled { opacity: 0.45; cursor: not-allowed; }
+      .auth-demo-grid { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; }
+      .auth-demo-card {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 9px 11px; border-radius: 12px; border: 1px solid var(--line);
+        background: #fbfaf7; cursor: pointer; text-align: left;
+      }
+      .auth-demo-card:hover { border-color: var(--pine); background: var(--pine-soft); }
+      .code-row { display: flex; gap: 8px; }
+      .code-row .form-input { flex: 1; }
+      .code-btn {
+        border: 1px solid var(--pine); background: var(--pine-soft); color: var(--pine);
+        border-radius: 11px; padding: 0 12px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+      }
+      .code-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+      .demo-code-tip {
+        font-size: 11.5px; color: #b45309; background: #fef3c7; border-radius: 9px;
+        padding: 6px 10px; margin-top: 6px; display: none;
+      }
+
+      .mine-kpi {
+        margin: -34px 16px 14px;
+        background: var(--card);
+        border-radius: 18px;
+        padding: 15px 10px;
+        border: 1px solid var(--line);
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        text-align: center;
+        box-shadow: 0 10px 24px rgba(11, 59, 54, 0.08);
+      }
+      .kpi-box b { font-size: 19px; color: var(--pine); display: block; margin-bottom: 3px; }
+      .kpi-box span { font-size: 11px; color: var(--muted); }
+      .kpi-box + .kpi-box { border-left: 1px solid var(--line); }
+
+      .menu-group {
+        margin: 0 16px 12px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        overflow: hidden;
+        overflow: clip;
+      }
+      .menu-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 16px;
+        font-size: 14px;
+        cursor: pointer;
+        border-bottom: 1px solid var(--line);
+        transition: background-color 0.18s ease;
+      }
+      .menu-row:hover { background-color: #faf9f5; }
+      .menu-row:active { background-color: #f1efe7; }
+      .menu-row:last-child { border-bottom: none; }
+      .menu-left { display: flex; align-items: center; gap: 11px; }
+      .menu-ico {
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
+        display: grid;
+        place-items: center;
+        font-size: 15px;
+        background: var(--pine-soft);
+        color: var(--pine);
+      }
+      .menu-right { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+      .badge-warn { background: #fdeaea; color: #c53030; padding: 2px 7px; border-radius: 99px; font-size: 11px; font-weight: 600; }
+
+      /* 底部 Tab 栏 */
+      .tabbar {
+        position: absolute;
+        left: 14px;
+        right: 14px;
+        bottom: 12px;
+        height: 62px;
+        background: rgba(255, 255, 255, 0.94);
+        backdrop-filter: blur(12px);
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        box-shadow: 0 10px 28px rgba(11, 59, 54, 0.12);
+        z-index: 12;
+        transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease, visibility 0.3s ease;
+      }
+      .tabbar.is-hidden {
+        transform: translateY(96px);
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .tab-btn {
+        border: none;
+        background: none;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        font-size: 11px;
+        color: var(--muted);
+        cursor: pointer;
+        position: relative;
+        transition: color 0.2s ease, transform 0.16s ease;
+      }
+      .tab-btn svg {
+        transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+      }
+      .tab-btn:active { transform: scale(0.93); }
+      .tab-btn.active { color: var(--pine); font-weight: 700; }
+      .tab-btn.active svg { transform: translateY(-2px) scale(1.08); }
+      .tab-btn .t-badge {
+        position: absolute;
+        top: 6px;
+        right: 32%;
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        border-radius: 99px;
+        background: var(--amber);
+        color: #fff;
+        font-size: 10px;
+        font-weight: 700;
+        display: none;
+        place-items: center;
+      }
+      .tab-btn .t-badge.show { display: grid; }
+
+      /* 抽屉与弹窗（下单表单 / 天气 / 挂账） */
+      .sheet-mask {
+        position: absolute;
+        inset: 0;
+        background: rgba(9, 24, 22, 0.48);
+        backdrop-filter: blur(3px);
+        display: flex;
+        align-items: flex-end;
+        z-index: 30;
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        transition: opacity 0.26s ease, visibility 0.26s ease;
+      }
+      .sheet-mask.open {
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
+      }
+      .sheet {
+        width: 100%;
+        max-height: 88%;
+        background: var(--cream);
+        border-radius: 26px 26px 0 0;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        overflow: clip;
+        transform: translateY(100%);
+        transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+        will-change: transform;
+      }
+      .sheet-mask.open .sheet {
+        transform: translateY(0);
+      }
+      .sheet-head {
+        background: #fff;
+        padding: 16px 18px 12px;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .sheet-head h3 { font-size: 16px; color: var(--pine); }
+      .sheet-close {
+        border: none;
+        background: var(--cream);
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        font-size: 16px;
+        cursor: pointer;
+        color: var(--muted);
+        transition: background-color 0.18s ease, transform 0.18s ease;
+      }
+      .sheet-close:hover { background: #ebe7dc; }
+      .sheet-close:active { transform: scale(0.9); }
+      .sheet-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 14px 16px 20px;
+      }
+      .seg-tabs {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        background: #e9e6dc;
+        padding: 3px;
+        border-radius: 12px;
+        margin-bottom: 14px;
+      }
+      .seg-btn {
+        border: none;
+        background: none;
+        padding: 8px 0;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--muted);
+        border-radius: 10px;
+        cursor: pointer;
+        transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+      }
+      .seg-btn:active { transform: scale(0.97); }
+      .seg-btn.active {
+        background: #fff;
+        color: var(--pine);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+      }
+
+      .form-card {
+        background: #fff;
+        border-radius: 16px;
+        padding: 14px;
+        border: 1px solid var(--line);
+        margin-bottom: 11px;
+      }
+      .form-row {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 12px;
+      }
+      .form-row:last-child { margin-bottom: 0; }
+      .form-row label { font-size: 12px; font-weight: 600; color: var(--muted); }
+      .form-input, .form-select {
+        width: 100%;
+        padding: 10px 12px;
+        border-radius: 11px;
+        border: 1px solid rgba(11, 59, 54, 0.16);
+        background: #fbfaf7;
+        font-size: 13.5px;
+        color: var(--ink);
+        outline: none;
+      }
+      .stepper {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: #fbfaf7;
+        border: 1px solid rgba(11, 59, 54, 0.16);
+        border-radius: 11px;
+        padding: 6px 10px;
+      }
+      .step-btn {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        border: none;
+        background: var(--pine-soft);
+        color: var(--pine);
+        font-size: 17px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .step-val { font-size: 16px; font-weight: 700; color: var(--pine); }
+
+      .pill-group { display: flex; flex-wrap: wrap; gap: 7px; }
+      .choice-pill {
+        border: 1px solid var(--line);
+        background: #fbfaf7;
+        color: var(--ink);
+        font-size: 12px;
+        padding: 6px 11px;
+        border-radius: 99px;
+        cursor: pointer;
+        transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.15s ease;
+      }
+      .choice-pill:active { transform: scale(0.95); }
+      .choice-pill.active {
+        background: var(--pine);
+        color: #fff;
+        border-color: var(--pine);
+        font-weight: 600;
+      }
+
+      .price-bar {
+        background: #fff;
+        padding: 12px 16px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .price-total b { font-size: 21px; color: var(--amber); }
+      .price-total span { font-size: 11px; color: var(--muted); display: block; }
+      .submit-btn {
+        border: none;
+        background: linear-gradient(135deg, #0b3b36 0%, #155c54 100%);
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        padding: 12px 24px;
+        border-radius: 99px;
+        cursor: pointer;
+        transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), filter 0.18s ease, opacity 0.18s ease;
+      }
+      .submit-btn:hover { filter: brightness(1.06); }
+      .submit-btn:active { transform: scale(0.96); }
+      .submit-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+      .toast {
+        position: absolute;
+        left: 50%;
+        bottom: 90px;
+        transform: translate(-50%, 14px) scale(0.96);
+        background: rgba(11, 59, 54, 0.94);
+        color: #fff;
+        font-size: 12.5px;
+        padding: 9px 16px;
+        border-radius: 99px;
+        z-index: 60;
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        white-space: nowrap;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+        transition: opacity 0.22s ease, transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.22s ease;
+      }
+      .toast.show {
+        opacity: 1;
+        visibility: visible;
+        transform: translate(-50%, 0) scale(1);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .page.active, .sheet-mask, .sheet, .tabbar, .toast, .track-view {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+
+      /* 美团外卖式实时无人机追踪浮层 */
+      .track-view {
+        position: absolute;
+        inset: 0;
+        z-index: 45;
+        background: #0e2420;
+        display: flex;
+        flex-direction: column;
+        transform: translateY(100%);
+        visibility: hidden;
+        pointer-events: none;
+        transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.28s;
+      }
+      .track-view.open { transform: translateY(0); visibility: visible; pointer-events: auto; }
+      .track-map-wrap {
+        position: relative;
+        flex: 1;
+        overflow: hidden;
+        overflow: clip;
+        background: #132a25;
+      }
+      #trackCanvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+        touch-action: none;
+        cursor: grab;
+      }
+      #trackCanvas:active {
+        cursor: grabbing;
+      }
+      .track-hud {
+        position: absolute;
+        top: 50px;
+        left: 12px;
+        right: 12px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        z-index: 4;
+      }
+      .track-back {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        border: none;
+        background: rgba(255, 255, 255, 0.94);
+        color: var(--pine);
+        font-size: 18px;
+        font-weight: 700;
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+      }
+      .track-pill {
+        flex: 1;
+        min-width: 0;
+        background: rgba(11, 59, 54, 0.9);
+        backdrop-filter: blur(8px);
+        color: #fff;
+        border-radius: 99px;
+        padding: 7px 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+      }
+      .track-pill-title {
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .track-pill-dist {
+        font-size: 11px;
+        font-weight: 700;
+        color: #ffd18a;
+        flex-shrink: 0;
+      }
+      .track-map-ctrls {
+        position: absolute;
+        right: 12px;
+        bottom: 14px;
+        z-index: 4;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
+      }
+      .track-zoom-box {
+        display: flex;
+        flex-direction: column;
+        border-radius: 12px;
+        overflow: hidden;
+        overflow: clip;
+        background: rgba(255, 255, 255, 0.94);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+      }
+      .track-zoom-btn {
+        width: 34px;
+        height: 32px;
+        border: none;
+        background: transparent;
+        color: var(--pine);
+        font-size: 16px;
+        font-weight: 700;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+      }
+      .track-zoom-btn + .track-zoom-btn {
+        border-top: 1px solid #e5ebe7;
+      }
+      .track-btn-row {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .track-recenter {
+        border: none;
+        border-radius: 99px;
+        padding: 7px 11px;
+        background: rgba(255, 255, 255, 0.94);
+        color: var(--pine);
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+      }
+      .track-recenter.active {
+        background: var(--pine);
+        color: #fff;
+      }
+      .track-sheet {
+        background: #fff;
+        border-radius: 22px 22px 0 0;
+        padding: 10px 16px 22px;
+        box-shadow: 0 -10px 28px rgba(11, 59, 54, 0.24);
+        z-index: 5;
+      }
+      .track-handle {
+        width: 38px;
+        height: 4px;
+        border-radius: 99px;
+        background: #dde4df;
+        margin: 0 auto 10px;
+      }
+      .track-hero {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .track-stage {
+        font-size: 17px;
+        font-weight: 800;
+        color: var(--pine);
+      }
+      .track-eta {
+        font-size: 12px;
+        color: var(--amber);
+        font-weight: 700;
+        margin-top: 2px;
+      }
+      .track-dist-box {
+        text-align: right;
+        flex-shrink: 0;
+      }
+      .track-dist-num {
+        font-size: 22px;
+        font-weight: 800;
+        color: var(--pine);
+        line-height: 1.05;
+      }
+      .track-dist-lbl {
+        font-size: 10.5px;
+        color: var(--muted);
+      }
+      .track-bar {
+        height: 6px;
+        border-radius: 99px;
+        background: #edf2ee;
+        margin: 12px 0 8px;
+        overflow: hidden;
+        overflow: clip;
+      }
+      .track-bar-fill {
+        height: 100%;
+        width: 0%;
+        border-radius: 99px;
+        background: linear-gradient(90deg, var(--pine-mid), var(--amber));
+        transition: width 0.35s ease;
+      }
+      .track-sorties {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .sortie-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        border: 1px solid transparent;
+      }
+      .sortie-chip.done {
+        background: #eaf8f1;
+        color: #157f53;
+        border-color: #bfe9d4;
+      }
+      .sortie-chip.flying {
+        background: #fff7eb;
+        color: #c26a09;
+        border-color: #f8d8a8;
+      }
+      .sortie-chip.pending {
+        background: #f3f5f4;
+        color: var(--muted);
+        border-color: var(--line);
+      }
+      .track-stats {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        margin: 10px 0 12px;
+        background: var(--paper);
+        border-radius: 12px;
+        padding: 9px 10px;
+        border: 1px solid var(--line);
+      }
+      .track-stat span {
+        display: block;
+        font-size: 10.5px;
+        color: var(--muted);
+      }
+      .track-stat b {
+        display: block;
+        font-size: 13px;
+        color: var(--ink);
+        margin-top: 2px;
+      }
+      .track-route {
+        font-size: 12px;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding-top: 8px;
+        border-top: 1px dashed var(--line);
+      }
+      .oc-track-bar {
+        margin-top: 8px;
+        padding: 7px 10px;
+        border-radius: 10px;
+        background: #eef8f3;
+        border: 1px solid #cce8da;
+        color: var(--pine);
+        font-size: 11.5px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        cursor: pointer;
+      }
+      .oc-track-bar b { color: var(--amber); }
+    </style>
+  </head>
+  <body>
+    <div class="phone">
+      <!-- 顶部小程序导航 -->
+      <div class="wx-nav">
+        <button class="wx-role-pill" id="roleSwitchBtn">⇄ 切换飞手端</button>
+        <div class="wx-title" id="navTitle">云翼农飞</div>
+        <div class="wx-capsule">
+          <span>•••</span>
+          <span class="wx-capsule-sep"></span>
+          <span>◎</span>
+        </div>
+      </div>
+
+      <div class="toast" id="toast"></div>
+
+      <!-- 实时地图追踪浮层（类似美团外卖骑手定位） -->
+      <div class="track-view" id="trackView">
+        <div class="track-map-wrap" id="trackMapWrap">
+          <canvas id="trackCanvas"></canvas>
+          <div class="track-hud">
+            <button class="track-back" id="closeTrackBtn" aria-label="返回">‹</button>
+            <div class="track-pill">
+              <span class="track-pill-title" id="trackHudTitle">实时追踪准备中...</span>
+              <span class="track-pill-dist" id="trackHudDist">-- m</span>
+            </div>
+          </div>
+          <div class="track-map-ctrls">
+            <div class="track-zoom-box">
+              <button class="track-zoom-btn" id="trackZoomIn" aria-label="放大地图">+</button>
+              <button class="track-zoom-btn" id="trackZoomOut" aria-label="缩小地图">−</button>
+            </div>
+            <div class="track-btn-row">
+              <button class="track-recenter" id="trackNextDroneBtn" style="display:none">⇄ 切换机体</button>
+              <button class="track-recenter" id="trackRecenterBtn">🛸 跟随机体</button>
+            </div>
+          </div>
+        </div>
+        <div class="track-sheet">
+          <div class="track-handle"></div>
+          <div class="track-hero">
+            <div>
+              <div class="track-stage" id="trackStage">正在调度无人机</div>
+              <div class="track-eta" id="trackEta">预计约 -- 秒到达作业区</div>
+            </div>
+            <div class="track-dist-box">
+              <div class="track-dist-num" id="trackDistNum">--</div>
+              <div class="track-dist-lbl" id="trackDistLbl">距终点 (米)</div>
+            </div>
+          </div>
+          <div class="track-bar"><div class="track-bar-fill" id="trackBarFill"></div></div>
+          <div class="oc-steps" style="margin-top:4px" id="trackSteps">
+            <span class="oc-step done"><i></i>下单</span>
+            <span class="oc-step" id="ts2"><i></i>派单取货</span>
+            <span class="oc-step" id="ts3"><i></i>直飞终点</span>
+            <span class="oc-step" id="ts4"><i></i>完成</span>
+          </div>
+          <div class="track-sorties" id="trackSorties" style="display:none"></div>
+          <div class="track-stats">
+            <div class="track-stat"><span>执飞无人机</span><b id="trackDroneId">--</b></div>
+            <div class="track-stat"><span>飞行高度 / 速度</span><b id="trackAltSpd">-- m · -- m/s</b></div>
+            <div class="track-stat"><span>剩余电量</span><b id="trackBatt">--%</b></div>
+          </div>
+          <div class="track-route">
+            <span id="trackRouteTxt">航线加载中...</span>
+            <a href="/" target="_blank" style="color:var(--pine);font-weight:700;text-decoration:none;flex-shrink:0">3D视角 ↗</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- 主视口 -->
+      <div class="viewport">
+        <!-- 1. 首页 -->
+        <section class="page active" id="page-home">
+          <div class="hero-head">
+            <div class="loc-row">
+              <div class="loc-chip" id="locChip">📍 彭城坝低空农服示范区 ▾</div>
+              <span style="font-size:11px;opacity:.82">农户专享端</span>
+            </div>
+            <div class="hero-slogan">
+              <h1>指尖叫机 · 田间直达</h1>
+              <p>T100S 农用大载重无人机随叫随飞，透明计价、飞手接单全程可追</p>
+            </div>
+          </div>
+
+          <div class="telemetry-card">
+            <div class="tele-top">
+              <div class="tele-status">
+                <span class="pulse-dot"></span>
+                <b id="homeFleetText">附近 4 架 T100S 待命</b>
+              </div>
+              <span class="tele-eta" id="homeEta">最快 8 分钟到场</span>
+            </div>
+            <div class="tele-weather" id="weatherBtn">
+              <div class="weather-left">
+                <span class="weather-badge" id="weatherBadge">适飞 · 优</span>
+                <span id="weatherShort">19°C · 东南风2级 · 降水5%</span>
+              </div>
+              <span class="weather-more">24h气象窗 ›</span>
+            </div>
+          </div>
+
+          <div class="live-banner" id="liveBanner" style="display:none">
+            <div>
+              <b id="liveBannerTitle">进行中订单：无人机正在前往作业地块</b>
+              <span id="liveBannerSub">点击查看实时作业进度与派单机体</span>
+            </div>
+            <span style="font-size:16px;color:#c76514">›</span>
+          </div>
+
+          <div class="sec-head">
+            <h2>选择无人机服务</h2>
+            <span>按需预约 · 先干活可挂账</span>
+          </div>
+
+          <div class="bento">
+            <div class="svc-hero" data-open-order="lift">
+              <div>
+                <span class="svc-tag">山地转运王牌 · 最大 95kg</span>
+                <h3>无人机吊运</h3>
+                <p>柑橘鲜果下山、农资建材上坡<br />起降点直达，省去人工挑运</p>
+                <span class="svc-cta">立即叫机吊运 ›</span>
+              </div>
+              <div class="svc-art">
+                <svg width="58" height="58" viewBox="0 0 64 64" fill="none">
+                  <circle cx="16" cy="18" r="10" stroke="#7FE3C3" stroke-width="2" stroke-dasharray="4 3"/>
+                  <circle cx="48" cy="18" r="10" stroke="#7FE3C3" stroke-width="2" stroke-dasharray="4 3"/>
+                  <path d="M16 18L32 28L48 18" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
+                  <rect x="25" y="24" width="14" height="8" rx="4" fill="#fff"/>
+                  <path d="M32 32V42" stroke="#FFBE7B" stroke-width="2" stroke-dasharray="3 2"/>
+                  <rect x="22" y="42" width="20" height="12" rx="3" fill="#E67E22"/>
+                </svg>
+              </div>
+            </div>
+
+            <div class="svc-row">
+              <div class="svc-sub spray" data-open-order="spray">
+                <div>
+                  <div class="svc-icon-box">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
+                    </svg>
+                  </div>
+                  <h3>无人机打药</h3>
+                  <p>离心雾化防飘移<br />果树/水稻/大棚</p>
+                </div>
+                <div class="svc-price">
+                  <span>¥14 / 亩起</span>
+                  <span class="svc-go">›</span>
+                </div>
+              </div>
+
+              <div class="svc-sub spread" data-open-order="spread">
+                <div>
+                  <div class="svc-icon-box">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M12 3v3m0 12v3M4.93 4.93l2.12 2.12m9.9 9.9l2.12 2.12M3 12h3m12 0h3M4.93 19.07l2.12-2.12m9.9-9.9l2.12-2.12"/>
+                    </svg>
+                  </div>
+                  <h3>无人机撒肥</h3>
+                  <p>颗粒肥/播种匀撒<br />85L 大料箱高效</p>
+                </div>
+                <div class="svc-price">
+                  <span>¥11 / 亩起</span>
+                  <span class="svc-go">›</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="sec-head">
+            <h2>彭城坝农时快捷单</h2>
+            <span>一键带入常用参数</span>
+          </div>
+
+          <div class="presets">
+            <div class="preset-item" data-preset="citrus-spray">
+              <div class="preset-left">
+                <span class="preset-pill">打药</span>
+                <div>
+                  <h4>五谷台柑橘园防虫精喷</h4>
+                  <span>15 亩 · 预计 ¥240</span>
+                </div>
+              </div>
+              <span class="preset-btn">下单</span>
+            </div>
+            <div class="preset-item" data-preset="fruit-lift">
+              <div class="preset-left">
+                <span class="preset-pill" style="background:#fdf0e3;color:#c76514">吊运</span>
+                <div>
+                  <h4>圆觉寺果蔬吊运至彭城镇</h4>
+                  <span>50 kg · 预计 ¥305</span>
+                </div>
+              </div>
+              <span class="preset-btn">下单</span>
+            </div>
+            <div class="preset-item" data-preset="rice-spread">
+              <div class="preset-left">
+                <span class="preset-pill" style="background:#e8f2fd;color:#1d4ed8">撒肥</span>
+                <div>
+                  <h4>界牌村水田颗粒肥追施</h4>
+                  <span>20 亩 · 预计 ¥245</span>
+                </div>
+              </div>
+              <span class="preset-btn">下单</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. 订单页 -->
+        <section class="page" id="page-orders">
+          <div class="orders-head">
+            <div class="filter-row" id="orderFilters">
+              <button class="f-chip active" data-filter="all">全部订单</button>
+              <button class="f-chip" data-filter="active">进行中</button>
+              <button class="f-chip" data-filter="credit">挂账待结</button>
+              <button class="f-chip" data-filter="done">已完成</button>
+            </div>
+          </div>
+          <div class="order-list" id="orderList"></div>
+        </section>
+
+        <!-- 3. 我的 -->
+        <section class="page" id="page-mine">
+          <div class="mine-hero">
+            <div class="mine-user" id="mineProfileTrigger" style="cursor:pointer">
+              <div class="avatar" id="mineAvatar">农</div>
+              <div>
+                <h3 id="farmerNameText">未登录（点击登录）</h3>
+                <p id="farmerMetaText">登录后管理订单、地块与实名挂账</p>
+              </div>
+            </div>
+            <span class="cert-tag" id="certBadge">未实名认证</span>
+          </div>
+
+          <div class="mine-kpi">
+            <div class="kpi-box"><b id="kpiTotal">0</b><span>累计订单</span></div>
+            <div class="kpi-box"><b id="kpiCredit">¥0</b><span>挂账待结</span></div>
+            <div class="kpi-box"><b id="kpiAcres">0亩</b><span>累计飞防面积</span></div>
+          </div>
+
+          <div class="menu-group">
+            <div class="menu-row" id="menuCredit">
+              <div class="menu-left">
+                <span class="menu-ico">¥</span>
+                <span>我的挂账与结算</span>
+              </div>
+              <div class="menu-right">
+                <span class="badge-warn" id="creditBadge" style="display:none">0 笔待结</span>
+                <span>›</span>
+              </div>
+            </div>
+            <div class="menu-row" id="menuPlots">
+              <div class="menu-left">
+                <span class="menu-ico">⌖</span>
+                <span>我的农田地块</span>
+              </div>
+              <div class="menu-right"><span id="plotCountLabel">0 块常用地 ›</span></div>
+            </div>
+            <div class="menu-row" id="menuCert">
+              <div class="menu-left">
+                <span class="menu-ico">✓</span>
+                <span>实名与地块认证</span>
+              </div>
+              <div class="menu-right"><span id="certStatusLabel">去认证 ›</span></div>
+            </div>
+            <div class="menu-row" id="menuProfile">
+              <div class="menu-left">
+                <span class="menu-ico">✎</span>
+                <span>个人资料与所属村社</span>
+              </div>
+              <div class="menu-right"><span>修改 ›</span></div>
+            </div>
+          </div>
+
+          <div class="menu-group">
+            <div class="menu-row" id="menuSupport">
+              <div class="menu-left">
+                <span class="menu-ico">☎</span>
+                <span>联系平台调度客服</span>
+              </div>
+              <div class="menu-right"><span>7×24h 响应 ›</span></div>
+            </div>
+            <div class="menu-row" id="menuPromo">
+              <div class="menu-left">
+                <span class="menu-ico">★</span>
+                <span>邀请邻村下单返券</span>
+              </div>
+              <div class="menu-right"><span>每单立减 ¥20 ›</span></div>
+            </div>
+            <div class="menu-row" id="menuSwitchPilot">
+              <div class="menu-left">
+                <span class="menu-ico" style="background:#fdf0e3;color:#c76514">⇄</span>
+                <span>切换到飞手端</span>
+              </div>
+              <div class="menu-right"><span>飞手接单端 ›</span></div>
+            </div>
+          </div>
+
+          <div class="menu-group">
+            <div class="menu-row" onclick="window.open('/', '_blank')">
+              <div class="menu-left">
+                <span class="menu-ico" style="background:#e8f2fd;color:#1d4ed8">◈</span>
+                <span>打开 3D 后台调度大屏</span>
+              </div>
+              <div class="menu-right"><span>查看实时飞行 ›</span></div>
+            </div>
+          </div>
+
+          <div class="menu-group" id="logoutGroup" style="display:none">
+            <div class="menu-row" id="menuLogout" style="justify-content:center;color:var(--danger);font-weight:600">
+              退出当前账号
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. 飞手端注册与接单资格状态页 -->
+        <section class="page" id="page-pilot" style="padding:14px 16px 24px">
+          <div style="background:linear-gradient(135deg,#0f463f,#0b2f2a);color:#fff;border-radius:16px;padding:15px 16px;margin-bottom:12px">
+            <div style="font-size:11px;opacity:.8;margin-bottom:4px">飞手认证与运力准入端</div>
+            <h2 style="font-size:18px;margin:0 0 4px">无人机建档报备与接单资格</h2>
+            <div style="font-size:12px;opacity:.85">提交后进入 A 岗待评估队列，人工审核通过后立即加入 C 岗运力池接单</div>
+          </div>
+
+          <div class="form-card" style="margin-bottom:12px">
+            <div style="font-weight:700;color:var(--pine);margin-bottom:8px;font-size:14px">① 我的设备能否接单（实时同步 A 岗审核）</div>
+            <div style="display:flex;gap:6px;margin-bottom:10px">
+              <input class="form-input" id="pilotQueryPhone" placeholder="输入手机号筛选（留空查全部飞手报备）" style="flex:1" />
+              <button class="btn-sm primary" id="pilotRefreshBtn" style="white-space:nowrap">刷新状态</button>
+            </div>
+            <div id="pilotDeviceList" style="display:flex;flex-direction:column;gap:8px">
+              <div style="font-size:12px;color:var(--muted)">正在加载已报备设备...</div>
+            </div>
+          </div>
+
+          <div class="form-card">
+            <div style="font-weight:700;color:var(--pine);margin-bottom:8px;font-size:14px">② 飞手注册与飞机信息上报</div>
+            <div class="form-row"><label>飞手姓名 *</label><input class="form-input" id="pfName" placeholder="例如：李飞手" /></div>
+            <div class="form-row"><label>联系电话 *</label><input class="form-input" id="pfPhone" placeholder="例如：139****6688" /></div>
+            <div class="form-row"><label>无人机编号（可留空自动编号）</label><input class="form-input" id="pfDroneId" placeholder="例如：D13" /></div>
+            <div class="form-row"><label>机型</label>
+              <select class="form-select" id="pfModel">
+                <option value="DJI T100S">DJI T100S（最大载重 50kg）</option>
+                <option value="DJI FlyCart 30">DJI FlyCart 30（最大载重 30kg）</option>
+                <option value="XAG P150">XAG P150（最大载重 60kg）</option>
+              </select>
+            </div>
+            <div class="form-row"><label>最大载重 (kg)</label><input class="form-input" id="pfPayload" type="number" value="50" /></div>
+            <div class="form-row"><label>作业半径 (km)</label><input class="form-input" id="pfRadius" type="number" step="0.1" value="3.5" /></div>
+            <div class="form-row"><label>常驻起降点</label><select class="form-select" id="pfHomePort"></select></div>
+            <div class="form-row"><label>空域权限</label><input class="form-input" id="pfAirspace" value="全区适飞走廊" placeholder="全区适飞走廊 或 P04、P05" /></div>
+            <div class="form-row"><label>本周可服务档期</label><input class="form-input" id="pfSlots" value="周一至周日 07:00-19:00" placeholder="工作日 07:00-19:00" /></div>
+            <div class="form-row"><label>服务类型</label><input class="form-input" id="pfServices" value="吊运、打药、撒肥" /></div>
+            <div class="form-row"><label>电池循环次数 (次)</label><input class="form-input" id="pfCycles" type="number" value="32" /></div>
+            <div class="form-row"><label>保险到期日</label><input class="form-input" id="pfInsurance" type="date" value="2027-06-30" /></div>
+            <div class="form-row"><label>上次维保日期</label><input class="form-input" id="pfMaint" type="date" value="2026-11-28" /></div>
+            <button class="submit-btn" id="pilotSubmitBtn" style="width:100%;margin-top:8px">提交报备 · 等待 A 岗审核</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- 底部 Tab 栏 -->
+      <nav class="tabbar">
+        <button class="tab-btn active" data-tab="home">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+          </svg>
+          <span>首页</span>
+        </button>
+        <button class="tab-btn" data-tab="orders">
+          <span class="t-badge" id="tabOrderBadge">0</span>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/>
+            <rect x="9" y="3" width="6" height="4" rx="1"/>
+          </svg>
+          <span>订单</span>
+        </button>
+        <button class="tab-btn" data-tab="mine">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="8" r="4"/>
+            <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/>
+          </svg>
+          <span>我的</span>
+        </button>
+      </nav>
+
+      <!-- 下单抽屉 -->
+      <div class="sheet-mask" id="orderSheet">
+        <div class="sheet">
+          <div class="sheet-head">
+            <h3>预约无人机作业</h3>
+            <button class="sheet-close" id="closeOrderSheet">×</button>
+          </div>
+          <div class="sheet-body">
+            <div class="seg-tabs" id="serviceTabs">
+              <button class="seg-btn active" data-svc="lift">无人机吊运</button>
+              <button class="seg-btn" data-svc="spray">无人机打药</button>
+              <button class="seg-btn" data-svc="spread">无人机撒肥</button>
+            </div>
+
+            <div class="form-card">
+              <div class="form-row" id="rowFromPort">
+                <label id="lblFrom">起运位置（起降点）</label>
+                <select class="form-select" id="inpFromPort"></select>
+              </div>
+              <div class="form-row" id="rowToPort">
+                <label id="lblTo">送达位置</label>
+                <select class="form-select" id="inpToPort"></select>
+              </div>
+              <div class="form-row" id="rowPlotName" style="display:none">
+                <label>地块/村组备注名称</label>
+                <input class="form-input" id="inpPlotName" placeholder="例如：后山柑橘园 3 号地" />
+              </div>
+            </div>
+
+            <div class="form-card">
+              <div class="form-row" id="rowWeight">
+                <label>吊运货物重量（kg，T100S 最大 95kg）</label>
+                <div class="stepper">
+                  <button class="step-btn" data-step="-5" data-target="weight">−</button>
+                  <span class="step-val" id="valWeight">40 kg</span>
+                  <button class="step-btn" data-step="5" data-target="weight">+</button>
+                </div>
+              </div>
+
+              <div class="form-row" id="rowAcreage" style="display:none">
+                <label>作业面积（亩）</label>
+                <div class="stepper">
+                  <button class="step-btn" data-step="-2" data-target="acre">−</button>
+                  <span class="step-val" id="valAcre">12 亩</span>
+                  <button class="step-btn" data-step="2" data-target="acre">+</button>
+                </div>
+              </div>
+
+              <div class="form-row">
+                <label id="lblCrop">货物 / 作物类型</label>
+                <div class="pill-group" id="cropPills"></div>
+              </div>
+
+              <div class="form-row">
+                <label>作业时间</label>
+                <div class="pill-group" id="schedulePills">
+                  <button class="choice-pill active" data-val="立即出发">立即出发</button>
+                  <button class="choice-pill" data-val="今天 15:00">今天 15:00</button>
+                  <button class="choice-pill" data-val="明早 07:30">明早 07:30</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-card">
+              <div class="form-row">
+                <label>结算方式</label>
+                <div class="pill-group" id="payPills">
+                  <button class="choice-pill active" data-val="wechat">模拟在线支付</button>
+                  <button class="choice-pill" data-val="credit">先干活后结账（挂账）</button>
+                </div>
+                <div id="creditHint" style="font-size:11px;color:var(--amber);margin-top:4px;display:none"></div>
+              </div>
+              <div class="form-row">
+                <label>调度优先级</label>
+                <div class="pill-group" id="prioPills">
+                  <button class="choice-pill active" data-val="normal">常规派单</button>
+                  <button class="choice-pill" data-val="urgent">加急优先 (+¥25)</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <label>给飞手留言</label>
+                <input class="form-input" id="inpRemark" placeholder="如：路边电线已避开、装货在村口晒坝" />
+              </div>
+            </div>
+          </div>
+
+          <div class="price-bar">
+            <div class="price-total">
+              <b id="estPrice">¥255</b>
+              <span id="estDesc">含基础出勤 + 重量/距离费用</span>
+            </div>
+            <button class="submit-btn" id="submitOrderBtn">确认发布订单</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 登录 / 注册 / 验证码重置抽屉 -->
+      <div class="sheet-mask" id="authSheet" style="z-index:50">
+        <div class="sheet" style="max-height:90%">
+          <div class="sheet-head">
+            <h3 id="authSheetTitle">登录云翼农飞</h3>
+            <button class="sheet-close" id="closeAuthSheet">×</button>
+          </div>
+          <div class="sheet-body">
+            <div class="seg-tabs" id="authModeTabs">
+              <button class="seg-btn active" data-amode="password">密码登录</button>
+              <button class="seg-btn" data-amode="code">验证码登录</button>
+              <button class="seg-btn" data-amode="register">新用户注册</button>
+            </div>
+
+            <div class="form-card">
+              <div class="form-row">
+                <label>手机号 *</label>
+                <input class="form-input" id="authPhone" maxlength="11" placeholder="请输入 11 位手机号" />
+              </div>
+
+              <div class="form-row" id="authNameRow" style="display:none">
+                <label>姓名 / 称呼 *</label>
+                <input class="form-input" id="authName" placeholder="例如：陈大哥" />
+              </div>
+
+              <div class="form-row" id="authVillageRow" style="display:none">
+                <label>所属村社 / 示范区</label>
+                <input class="form-input" id="authVillage" value="彭城坝社区" placeholder="彭城坝社区" />
+              </div>
+
+              <div class="form-row" id="authCodeRow" style="display:none">
+                <label>模拟短信验证码 *</label>
+                <div class="code-row">
+                  <input class="form-input" id="authCode" maxlength="6" placeholder="6 位验证码" />
+                  <button class="code-btn" id="sendCodeBtn" type="button">获取验证码</button>
+                </div>
+                <div class="demo-code-tip" id="demoCodeTip"></div>
+              </div>
+
+              <div class="form-row" id="authPwdRow">
+                <label id="authPwdLabel">登录密码 *</label>
+                <input class="form-input" id="authPassword" type="password" placeholder="请输入 6 位以上密码" />
+              </div>
+
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
+                <span style="font-size:11.5px;color:var(--muted)" id="authTipText">登录后即可下单、查单与管理实名地块</span>
+                <button type="button" id="toggleResetBtn" style="border:none;background:none;color:var(--pine);font-size:12px;font-weight:600;cursor:pointer">忘记密码？</button>
+              </div>
+
+              <button class="submit-btn" id="authSubmitBtn" style="width:100%;margin-top:12px">立即登录</button>
+            </div>
+
+            <div class="form-card">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <b style="font-size:13px;color:var(--pine)">一键填入数据库演示账号</b>
+                <span style="font-size:11px;color:var(--muted)">真实入库账号 · 密码 123456</span>
+              </div>
+              <div class="auth-demo-grid" id="demoAccountsBox">
+                <div style="font-size:12px;color:var(--muted)">正在加载演示账号...</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 通用信息弹窗（气象预报 / 挂账明细 / 地块 / 实名认证） -->
+      <div class="sheet-mask" id="modalSheet">
+        <div class="sheet" style="max-height:76%">
+          <div class="sheet-head">
+            <h3 id="modalTitle">详情</h3>
+            <button class="sheet-close" id="closeModalSheet">×</button>
+          </div>
+          <div class="sheet-body" id="modalBody"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 桌面端联调提示卡片 -->
+    <aside class="desk-aside">
+      <div class="desk-badge">● 已接入后台实时调度系统</div>
+      <h2>云翼农飞 · 农户端小程序</h2>
+      <p>这是与当前低空调度后台（MySQL + T100S 仿真引擎）直连的农户下单端预览。源码同样已生成原生微信小程序版本。</p>
+      <ul class="desk-list">
+        <li><span class="desk-dot"></span>农户在小程序发起吊运、打药、撒肥订单</li>
+        <li><span class="desk-dot"></span>订单自动写入数据库并触发后台 3D 无人机起飞作业</li>
+        <li><span class="desk-dot"></span>支持模拟在线支付、挂账与进度追踪</li>
+        <li><span class="desk-dot"></span>原生小程序代码位于 <code>drone-twin/miniprogram/</code></li>
+      </ul>
+      <a class="desk-link" href="/" target="_blank">打开 3D 调度后台大屏 ↗</a>
+    </aside>
+
+    <script src="/src/streamBus.js"></script>
+    <script>
+      const TOKEN_KEY = 'yunyi.miniapp.token';
+      const state = {
+        token: localStorage.getItem(TOKEN_KEY) || '',
+        user: null,
+        authMode: 'password', // 'password' | 'code' | 'register' | 'reset'
+        pendingAction: null,
+        home: null,
+        orders: [],
+        stats: {},
+        liveDrones: {},
+        trackOrderId: null,
+        trackData: null,
+        trackMode: 'overview',
+        filter: 'all',
+        tab: 'home',
+        form: {
+          serviceType: 'lift',
+          fromPort: 'P04',
+          toPort: 'P05',
+          plotName: '',
+          weightKg: 40,
+          acreage: 12,
+          crop: '鲜果农产品',
+          schedule: '立即出发',
+          payMode: 'wechat',
+          priority: 'normal',
+          remark: '',
+        },
+        plots: [],
+      };
+
+      const CROPS_BY_SVC = {
+        lift: ['鲜果农产品', '化肥农资', '建筑砂石', '农机具'],
+        spray: ['柑橘果树', '水稻', '大棚蔬菜', '玉米油菜'],
+        spread: ['复合颗粒肥', '尿素追肥', '有机肥', '水稻直播'],
+      };
+
+      const $ = (s) => document.querySelector(s);
+      const $$ = (s) => [...document.querySelectorAll(s)];
+      const escHtml = (v) => String(v ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
+      function toast(msg) {
+        const el = $('#toast');
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(el._t);
+        el._t = setTimeout(() => el.classList.remove('show'), 2600);
+      }
+
+      async function api(url, opts = {}) {
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), opts.timeoutMs || 15000);
+        const target = window.DroneStreamBus && typeof url === 'string' && url.startsWith('/api')
+          ? window.DroneStreamBus.apiOriginUrl(url)
+          : url;
+        const headers = { ...(opts.headers || {}) };
+        if (state.token && !headers.Authorization) {
+          headers.Authorization = 'Bearer ' + state.token;
+        }
+        try {
+          const res = await fetch(target, { ...opts, headers, signal: opts.signal || ctrl.signal });
+          const data = await res.json();
+          if (res.status === 401 && !opts.skipAuthReset) {
+            clearSession(false);
+          }
+          if (!res.ok) throw Object.assign(new Error(data.error || '请求失败'), { status: res.status });
+          return data;
+        } catch (e) {
+          if (e.name === 'AbortError') throw new Error('请求超时，请稍后重试');
+          throw e;
+        } finally {
+          clearTimeout(tid);
+        }
+      }
+
+      function setSession(token, user, plots) {
+        state.token = token || '';
+        if (state.token) localStorage.setItem(TOKEN_KEY, state.token);
+        else localStorage.removeItem(TOKEN_KEY);
+        state.user = user || null;
+        if (Array.isArray(plots)) state.plots = plots;
+        renderMineProfile();
+        syncCreditCapability();
+        if (state.token) startLiveStream();
+      }
+
+      function clearSession(resetTab = true) {
+        state.token = '';
+        state.user = null;
+        state.plots = [];
+        state.orders = [];
+        state.stats = {};
+        localStorage.removeItem(TOKEN_KEY);
+        try { streamEs?.close(); } catch {}
+        streamEs = null;
+        $('#liveBanner').style.display = 'none';
+        $('#tabOrderBadge').classList.remove('show');
+        $('#kpiTotal').textContent = '0';
+        $('#kpiCredit').textContent = '¥0';
+        $('#kpiAcres').textContent = '0亩';
+        $('#creditBadge').style.display = 'none';
+        renderMineProfile();
+        syncCreditCapability();
+        if (resetTab && (state.tab === 'orders' || state.tab === 'mine')) {
+          switchTab('home');
+        }
+      }
+
+      function renderMineProfile() {
+        const u = state.user;
+        const avatarEl = $('#mineAvatar');
+        const nameEl = $('#farmerNameText');
+        const metaEl = $('#farmerMetaText');
+        const badgeEl = $('#certBadge');
+        const certLblEl = $('#certStatusLabel');
+        const plotCntEl = $('#plotCountLabel');
+        const logoutGroup = $('#logoutGroup');
+        if (!u) {
+          avatarEl.textContent = '登';
+          nameEl.textContent = '未登录（点击登录）';
+          metaEl.textContent = '登录后管理订单、地块与实名挂账';
+          badgeEl.textContent = '未登录';
+          badgeEl.className = 'cert-tag';
+          certLblEl.textContent = '请先登录 ›';
+          plotCntEl.textContent = '0 块常用地 ›';
+          logoutGroup.style.display = 'none';
+          return;
+        }
+        avatarEl.textContent = (u.name || '农').slice(0, 1);
+        nameEl.textContent = `${u.name}（${u.role === 'pilot' ? '飞手' : u.role === 'both' ? '农户/飞手' : '农户'}）`;
+        metaEl.textContent = `${u.maskedPhone} · ${u.villageName}`;
+        const certMap = {
+          approved: ['✓ 已实名认证', 'ok', '已认证（可挂账） ›'],
+          pending: ['⏳ 实名审核中', 'pending', 'A/D 岗审核中 ›'],
+          rejected: ['✗ 认证被驳回', 'rejected', '被驳回 · 重新申报 ›'],
+          unverified: ['去实名认证', '', '未认证 · 去申报 ›'],
+        };
+        const [bTxt, bCls, lblTxt] = certMap[u.certStatus] || certMap.unverified;
+        badgeEl.textContent = bTxt;
+        badgeEl.className = 'cert-tag' + (bCls ? ' ' + bCls : '');
+        certLblEl.textContent = lblTxt;
+        plotCntEl.textContent = `${state.plots.length} 块常用地 ›`;
+        logoutGroup.style.display = 'block';
+      }
+
+      function syncCreditCapability() {
+        const canCredit = !!state.user?.canCredit;
+        const creditPill = $('#payPills .choice-pill[data-val="credit"]');
+        const hintEl = $('#creditHint');
+        if (creditPill) {
+          creditPill.classList.toggle('disabled', !canCredit);
+          if (!canCredit && state.form.payMode === 'credit') {
+            state.form.payMode = 'wechat';
+            $$('#payPills .choice-pill').forEach((x) => x.classList.toggle('active', x.dataset.val === 'wechat'));
+          }
+        }
+        if (hintEl) {
+          if (!state.user || canCredit) {
+            hintEl.style.display = 'none';
+          } else {
+            hintEl.style.display = 'block';
+            hintEl.textContent = state.user.certStatus === 'pending'
+              ? '提示：您的实名认证正在 A/D 岗审核中，通过后即可开启挂账下单'
+              : '提示：完成实名认证并经 A/D 岗审核通过后，即可使用「先干活后结账（挂账）」';
+          }
+        }
+      }
+
+      function requireLogin(cb) {
+        if (state.user && state.token) {
+          cb();
+          return;
+        }
+        state.pendingAction = cb;
+        openAuthSheet('password');
+      }
+
+      function switchTab(tab) {
+        if ((tab === 'orders' || tab === 'mine') && !state.user) {
+          requireLogin(() => switchTab(tab));
+          return;
+        }
+        state.tab = tab;
+        const vp = document.querySelector('.viewport');
+        if (vp) vp.scrollTop = 0;
+        $$('.page').forEach((p) => p.classList.toggle('active', p.id === 'page-' + tab));
+        $$('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+        $('#navTitle').textContent = tab === 'home' ? '云翼农飞' : tab === 'orders' ? '我的订单' : '个人中心';
+        if (tab === 'orders' || tab === 'mine') loadOrders();
+      }
+
+      $$('.tab-btn').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+
+      // 计算实时估价
+      function calcEstimate() {
+        const f = state.form;
+        const ports = state.home?.vertiports || [];
+        const p1 = ports.find((p) => p.id === f.fromPort);
+        const p2 = ports.find((p) => p.id === f.toPort);
+        let km = 1.2;
+        if (p1 && p2) {
+          const rad = Math.PI / 180;
+          const dLat = (Number(p2.lat) - Number(p1.lat)) * rad;
+          const dLon = (Number(p2.lon) - Number(p1.lon)) * rad;
+          const a = Math.sin(dLat / 2) ** 2 + Math.cos(Number(p1.lat) * rad) * Math.cos(Number(p2.lat) * rad) * Math.sin(dLon / 2) ** 2;
+          km = (2 * 6371 * Math.asin(Math.sqrt(a)));
+        }
+        let amt = 0;
+        let desc = '';
+        if (f.serviceType === 'lift') {
+          amt = 80 + Math.max(0, f.weightKg - 5) * 5 + Math.max(0, km - 3) * 7;
+          desc = `起步¥80 + 载重${f.weightKg}kg + 航距${km.toFixed(1)}km`;
+        } else if (f.serviceType === 'spray') {
+          amt = 30 + Math.max(3, f.acreage) * 14;
+          desc = `调度费¥30 + ${f.acreage}亩 × ¥14/亩`;
+        } else {
+          amt = 25 + Math.max(3, f.acreage) * 11;
+          desc = `调度费¥25 + ${f.acreage}亩 × ¥11/亩`;
+        }
+        if (f.priority === 'urgent') {
+          amt += 25;
+          desc += ' + 加急¥25';
+        }
+        $('#estPrice').textContent = '¥' + Math.round(amt);
+        $('#estDesc').textContent = desc;
+      }
+
+      function renderCropPills() {
+        const list = CROPS_BY_SVC[state.form.serviceType] || CROPS_BY_SVC.lift;
+        if (!list.includes(state.form.crop)) state.form.crop = list[0];
+        $('#cropPills').innerHTML = list
+          .map((c) => `<button class="choice-pill ${state.form.crop === c ? 'active' : ''}" data-crop="${c}">${c}</button>`)
+          .join('');
+        $$('#cropPills .choice-pill').forEach((btn) =>
+          btn.addEventListener('click', () => {
+            state.form.crop = btn.dataset.crop;
+            renderCropPills();
+          })
+        );
+      }
+
+      function syncFormUI() {
+        const svc = state.form.serviceType;
+        $$('#serviceTabs .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.svc === svc));
+        const isLift = svc === 'lift';
+        $('#rowFromPort').style.display = isLift ? 'flex' : 'none';
+        $('#lblTo').textContent = isLift ? '送达地点' : '作业村落 / 就近起降点';
+        $('#rowPlotName').style.display = isLift ? 'none' : 'flex';
+        $('#rowWeight').style.display = isLift ? 'flex' : 'none';
+        $('#rowAcreage').style.display = isLift ? 'none' : 'flex';
+        $('#lblCrop').textContent = isLift ? '吊运货物类型' : svc === 'spray' ? '作物与防虫对象' : '肥料 / 播撒物';
+        $('#valWeight').textContent = state.form.weightKg + ' kg';
+        $('#valAcre').textContent = state.form.acreage + ' 亩';
+        $('#inpFromPort').value = state.form.fromPort;
+        $('#inpToPort').value = state.form.toPort;
+        $('#inpPlotName').value = state.form.plotName;
+        renderCropPills();
+        calcEstimate();
+      }
+
+      function openOrderSheet(svc, preset = null) {
+        requireLogin(async () => {
+          if (state.user?.certStatus !== 'approved') {
+            await loadMe(true);
+          }
+          if (state.user?.certStatus !== 'approved') {
+            const msg = state.user?.certStatus === 'pending'
+              ? '实名认证正在 A/D 岗审核中，通过后即可下单'
+              : state.user?.certStatus === 'rejected'
+              ? '实名认证未通过，请重新提交审核后再下单'
+              : '未完成实名认证不能下单，请先提交实名信息';
+            toast(msg);
+            openCertModal();
+            return;
+          }
+          state.form.serviceType = svc || 'lift';
+          if (preset) Object.assign(state.form, preset);
+          if (state.form.serviceType === 'lift' && state.form.fromPort === state.form.toPort) {
+            state.form.toPort = state.home?.vertiports?.find((p) => p.id !== state.form.fromPort)?.id || 'P05';
+          }
+          syncCreditCapability();
+          syncFormUI();
+          $('#orderSheet').classList.add('open');
+        });
+      }
+
+      $$('[data-open-order]').forEach((el) =>
+        el.addEventListener('click', () => openOrderSheet(el.dataset.openOrder))
+      );
+
+      $('#closeOrderSheet').addEventListener('click', () => $('#orderSheet').classList.remove('open'));
+      $('#closeModalSheet').addEventListener('click', () => $('#modalSheet').classList.remove('open'));
+      ['#orderSheet', '#modalSheet', '#authSheet'].forEach((sel) => {
+        const mask = $(sel);
+        mask?.addEventListener('click', (e) => {
+          if (e.target !== mask) return;
+          if (sel === '#authSheet') state.pendingAction = null;
+          mask.classList.remove('open');
+        });
+      });
+
+      $$('#serviceTabs .seg-btn').forEach((b) =>
+        b.addEventListener('click', () => {
+          state.form.serviceType = b.dataset.svc;
+          syncFormUI();
+        })
+      );
+
+      $$('.step-btn').forEach((b) =>
+        b.addEventListener('click', () => {
+          const delta = Number(b.dataset.step);
+          if (b.dataset.target === 'weight') {
+            state.form.weightKg = Math.max(5, Math.min(95, state.form.weightKg + delta));
+          } else {
+            state.form.acreage = Math.max(3, Math.min(200, state.form.acreage + delta));
+          }
+          syncFormUI();
+        })
+      );
+
+      function bindChoiceGroup(selector, key) {
+        $$(selector + ' .choice-pill').forEach((b) =>
+          b.addEventListener('click', () => {
+            if (key === 'payMode' && b.dataset.val === 'credit' && !state.user?.canCredit) {
+              toast(state.user?.certStatus === 'pending' ? '实名审核中，通过后可用挂账' : '请先在「我的」提交实名认证审核');
+              return;
+            }
+            $$(selector + ' .choice-pill').forEach((x) => x.classList.remove('active'));
+            b.classList.add('active');
+            state.form[key] = b.dataset.val;
+            calcEstimate();
+          })
+        );
+      }
+      bindChoiceGroup('#schedulePills', 'schedule');
+      bindChoiceGroup('#payPills', 'payMode');
+      bindChoiceGroup('#prioPills', 'priority');
+
+      $('#inpFromPort').addEventListener('change', (e) => { state.form.fromPort = e.target.value; calcEstimate(); });
+      $('#inpToPort').addEventListener('change', (e) => { state.form.toPort = e.target.value; calcEstimate(); });
+      $('#inpPlotName').addEventListener('input', (e) => { state.form.plotName = e.target.value; });
+
+      // 快捷农时方案
+      const PRESETS = {
+        'citrus-spray': { serviceType: 'spray', toPort: 'P05', plotName: '五谷台柑橘园', acreage: 15, crop: '柑橘果树', weightKg: 35 },
+        'fruit-lift': { serviceType: 'lift', fromPort: 'P06', toPort: 'P04', weightKg: 50, crop: '鲜果农产品' },
+        'rice-spread': { serviceType: 'spread', toPort: 'P07', plotName: '界牌村水田北片', acreage: 20, crop: '复合颗粒肥', weightKg: 60 },
+      };
+      $$('.preset-item').forEach((el) =>
+        el.addEventListener('click', () => {
+          const p = PRESETS[el.dataset.preset];
+          if (p) openOrderSheet(p.serviceType, p);
+        })
+      );
+
+      // 提交订单
+      $('#submitOrderBtn').addEventListener('click', async () => {
+        const btn = $('#submitOrderBtn');
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = '发布中...';
+        try {
+          const payload = {
+            ...state.form,
+            remark: $('#inpRemark').value.trim(),
+            fromPort: state.form.serviceType === 'lift' ? state.form.fromPort : 'P04',
+          };
+          const res = await api('/api/miniapp/order', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          $('#orderSheet').classList.remove('open');
+          switchTab('orders');
+          if (res.order.payMode === 'wechat') {
+            try { await payMiniappOrder(res.order.id); }
+            catch (e) { toast('付款未完成：' + e.message); }
+          } else {
+            openTrackView(res.order.id);
+          }
+          Promise.all([loadOrders(), loadHome()]).catch(() => {});
+        } catch (e) {
+          toast('下单失败：' + e.message);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '确认发布订单';
+        }
+      });
+
+      async function payMiniappOrder(orderId) {
+        const pending = await api('/api/miniapp/order/pay', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId }),
+        });
+        if (pending.paymentStatus === 'succeeded') {
+          toast('该订单已付款');
+          return true;
+        }
+        if (!window.confirm(`确认模拟支付 ¥${Number(pending.amount).toFixed(2)}？`)) return false;
+        const result = await api('/api/miniapp/payment/confirm', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paymentId: pending.paymentId }),
+        });
+        if (result.paymentStatus !== 'succeeded') throw new Error('支付仍未完成');
+        toast('模拟支付成功');
+        return true;
+      }
+
+      function renderOrders() {
+        let list = state.orders;
+        if (state.filter === 'active') {
+          list = list.filter((o) => o.isActive);
+        } else if (state.filter === 'credit') {
+          list = list.filter((o) => o.isCreditPending || o.isUnpaid);
+        } else if (state.filter === 'done') {
+          list = list.filter((o) => o.settlementStatus === 'settled');
+        }
+
+        const box = $('#orderList');
+        if (!list.length) {
+          box.innerHTML = `
+            <div style="background:#fff;border-radius:18px;padding:44px 20px;text-align:center;color:var(--muted);border:1px solid var(--line)">
+              <div style="font-size:28px;margin-bottom:8px">🌾</div>
+              <b style="color:var(--pine);display:block;margin-bottom:4px">暂无该状态订单</b>
+              <span style="font-size:12px">点击底部“首页”即可随时预约无人机作业</span>
+            </div>`;
+          return;
+        }
+
+        box.innerHTML = list
+          .map((o) => {
+            let badgeCls = 'st-done';
+            let badgeTxt = '已完成';
+            let stepLevel = 4;
+            if (o.status === 'pending') {
+              badgeCls = 'st-pending'; badgeTxt = o.canPay && o.payMode === 'wechat' ? '等待付款' : '待飞手接单'; stepLevel = 1;
+            } else if (o.status === 'assigned') {
+              badgeCls = 'st-flying'; badgeTxt = '飞手已接单·准备起飞'; stepLevel = 2;
+            } else if (o.status === 'in_flight') {
+              badgeCls = 'st-flying'; badgeTxt = '无人机作业飞行中'; stepLevel = 3;
+            } else if (o.status === 'cancelled') {
+              badgeCls = 'st-done'; badgeTxt = '已取消'; stepLevel = 0;
+            } else if (o.status === 'partial') {
+              badgeCls = 'st-credit'; badgeTxt = '合运部分取消 · 待处理'; stepLevel = o.deliveredCount > 0 ? 3 : 1;
+            } else if (o.isCreditPending) {
+              badgeCls = 'st-credit'; badgeTxt = '已完工·挂账待结'; stepLevel = 4;
+            }
+
+            const routeDesc = o.serviceType === 'lift'
+              ? `航线：${o.fromName} → ${o.toName}`
+              : `地块：${o.plotName}（就近 ${o.toName}）`;
+            const workSpec = o.serviceType === 'lift'
+              ? `吊运 ${o.weightKg} kg${o.crop ? ' · ' + o.crop : ''}`
+              : `${o.acreage || 10} 亩${o.crop ? ' · ' + o.crop : ''}`;
+
+            const pendingSortieIds = undeliveredSortieSet(o);
+            const matchingLive = Object.values(state.liveDrones).filter(
+              (dr) => isDroneStillEnroute(dr) && pendingSortieIds.has(dr.orderId)
+            );
+            const allPickup = matchingLive.length
+              ? matchingLive.every((dr) => dr.legTarget === 'pickup')
+              : (o.legTarget === 'pickup');
+            const targetWord = allPickup ? '距取货点' : '距终点';
+            const arriveSuffix = allPickup ? '到达取货点' : '到达';
+            const liveDist = matchingLive.length
+              ? Math.max(...matchingLive.map((d) => (allPickup ? (d.distToPickupM ?? d.legDistM ?? 0) : (d.legDistM ?? d.distToDestM ?? 0))))
+              : o.distToDestM;
+            const liveEta = matchingLive.length
+              ? Math.max(...matchingLive.map((d) => (allPickup ? (d.legEtaSec ?? d.etaSec ?? 0) : (d.legEtaSec ?? d.etaSec ?? 0))))
+              : o.etaSec;
+            const isTrackable = o.isActive || o.status === 'partial';
+            const distText = liveDist != null
+              ? (liveDist >= 1000 ? `${(liveDist / 1000).toFixed(2)} km` : `${Math.round(liveDist)} m`)
+              : null;
+            const droneSummary = o.sortieCount > 1
+              ? `${o.sortieCount}架次协同 · 已达 ${o.deliveredCount || 0}/${o.sortieCount}${o.cancelledCount ? ` · 已取消 ${o.cancelledCount} 架次` : ''}${o.droneIds?.length ? ` (${o.droneIds.join('/')})` : ''}`
+              : (o.droneId ? `派单机体：<b>${o.droneId}</b>` : '');
+
+            const paymentText = { unpaid: '未付款', pending: '付款待确认', partial: '部分已付', succeeded: '已付款', cancelled: '支付已关闭' }[o.paymentStatus];
+            const settlementText = { not_due: o.payMode === 'credit' ? '挂账待履约' : '待履约', pending: '待结算', settled: '已结清', cancelled: '结算已关闭', review: '待核对' }[o.settlementStatus];
+            const financialText = o.refundStatus === 'succeeded'
+              ? `已退款 ¥${Number(o.refundAmount).toFixed(2)}` : [paymentText, settlementText].filter(Boolean).join(' · ');
+            return `
+              <div class="order-card">
+                <div class="oc-top">
+                  <span class="oc-svc">${o.serviceLabel} <span style="font-weight:400;color:var(--muted);font-size:11.5px">#${o.id}</span></span>
+                  <span class="oc-badge ${badgeCls}">${badgeTxt}</span>
+                </div>
+                <div class="oc-body">
+                  <div>${routeDesc}</div>
+                  <div class="oc-meta">
+                    <span>${workSpec}</span>
+                    <span>预约：${o.schedule}</span>
+                    ${droneSummary ? `<span>${droneSummary}</span>` : ''}
+                  </div>
+                  ${isTrackable ? `
+                  <div class="oc-track-bar" data-track="${o.id}">
+                    <span>🛰️ ${distText ? `${targetWord} <b>${distText}</b>${liveEta ? ` · 约 ${liveEta} 秒${arriveSuffix}` : ''}` : '正在等待无人机起飞...'}</span>
+                    <span style="font-weight:700">实时位置 ›</span>
+                  </div>` : ''}
+                  ${stepLevel > 0 ? `
+                  <div class="oc-steps">
+                    <span class="oc-step ${stepLevel >= 1 ? 'done' : ''}"><i></i>下单</span>
+                    <span class="oc-step ${stepLevel >= 2 ? 'done' : ''}"><i></i>接单</span>
+                    <span class="oc-step ${stepLevel >= 3 ? 'done' : ''}"><i></i>作业</span>
+                    <span class="oc-step ${stepLevel >= 4 ? 'done' : ''}"><i></i>完成</span>
+                  </div>` : ''}
+                </div>
+                <div class="oc-foot">
+                  <div class="oc-price">¥${o.amount}<small>${financialText}</small></div>
+                  <div class="oc-btns">
+                    ${o.canCancel ? `<button class="btn-sm" data-cancel="${o.id}">取消</button>` : ''}
+                    ${isTrackable ? `<button class="btn-sm primary" data-track="${o.id}">地图追踪</button>` : `<button class="btn-sm primary" data-reorder="${o.id}">再来一单</button>`}
+                    ${o.canPay ? `<button class="btn-sm amber" data-pay="${o.id}">${o.canSettle ? '支付待结账单' : '立即付款'}</button>` : ''}
+                  </div>
+                </div>
+              </div>`;
+          })
+          .join('');
+
+        $$('[data-track]').forEach((b) =>
+          b.addEventListener('click', () => openTrackView(b.dataset.track))
+        );
+
+        $$('[data-pay]').forEach((b) =>
+          b.addEventListener('click', async () => {
+            if (b.disabled) return;
+            b.disabled = true;
+            try {
+              await payMiniappOrder(b.dataset.pay);
+            } catch (e) { toast(e.message); }
+            finally { b.disabled = false; loadOrders(); }
+          })
+        );
+
+        $$('[data-cancel]').forEach((b) =>
+          b.addEventListener('click', async () => {
+            try {
+              const result = await api('/api/miniapp/order/cancel', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ orderId: b.dataset.cancel }),
+              });
+              toast(result.refundStatus === 'succeeded' ? `订单已取消，已模拟退款 ¥${Number(result.refundAmount).toFixed(2)}` : '订单已取消');
+              loadOrders();
+            } catch (e) { toast(e.message); }
+          })
+        );
+
+        $$('[data-reorder]').forEach((b) =>
+          b.addEventListener('click', () => {
+            const o = state.orders.find((x) => x.id === b.dataset.reorder);
+            if (!o) return;
+            openOrderSheet(o.serviceType, {
+              fromPort: o.fromPort,
+              toPort: o.toPort,
+              plotName: o.plotName,
+              weightKg: o.weightKg,
+              acreage: o.acreage || 12,
+              crop: o.crop || CROPS_BY_SVC[o.serviceType][0],
+            });
+          })
+        );
+      }
+
+      $$('#orderFilters .f-chip').forEach((b) =>
+        b.addEventListener('click', () => {
+          $$('#orderFilters .f-chip').forEach((x) => x.classList.remove('active'));
+          b.classList.add('active');
+          state.filter = b.dataset.filter;
+          renderOrders();
+        })
+      );
+
+      let homeReqInFlight = false;
+      async function loadHome() {
+        if (homeReqInFlight) return;
+        homeReqInFlight = true;
+        try {
+          const data = await api('/api/miniapp/home');
+          state.home = data;
+          $('#homeFleetText').textContent = `附近 ${data.availableDrones} 架空闲 / 共 ${data.totalDrones} 架 T100S`;
+          $('#homeEta').textContent = `最快 ${data.etaMin} 分钟到场`;
+          $('#weatherBadge').textContent = data.weather.badge;
+          $('#weatherShort').innerHTML = `${data.weather.tempC}°C · ${data.weather.wind} · <span style="white-space:nowrap">降水${data.weather.rainProb}</span>`;
+
+          const optsHtml = data.vertiports
+            .map((p) => `<option value="${p.id}">${p.name} (${p.id})</option>`)
+            .join('');
+          $('#inpFromPort').innerHTML = optsHtml;
+          $('#inpToPort').innerHTML = optsHtml;
+          syncFormUI();
+        } catch (e) {
+          console.warn('home load fail', e);
+        } finally {
+          homeReqInFlight = false;
+        }
+      }
+
+      let ordersReqInFlight = false;
+      async function loadOrders() {
+        if (!state.token || !state.user) return;
+        if (ordersReqInFlight) return;
+        ordersReqInFlight = true;
+        try {
+          const data = await api('/api/miniapp/orders');
+          state.orders = data.orders;
+          state.stats = data.stats;
+
+          const active = data.orders.filter((o) => o.isActive);
+          const badge = $('#tabOrderBadge');
+          badge.textContent = active.length;
+          badge.classList.toggle('show', active.length > 0);
+
+          if (active.length > 0) {
+            const top = active[0];
+            const sIds = undeliveredSortieSet(top);
+            const mLive = Object.values(state.liveDrones).filter((d) => isDroneStillEnroute(d) && sIds.has(d.orderId));
+            const allPick = mLive.length ? mLive.every((d) => d.legTarget === 'pickup') : (top.legTarget === 'pickup');
+            const dM = mLive.length
+              ? Math.max(...mLive.map((d) => (allPick ? (d.distToPickupM ?? d.legDistM ?? 0) : (d.legDistM ?? d.distToDestM ?? 0))))
+              : top.distToDestM;
+            const fleetTxt = top.sortieCount > 1
+              ? `${top.droneIds?.length ? top.droneIds.join('/') + ' ' : ''}${top.sortieCount}架协同`
+              : (top.droneId ? `${top.droneId} 飞行中` : '正在派单');
+            $('#liveBanner').style.display = 'flex';
+            $('#liveBanner').dataset.orderId = top.id;
+            $('#liveBannerTitle').textContent = `${top.serviceLabel}（#${top.id}）· ${fleetTxt}`;
+            $('#liveBannerSub').textContent = dM != null
+              ? `${allPick ? '距取货点' : '距终点'} ${Math.round(dM)} m · 点击实时追踪无人机位置`
+              : `${top.plotName || top.toName} · 点击查看实时地图定位`;
+          } else {
+            $('#liveBanner').style.display = 'none';
+            delete $('#liveBanner').dataset.orderId;
+          }
+
+          $('#kpiTotal').textContent = data.stats.total || 0;
+          $('#kpiCredit').textContent = '¥' + (data.stats.creditAmount || 0);
+          $('#kpiAcres').textContent = (data.stats.totalAcres || 0) + '亩';
+          const cBadge = $('#creditBadge');
+          if (data.stats.creditCount > 0) {
+            cBadge.style.display = 'inline-block';
+            cBadge.textContent = `${data.stats.creditCount} 笔待结`;
+          } else {
+            cBadge.style.display = 'none';
+          }
+
+          if (state.tab === 'orders') renderOrders();
+        } catch (e) {
+          console.warn('orders load fail', e);
+        } finally {
+          ordersReqInFlight = false;
+        }
+      }
+
+      $('#liveBanner').addEventListener('click', () => {
+        const oid = $('#liveBanner').dataset.orderId;
+        if (oid) openTrackView(oid);
+        else switchTab('orders');
+      });
+
+      // ============================
+      // 美团式实时无人机地图追踪
+      // ============================
+      const TRACK_Z = 17;
+      const TILE_MIN_X = 104124, TILE_MAX_X = 104139;
+      const TILE_MIN_Y = 53444, TILE_MAX_Y = 53459;
+      const tileCache = new Map();
+      let trackTimer = null;
+      let trackRaf = null;
+      let pulsePhase = 0;
+
+      function lon2tileX(lon, z) {
+        return ((lon + 180) / 360) * Math.pow(2, z);
+      }
+      function lat2tileY(lat, z) {
+        const rad = (lat * Math.PI) / 180;
+        return ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * Math.pow(2, z);
+      }
+      function havM(lon1, lat1, lon2, lat2) {
+        const R = 6371000;
+        const toRad = (d) => (d * Math.PI) / 180;
+        const dLat = toRad(lat2 - lat1);
+        const dLon = toRad(lon2 - lon1);
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+        return 2 * R * Math.asin(Math.sqrt(a));
+      }
+      function getSatTile(tx, ty) {
+        if (tx < TILE_MIN_X || tx > TILE_MAX_X || ty < TILE_MIN_Y || ty > TILE_MAX_Y) return null;
+        const key = `${tx}_${ty}`;
+        let rec = tileCache.get(key);
+        if (!rec) {
+          const img = new Image();
+          rec = { img, ok: false };
+          img.onload = () => { rec.ok = true; drawTrackMap(); };
+          img.src = `/tiles2/imagery/${TRACK_Z}/${tx}/${ty}.jpg`;
+          tileCache.set(key, rec);
+        }
+        return rec.ok ? rec.img : null;
+      }
+
+      async function fetchTrackSnapshot() {
+        if (!state.trackOrderId) return;
+        try {
+          const data = await api(`/api/miniapp/order/track?id=${encodeURIComponent(state.trackOrderId)}`);
+          state.trackData = data;
+          updateTrackSheet();
+          drawTrackMap();
+        } catch (e) {
+          console.warn('track fetch error', e);
+        }
+      }
+
+      const arrivedAnims = new Map(); // orderId:droneId -> { droneId, startLon, startLat, heading, startedAt, durMs }
+      const seenEnrouteSorties = new Map(); // sortieOrderId -> { droneId, lon, lat, heading }
+      const trackCamView = { cx: null, cy: null, px: null, fitPx: 200, spanX: 0, spanY: 0, lastAt: 0, zoomMul: 1 };
+      let lastRenderedDrones = [];
+
+      function resetTrackCamView() {
+        trackCamView.cx = null;
+        trackCamView.cy = null;
+        trackCamView.px = null;
+        trackCamView.fitPx = 200;
+        trackCamView.spanX = 0;
+        trackCamView.spanY = 0;
+        trackCamView.lastAt = 0;
+        trackCamView.zoomMul = 1;
+      }
+
+      function syncTrackControlsUI() {
+        const drones = collectTrackDrones(state.trackData);
+        const recBtn = $('#trackRecenterBtn');
+        const nextBtn = $('#trackNextDroneBtn');
+        if (state.trackMode === 'follow') {
+          const cur = drones.find((d) => d.id === state.trackFollowDroneId) || drones[0];
+          recBtn.textContent = cur ? `🛸 跟随 ${cur.id} · 点此全览` : '🗺️ 查看全航线';
+          recBtn.classList.add('active');
+        } else if (state.trackMode === 'pan') {
+          recBtn.textContent = '🎯 回到全览';
+          recBtn.classList.remove('active');
+        } else {
+          recBtn.textContent = '🛸 跟随机体';
+          recBtn.classList.remove('active');
+        }
+        if (nextBtn) {
+          if (drones.length > 1) {
+            nextBtn.style.display = 'inline-block';
+            const idx = drones.findIndex((d) => d.id === state.trackFollowDroneId);
+            const nextD = drones[(idx >= 0 ? idx + 1 : 0) % drones.length];
+            nextBtn.textContent = `⇄ 看 ${nextD.id}`;
+          } else {
+            nextBtn.style.display = 'none';
+          }
+        }
+      }
+
+      function openTrackView(orderId) {
+        state.trackOrderId = orderId;
+        state.trackMode = 'overview';
+        state.trackFollowDroneId = null;
+        arrivedAnims.clear();
+        seenEnrouteSorties.clear();
+        lastRenderedDrones = [];
+        resetTrackCamView();
+        syncTrackControlsUI();
+        $('#trackView').classList.add('open');
+        fetchTrackSnapshot();
+        clearInterval(trackTimer);
+        trackTimer = setInterval(fetchTrackSnapshot, 1200);
+        if (!trackRaf) trackLoop();
+      }
+
+      function closeTrackView() {
+        state.trackOrderId = null;
+        state.trackFollowDroneId = null;
+        arrivedAnims.clear();
+        seenEnrouteSorties.clear();
+        lastRenderedDrones = [];
+        resetTrackCamView();
+        $('#trackView').classList.remove('open');
+        clearInterval(trackTimer);
+        trackTimer = null;
+        if (trackRaf) {
+          cancelAnimationFrame(trackRaf);
+          trackRaf = null;
+        }
+      }
+
+      $('#closeTrackBtn').addEventListener('click', closeTrackView);
+      $('#trackRecenterBtn').addEventListener('click', () => {
+        const drones = collectTrackDrones(state.trackData);
+        if (state.trackMode === 'follow' || state.trackMode === 'pan') {
+          state.trackMode = 'overview';
+          state.trackFollowDroneId = null;
+          trackCamView.zoomMul = 1;
+        } else {
+          state.trackMode = 'follow';
+          if (drones.length && !drones.some((d) => d.id === state.trackFollowDroneId)) {
+            state.trackFollowDroneId = drones[0].id;
+          }
+        }
+        syncTrackControlsUI();
+        updateTrackSheet();
+        drawTrackMap();
+      });
+
+      $('#trackNextDroneBtn').addEventListener('click', () => {
+        const drones = collectTrackDrones(state.trackData);
+        if (!drones.length) return;
+        const curIdx = drones.findIndex((d) => d.id === state.trackFollowDroneId);
+        const nextIdx = curIdx >= 0 ? (curIdx + 1) % drones.length : 0;
+        state.trackMode = 'follow';
+        state.trackFollowDroneId = drones[nextIdx].id;
+        syncTrackControlsUI();
+        updateTrackSheet();
+        drawTrackMap();
+      });
+
+      function zoomTrackMap(factor) {
+        trackCamView.zoomMul = Math.max(0.32, Math.min(3.2, (trackCamView.zoomMul || 1) * factor));
+        drawTrackMap();
+      }
+      $('#trackZoomIn').addEventListener('click', () => zoomTrackMap(1.28));
+      $('#trackZoomOut').addEventListener('click', () => zoomTrackMap(1 / 1.28));
+
+      // 支持鼠标滚轮缩放、单指/左键拖拽平移、双指捏合缩放、点击地图上的某架飞机直接跟随
+      (() => {
+        const cvs = $('#trackCanvas');
+        if (!cvs) return;
+        const ptrs = new Map();
+        let dragStart = null;
+        let lastPinchDist = null;
+        let movedTotal = 0;
+
+        cvs.addEventListener('wheel', (e) => {
+          if (!state.trackOrderId) return;
+          e.preventDefault();
+          zoomTrackMap(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+        }, { passive: false });
+
+        cvs.addEventListener('pointerdown', (e) => {
+          if (!state.trackOrderId) return;
+          cvs.setPointerCapture?.(e.pointerId);
+          ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (ptrs.size === 1) {
+            dragStart = { x: e.clientX, y: e.clientY };
+            movedTotal = 0;
+            lastPinchDist = null;
+          } else if (ptrs.size === 2) {
+            const [a, b] = [...ptrs.values()];
+            lastPinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+            dragStart = null;
+          }
+        });
+
+        cvs.addEventListener('pointermove', (e) => {
+          if (!ptrs.has(e.pointerId)) return;
+          const prev = ptrs.get(e.pointerId);
+          const cur = { x: e.clientX, y: e.clientY };
+          ptrs.set(e.pointerId, cur);
+
+          if (ptrs.size === 2) {
+            const [a, b] = [...ptrs.values()];
+            const d = Math.hypot(a.x - b.x, a.y - b.y);
+            if (lastPinchDist && d > 10) {
+              zoomTrackMap(d / lastPinchDist);
+            }
+            lastPinchDist = d;
+            movedTotal = 999;
+            return;
+          }
+
+          if (dragStart && trackCamView.px) {
+            const dx = cur.x - prev.x;
+            const dy = cur.y - prev.y;
+            movedTotal += Math.hypot(dx, dy);
+            if (movedTotal > 4) {
+              if (state.trackMode !== 'pan') {
+                state.trackMode = 'pan';
+                syncTrackControlsUI();
+              }
+              trackCamView.cx -= dx / trackCamView.px;
+              trackCamView.cy -= dy / trackCamView.px;
+              drawTrackMap();
+            }
+          }
+        });
+
+        const endPtr = (e) => {
+          const wasSingleTap = ptrs.size === 1 && movedTotal <= 6;
+          ptrs.delete(e.pointerId);
+          if (ptrs.size < 2) lastPinchDist = null;
+          if (ptrs.size === 0) dragStart = null;
+          if (wasSingleTap && lastRenderedDrones.length) {
+            const rect = cvs.getBoundingClientRect();
+            const mx = e.clientX - rect.left;
+            const my = e.clientY - rect.top;
+            const hit = lastRenderedDrones.find((item) => Math.hypot(item.px - mx, item.py - my) <= 24);
+            if (hit) {
+              state.trackMode = 'follow';
+              state.trackFollowDroneId = hit.id;
+              syncTrackControlsUI();
+              updateTrackSheet();
+              drawTrackMap();
+            }
+          }
+        };
+        cvs.addEventListener('pointerup', endPtr);
+        cvs.addEventListener('pointercancel', endPtr);
+      })();
+
+      function trackLoop() {
+        if (!state.trackOrderId) { trackRaf = null; return; }
+        pulsePhase = (pulsePhase + 0.06) % (Math.PI * 2);
+        drawTrackMap();
+        trackRaf = requestAnimationFrame(trackLoop);
+      }
+
+      function isDroneStillEnroute(dr) {
+        return !!dr && !['hovering', 'returning', 'landing', 'idle', 'charging'].includes(dr.status);
+      }
+
+      function undeliveredSortieSet(o) {
+        const s = new Set();
+        if (!o) return s;
+        if (Array.isArray(o.sorties) && o.sorties.length) {
+          for (const x of o.sorties) {
+            if (x.status !== 'delivered' && x.status !== 'cancelled') s.add(x.orderId);
+          }
+        } else if (o.status !== 'delivered' && o.status !== 'cancelled') {
+          s.add(o.id);
+        }
+        return s;
+      }
+
+      function syncArrivalAnims(d) {
+        const o = d?.order;
+        if (!o) return;
+        const sorties = Array.isArray(o.sorties) && o.sorties.length
+          ? o.sorties
+          : [{ orderId: o.id, status: o.status, droneId: d?.drone?.id || null }];
+        const now = performance.now();
+
+        for (const s of sorties) {
+          const live = Object.values(state.liveDrones).find((dr) => dr && dr.orderId === s.orderId)
+            || (s.droneId ? state.liveDrones[s.droneId] : null);
+          const matchLive = live && live.orderId === s.orderId ? live : null;
+
+          if (s.status !== 'delivered' && s.status !== 'cancelled' && isDroneStillEnroute(matchLive)) {
+            seenEnrouteSorties.set(s.orderId, {
+              droneId: matchLive.id,
+              lon: matchLive.lon,
+              lat: matchLive.lat,
+              heading: matchLive.heading || 0,
+            });
+            continue;
+          }
+
+          const arrivedNow = s.status === 'delivered' || (matchLive && matchLive.status === 'hovering');
+          if (arrivedNow) {
+            const prev = seenEnrouteSorties.get(s.orderId);
+            const did = prev?.droneId || matchLive?.id || s.droneId;
+            const key = `${s.orderId}:${did || 'u'}`;
+            if (did && !arrivedAnims.has(key) && (prev || (matchLive && matchLive.status === 'hovering'))) {
+              arrivedAnims.set(key, {
+                droneId: did,
+                startLon: prev?.lon ?? matchLive?.lon ?? o.to?.lon,
+                startLat: prev?.lat ?? matchLive?.lat ?? o.to?.lat,
+                heading: prev?.heading ?? matchLive?.heading ?? 0,
+                startedAt: now,
+                durMs: 2400,
+              });
+            }
+            seenEnrouteSorties.delete(s.orderId);
+          }
+        }
+      }
+
+      function collectTrackDrones(d) {
+        const o = d?.order;
+        if (!o) return [];
+        syncArrivalAnims(d);
+        if (o.status === 'delivered' || o.status === 'cancelled') return [];
+        const pendingIds = undeliveredSortieSet(o);
+        if (!pendingIds.size) return [];
+        const byId = new Map();
+        const baseList = Array.isArray(d.drones) && d.drones.length ? d.drones : (d.drone ? [d.drone] : []);
+        for (const dr of baseList) {
+          if (!dr?.id) continue;
+          const liveSse = state.liveDrones[dr.id];
+          if (liveSse && !pendingIds.has(liveSse.orderId)) continue; // 已改派或该架次已送达返航
+          const merged = liveSse || dr;
+          if (isDroneStillEnroute(merged) && pendingIds.has(merged.orderId)) {
+            byId.set(dr.id, merged);
+          }
+        }
+        for (const dr of Object.values(state.liveDrones)) {
+          if (isDroneStillEnroute(dr) && pendingIds.has(dr.orderId)) byId.set(dr.id, dr);
+        }
+        return [...byId.values()];
+      }
+
+      function droneLegInfo(dr, fromPt, toPt) {
+        const isPickup = !!dr && (
+          dr.legTarget === 'pickup' ||
+          dr.stage === 'to_pickup' ||
+          ((dr.status === 'loading' || dr.status === 'takeoff' || dr.status === 'awaiting_b') &&
+            dr.stage !== 'to_dest' &&
+            dr.toId &&
+            fromPt?.id &&
+            dr.toId === fromPt.id &&
+            fromPt.id !== toPt?.id)
+        );
+        const pt = isPickup ? fromPt : toPt;
+        const dist = isPickup
+          ? (dr.distToPickupM ?? dr.legDistM ?? (pt ? Math.round(havM(dr.lon, dr.lat, pt.lon, pt.lat)) : 0))
+          : (dr.legDistM ?? dr.distToDestM ?? (pt ? Math.round(havM(dr.lon, dr.lat, pt.lon, pt.lat)) : 0));
+        const spd = Math.max(dr?.speedMps || 12, 8);
+        const eta = dr?.legEtaSec ?? (isPickup ? Math.max(1, Math.round(dist / spd)) : (dr?.etaSec ?? Math.max(1, Math.round(dist / spd))));
+        return {
+          isPickup,
+          targetPt: pt,
+          dist,
+          eta,
+          label: isPickup ? '距取货点' : '距终点',
+        };
+      }
+
+      function updateTrackSheet() {
+        const d = state.trackData;
+        if (!d || !d.order) return;
+        const o = d.order;
+        const drones = collectTrackDrones(d);
+        const pendingIds = undeliveredSortieSet(o);
+        const liveList = drones.filter((x) => !x.idleFallback || pendingIds.has(x.orderId));
+        const live = liveList[0] || null;
+        const toPt = o.to;
+        const fromPt = o.from;
+
+        const activeOnOrder = liveList.filter((x) => pendingIds.has(x.orderId));
+        const focusedDrone = (state.trackFollowDroneId && liveList.find((x) => x.id === state.trackFollowDroneId)) || live;
+        syncTrackControlsUI();
+        const allPickup = activeOnOrder.length
+          ? activeOnOrder.every((x) => droneLegInfo(x, fromPt, toPt).isPickup)
+          : (d.tracking?.legTarget === 'pickup');
+        let distM = d.tracking?.distToDestM;
+        let etaSec = d.tracking?.etaSec;
+        if (activeOnOrder.length) {
+          const infos = activeOnOrder.map((x) => droneLegInfo(x, fromPt, toPt));
+          const focusInfos = allPickup ? infos : infos.filter((i) => !i.isPickup);
+          const pickFrom = focusInfos.length ? focusInfos : infos;
+          distM = Math.max(...pickFrom.map((i) => i.dist ?? 0));
+          const etas = pickFrom.map((i) => i.eta).filter((v) => v != null && v > 0);
+          if (etas.length) etaSec = Math.max(...etas);
+        } else if (o.status !== 'delivered' && live && toPt) {
+          const info = droneLegInfo(live, fromPt, toPt);
+          distM = info.dist;
+          etaSec = info.eta;
+        }
+
+        const totalM = Math.max(50, d.tracking?.totalDistM || (fromPt && toPt ? Math.round(havM(fromPt.lon, fromPt.lat, toPt.lon, toPt.lat)) : 800));
+        let pct = d.tracking?.progressPct ?? 8;
+        if (o.status === 'delivered') {
+          distM = 0; etaSec = 0; pct = 100;
+        } else if ((o.splitCount || 1) > 1 && o.sorties?.length) {
+          const sumPct = o.sorties.reduce((sum, s) => {
+            if (s.status === 'delivered') return sum + 100;
+            const dr = liveList.find((x) => x.orderId === s.orderId);
+            const sd = dr?.distToDestM ?? s.distToDestM ?? totalM;
+            return sum + (s.status === 'pending' ? 0 : Math.min(96, Math.max(18, Math.round((1 - sd / totalM) * 78 + 18))));
+          }, 0);
+          pct = Math.round(sumPct / o.sorties.length);
+        } else if (live && distM != null) {
+          pct = live.stage === 'to_pickup' ? 24 : live.stage === 'loading' ? 35 : Math.min(96, Math.max(38, Math.round((1 - distM / totalM) * 60 + 38)));
+        }
+
+        const stageMap = {
+          pending: '正在通知附近飞手与机巢调度',
+          assigned: '已派单，无人机准备垂直起飞',
+          takeoff: allPickup ? '无人机已起飞，正飞往取货点' : '无人机正在垂直起飞攀升',
+          to_pickup: `正在前往「${fromPt?.name || '起飞点'}」取货`,
+          loading: `已抵达「${fromPt?.name || '装货点'}」装货中`,
+          to_dest: `已取货，正全速飞往「${toPt?.name || '目的地'}」`,
+          delivering: `已抵达「${toPt?.name || '目的地'}」现场作业卸货`,
+          delivered: '任务已完成，无人机安全返航',
+          cancelled: '订单已取消',
+        };
+        const stageKey = o.status === 'delivered' ? 'delivered' : o.status === 'cancelled' ? 'cancelled' : (live?.stage || live?.status || o.status);
+        const stageTitle = (o.splitCount || 1) > 1
+          ? (d.tracking?.stageLabel || `${o.splitCount} 架次协同执飞中`)
+          : (stageMap[stageKey] || '无人机实时执行任务中');
+
+        const targetPrefix = allPickup ? '距取货点' : '距终点';
+        const distText = distM == null ? '--' : distM >= 1000 ? (distM / 1000).toFixed(2) : String(Math.round(distM));
+        const distUnit = distM != null && distM >= 1000 ? `${targetPrefix} (公里)` : `${targetPrefix} (米)`;
+        const distShort = distM == null ? '待起飞' : distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${Math.round(distM)} m`;
+
+        const estFlightSec = distM > 0 ? Math.max(8, Math.ceil(distM / 30)) : null;
+        $('#trackHudTitle').textContent = `${o.serviceLabel} #${o.id}`;
+        $('#trackHudDist').textContent = o.status === 'delivered' ? '已送达'
+          : o.status === 'partial' ? `部分取消 · 已送达 ${o.deliveredCount}/${o.splitCount}` : `${targetPrefix} ${distShort}`;
+        $('#trackStage').textContent = stageTitle;
+        $('#trackEta').textContent =
+          o.status === 'delivered'
+            ? '无人机已完成本次服务，感谢使用云翼农飞'
+            : etaSec != null && etaSec > 0
+            ? (allPickup ? `预计约 ${etaSec} 秒到达取货点装货` : `预计约 ${etaSec} 秒后${(o.splitCount || 1) > 1 ? '全部' : ''}到达终点`)
+            : estFlightSec
+            ? `正在智能匹配机体，预计飞行约 ${estFlightSec} 秒`
+            : '正在规划最优防撞低空航线...';
+        $('#trackDistNum').textContent = o.status === 'delivered' ? '0' : distText;
+        $('#trackDistLbl').textContent = distUnit;
+        $('#trackBarFill').style.width = `${pct}%`;
+
+        $('#ts2').classList.toggle('done', o.status !== 'pending' && o.status !== 'cancelled');
+        $('#ts3').classList.toggle('done', stageKey === 'to_dest' || stageKey === 'delivering' || (!allPickup && o.status === 'in_flight') || o.status === 'delivered');
+        $('#ts4').classList.toggle('done', o.status === 'delivered');
+
+        const allDroneIds = [...new Set((o.sorties || []).map((s) => s.droneId).filter(Boolean).concat(drones.map((x) => x.id)))];
+        const flyingIds = drones.map((x) => x.id);
+        $('#trackDroneId').textContent = (o.splitCount || 1) > 1
+          ? (o.status === 'delivered'
+              ? `${allDroneIds.join(' / ')} (全部已到达)`
+              : `${flyingIds.length ? flyingIds.join(' + ') : '等待补充派飞'} (已达${o.deliveredCount || 0}/${o.splitCount})`)
+          : (live?.id ? `${live.id} (T100S)` : (o.status === 'delivered' && allDroneIds[0] ? `${allDroneIds[0]} (已到达)` : '智能匹配中'));
+        $('#trackAltSpd').textContent = focusedDrone ? `${Math.round(focusedDrone.alt || 0)} m · ${(focusedDrone.speedMps || 0).toFixed(1)} m/s` : '-- m · -- m/s';
+        $('#trackBatt').textContent = focusedDrone ? `${Math.round(focusedDrone.battery || 100)}%` : '--%';
+        $('#trackRouteTxt').textContent = `${o.weightKg}kg · ${fromPt?.name || '起点'} → ${o.plotName || toPt?.name || '终点'} · ¥${o.amount}`;
+
+        const sortiesEl = $('#trackSorties');
+        if (sortiesEl) {
+          if ((o.splitCount || 1) > 1 && Array.isArray(o.sorties) && o.sorties.length) {
+            sortiesEl.style.display = 'flex';
+            sortiesEl.innerHTML = o.sorties.map((s) => {
+              const liveSse = Object.values(state.liveDrones).find((dr) => dr && dr.orderId === s.orderId);
+              const did = liveSse?.id || s.droneId || `架次${s.splitIdx}`;
+              if (s.status === 'delivered') {
+                return `<span class="sortie-chip done">✓ ${did} 已送达</span>`;
+              }
+              if (s.status === 'cancelled') {
+                return `<span class="sortie-chip pending">${did} 已取消</span>`;
+              }
+              if (liveSse && isDroneStillEnroute(liveSse)) {
+                const info = droneLegInfo(liveSse, fromPt, toPt);
+                const dm = info.dist != null ? `${Math.round(info.dist)}m` : '飞行中';
+                const focusedCls = state.trackMode === 'follow' && state.trackFollowDroneId === did ? ' style="box-shadow:0 0 0 2px #ff9f1c"' : '';
+                return `<span class="sortie-chip flying" data-focus-drone="${did}"${focusedCls} title="点击跟随 ${did}">🛸 ${did} ${info.isPickup ? '去取货' : '距终点'} ${dm}</span>`;
+              }
+              return `<span class="sortie-chip pending">⏳ ${did} 待起飞</span>`;
+            }).join('');
+            sortiesEl.querySelectorAll('[data-focus-drone]').forEach((chip) => {
+              chip.style.cursor = 'pointer';
+              chip.addEventListener('click', () => {
+                state.trackMode = 'follow';
+                state.trackFollowDroneId = chip.dataset.focusDrone;
+                syncTrackControlsUI();
+                updateTrackSheet();
+                drawTrackMap();
+              });
+            });
+          } else {
+            sortiesEl.style.display = 'none';
+            sortiesEl.innerHTML = '';
+          }
+        }
+      }
+
+      function drawTrackMap() {
+        const canvas = $('#trackCanvas');
+        const wrap = $('#trackMapWrap');
+        if (!canvas || !wrap || !state.trackOrderId) return;
+        const rect = wrap.getBoundingClientRect();
+        if (rect.width < 10 || rect.height < 10) return;
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+          canvas.width = Math.round(rect.width * dpr);
+          canvas.height = Math.round(rect.height * dpr);
+        }
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const W = rect.width;
+        const H = rect.height;
+
+        ctx.fillStyle = '#142a25';
+        ctx.fillRect(0, 0, W, H);
+
+        const d = state.trackData;
+        const fromPt = d?.order?.from || { name: '起点', lon: 106.006, lat: 31.469 };
+        const toPt = d?.order?.to || { name: '终点', lon: 106.014, lat: 31.474 };
+        const liveList = collectTrackDrones(d).filter((x) => Number.isFinite(x.lon) && Number.isFinite(x.lat));
+        const primaryLive = (state.trackFollowDroneId && liveList.find((x) => x.id === state.trackFollowDroneId))
+          || liveList[0]
+          || null;
+        if (state.trackMode === 'follow' && primaryLive && state.trackFollowDroneId !== primaryLive.id) {
+          state.trackFollowDroneId = primaryLive.id;
+        }
+
+        // 计算视野（囊括起点、终点与该单全部执行无人机，支持自由缩放与多机切换跟随）
+        const pts = [fromPt, toPt, ...liveList];
+        const zoomMul = trackCamView.zoomMul || 1;
+
+        let targetCX, targetCY, targetPx;
+        if (state.trackMode === 'pan' && trackCamView.cx !== null) {
+          targetCX = trackCamView.cx;
+          targetCY = trackCamView.cy;
+          targetPx = Math.max(36, Math.min(480, (trackCamView.fitPx || 200) * zoomMul));
+        } else if (state.trackMode === 'follow' && primaryLive) {
+          targetCX = lon2tileX(primaryLive.lon, TRACK_Z);
+          targetCY = lat2tileY(primaryLive.lat, TRACK_Z);
+          trackCamView.fitPx = 260;
+          targetPx = Math.max(36, Math.min(480, 260 * zoomMul));
+        } else {
+          const xs = pts.map((p) => lon2tileX(p.lon, TRACK_Z));
+          const ys = pts.map((p) => lat2tileY(p.lat, TRACK_Z));
+          const minX = Math.min(...xs), maxX = Math.max(...xs);
+          const minY = Math.min(...ys), maxY = Math.max(...ys);
+          targetCX = (minX + maxX) / 2;
+          targetCY = (minY + maxY) / 2;
+          const rawSpanX = Math.max(0.45, maxX - minX);
+          const rawSpanY = Math.max(0.45, maxY - minY);
+          // 只要仍在配送途中，只允许随新入场机体平滑扩大视野，不在某一架到达时突然回缩缩放
+          if (liveList.length > 0 || arrivedAnims.size > 0) {
+            trackCamView.spanX = Math.max(trackCamView.spanX || 0, rawSpanX);
+            trackCamView.spanY = Math.max(trackCamView.spanY || 0, rawSpanY);
+          } else {
+            trackCamView.spanX = rawSpanX;
+            trackCamView.spanY = rawSpanY;
+          }
+          const spanX = Math.max(0.45, trackCamView.spanX);
+          const spanY = Math.max(0.45, trackCamView.spanY);
+          const fitPx = Math.max(42, Math.min(300, Math.min((W * 0.62) / spanX, (H * 0.52) / spanY)));
+          trackCamView.fitPx = fitPx;
+          targetPx = Math.max(36, Math.min(480, fitPx * zoomMul));
+        }
+
+        const nowCam = performance.now();
+        const camDt = trackCamView.lastAt ? Math.min(0.05, Math.max(0.004, (nowCam - trackCamView.lastAt) / 1000)) : 0.016;
+        trackCamView.lastAt = nowCam;
+        if (trackCamView.cx === null || trackCamView.px === null) {
+          trackCamView.cx = targetCX;
+          trackCamView.cy = targetCY;
+          trackCamView.px = targetPx;
+        } else if (state.trackMode === 'pan') {
+          trackCamView.cx = targetCX;
+          trackCamView.cy = targetCY;
+          trackCamView.px += (targetPx - trackCamView.px) * (1 - Math.exp(-12 * camDt));
+        } else {
+          const camAlpha = 1 - Math.exp(-5.0 * camDt);
+          trackCamView.cx += (targetCX - trackCamView.cx) * camAlpha;
+          trackCamView.cy += (targetCY - trackCamView.cy) * camAlpha;
+          trackCamView.px += (targetPx - trackCamView.px) * camAlpha;
+        }
+        trackCamView._appliedZoom = zoomMul;
+        const centerTX = trackCamView.cx;
+        const centerTY = trackCamView.cy;
+        const pxPerTile = trackCamView.px;
+
+        const toPx = (lon, lat) => [
+          W / 2 + (lon2tileX(lon, TRACK_Z) - centerTX) * pxPerTile,
+          H / 2 + (lat2tileY(lat, TRACK_Z) - centerTY) * pxPerTile,
+        ];
+
+        // 1. 绘制真实彭城坝 z17 卫星底图瓦片
+        const tLeft = Math.floor(centerTX - W / 2 / pxPerTile) - 1;
+        const tRight = Math.floor(centerTX + W / 2 / pxPerTile) + 1;
+        const tTop = Math.floor(centerTY - H / 2 / pxPerTile) - 1;
+        const tBottom = Math.floor(centerTY + H / 2 / pxPerTile) + 1;
+
+        for (let tx = tLeft; tx <= tRight; tx++) {
+          for (let ty = tTop; ty <= tBottom; ty++) {
+            const img = getSatTile(tx, ty);
+            const dx = W / 2 + (tx - centerTX) * pxPerTile;
+            const dy = H / 2 + (ty - centerTY) * pxPerTile;
+            if (img) {
+              ctx.drawImage(img, dx, dy, pxPerTile + 0.8, pxPerTile + 0.8);
+            }
+          }
+        }
+
+        // 轻微深青压暗层，让航线与无人机图标如美团配送地图般高亮清晰
+        ctx.fillStyle = 'rgba(8, 22, 19, 0.22)';
+        ctx.fillRect(0, 0, W, H);
+
+        // 2. 起降点小标记
+        if (d?.ports) {
+          for (const p of d.ports) {
+            const [px, py] = toPx(p.lon, p.lat);
+            ctx.beginPath();
+            ctx.arc(px, py, 3, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255,255,255,0.45)';
+            ctx.fill();
+          }
+        }
+
+        const [fx, fy] = toPx(fromPt.lon, fromPt.lat);
+        const [tx, ty] = toPx(toPt.lon, toPt.lat);
+
+        // 3. 计划航线虚线（起 -> 终）
+        ctx.save();
+        ctx.setLineDash([7, 6]);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.restore();
+
+        // 绘制每架执飞无人机到当前目标点（取货前连往取货点，取货后连往终点）的引导线
+        for (const dr of liveList) {
+          const [dx, dy] = toPx(dr.lon, dr.lat);
+          const info = droneLegInfo(dr, fromPt, toPt);
+          const [gx, gy] = info.isPickup ? [fx, fy] : [tx, ty];
+          ctx.save();
+          ctx.lineWidth = 3.5;
+          ctx.lineCap = 'round';
+          if (info.isPickup) {
+            ctx.setLineDash([6, 5]);
+            ctx.strokeStyle = '#38bdf8';
+            ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
+          } else {
+            ctx.strokeStyle = '#ff9f1c';
+            ctx.shadowColor = 'rgba(255, 159, 28, 0.55)';
+          }
+          ctx.shadowBlur = 10;
+          ctx.beginPath();
+          ctx.moveTo(dx, dy);
+          ctx.lineTo(gx, gy);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 4. 绘制「取」起点气泡与「终」目的地气泡
+        drawPin(ctx, fx, fy, '取', '#0f524a', fromPt.name);
+        drawPin(ctx, tx, ty, '终', '#e67e22', toPt.name);
+
+        // 5. 同屏绘制全部协同无人机图标与距离气泡
+        const sortieIds = new Set((d?.order?.sorties || []).map((s) => s.orderId));
+        sortieIds.add(d?.order?.id);
+        lastRenderedDrones = [];
+        liveList.forEach((dr, idx) => {
+          const [dx, dy] = toPx(dr.lon, dr.lat);
+          lastRenderedDrones.push({ id: dr.id, px: dx, py: dy });
+          const isFocused = state.trackMode === 'follow' && primaryLive && dr.id === primaryLive.id;
+          const pulse = (isFocused ? 21 : 18) + Math.sin(pulsePhase + idx) * 6;
+          ctx.beginPath();
+          ctx.arc(dx, dy, pulse, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255, 179, 71, 0.24)';
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(dx, dy, 12, 0, Math.PI * 2);
+          ctx.fillStyle = '#0b3b36';
+          ctx.fill();
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = '#ffd18a';
+          ctx.stroke();
+
+          ctx.save();
+          ctx.translate(dx, dy);
+          ctx.rotate(((dr.heading || 0) * Math.PI) / 180);
+          ctx.strokeStyle = '#fff';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(-6, -6); ctx.lineTo(6, 6);
+          ctx.moveTo(6, -6); ctx.lineTo(-6, 6);
+          ctx.stroke();
+          ctx.fillStyle = '#ff9f1c';
+          ctx.beginPath();
+          ctx.moveTo(0, -8);
+          ctx.lineTo(3.5, -2);
+          ctx.lineTo(-3.5, -2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+
+          const legInfo = droneLegInfo(dr, fromPt, toPt);
+          const dM = legInfo.dist;
+          const label = d?.order?.status === 'delivered'
+            ? `${dr.id} · 已送达`
+            : `${dr.id} · ${legInfo.label} ${dM >= 1000 ? (dM / 1000).toFixed(2) + 'km' : dM + 'm'}`;
+          ctx.font = 'bold 11px "PingFang SC", "Microsoft YaHei", sans-serif';
+          const tw = ctx.measureText(label).width + 16;
+          const bx = Math.max(8, Math.min(W - tw - 8, dx - tw / 2));
+          const by = dy - 38 - (idx % 2) * 24;
+          ctx.fillStyle = 'rgba(11, 59, 54, 0.94)';
+          roundRect(ctx, bx, by, tw, 22, 11);
+          ctx.fill();
+          ctx.strokeStyle = '#ffd18a';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = '#fff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, bx + tw / 2, by + 11.5);
+        });
+
+        // 6. 已到达终点的无人机：柔和降落水波纹 + 绿色淡出动画（不再突兀闪没）
+        const nowAnim = performance.now();
+        let arrivedRenderIdx = 0;
+        for (const [k, anim] of arrivedAnims.entries()) {
+          const elapsed = nowAnim - anim.startedAt;
+          if (elapsed >= anim.durMs) {
+            arrivedAnims.delete(k);
+            continue;
+          }
+          const u = Math.max(0, Math.min(1, elapsed / anim.durMs));
+          const glide = Math.min(1, u / 0.25);
+          const easeGlide = glide * (2 - glide);
+          const curLon = (anim.startLon ?? toPt.lon) + (toPt.lon - (anim.startLon ?? toPt.lon)) * easeGlide;
+          const curLat = (anim.startLat ?? toPt.lat) + (toPt.lat - (anim.startLat ?? toPt.lat)) * easeGlide;
+          const [ax, ay] = toPx(curLon, curLat);
+          const alpha = u < 0.55 ? 1 : Math.max(0, 1 - (u - 0.55) / 0.45);
+          const scale = 1 - 0.28 * u;
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+
+          // 地面绿色到达水波纹扩散
+          const rippleR = 14 + u * 36;
+          ctx.beginPath();
+          ctx.arc(ax, ay, rippleR, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(52, 211, 153, ${(1 - u) * 0.85})`;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+
+          ctx.translate(ax, ay);
+          ctx.scale(scale, scale);
+
+          ctx.beginPath();
+          ctx.arc(0, 0, 12, 0, Math.PI * 2);
+          ctx.fillStyle = '#0d5e45';
+          ctx.fill();
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = '#6ee7b7';
+          ctx.stroke();
+
+          ctx.rotate(((anim.heading || 0) * Math.PI) / 180);
+          ctx.strokeStyle = '#ecfdf5';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(-6, -6); ctx.lineTo(6, 6);
+          ctx.moveTo(6, -6); ctx.lineTo(-6, 6);
+          ctx.stroke();
+          ctx.restore();
+
+          // 绿色「已送达 ✓」提示气泡轻微上浮淡出
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          const doneLabel = `✓ ${anim.droneId} · 已送达`;
+          ctx.font = 'bold 11px "PingFang SC", "Microsoft YaHei", sans-serif';
+          const tw = ctx.measureText(doneLabel).width + 16;
+          const bx = Math.max(8, Math.min(W - tw - 8, ax - tw / 2));
+          const by = ay - 40 - u * 12 - (arrivedRenderIdx % 2) * 24;
+          ctx.fillStyle = 'rgba(13, 94, 69, 0.95)';
+          roundRect(ctx, bx, by, tw, 22, 11);
+          ctx.fill();
+          ctx.strokeStyle = '#6ee7b7';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = '#ecfdf5';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(doneLabel, bx + tw / 2, by + 11.5);
+          ctx.restore();
+          arrivedRenderIdx++;
+        }
+
+        // 全部架次送达后，在终点保持柔和的绿色完成光环
+        if (d?.order?.status === 'delivered' && arrivedAnims.size === 0) {
+          const haloR = 16 + Math.sin(pulsePhase) * 4;
+          ctx.beginPath();
+          ctx.arc(tx, ty, haloR, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(52, 211, 153, 0.18)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(110, 231, 183, 0.65)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+      }
+
+      function drawPin(ctx, x, y, char, color, name) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.35)';
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, y, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#fff';
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 11px "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(char, x, y + 0.5);
+
+        if (name) {
+          ctx.font = '600 10.5px "PingFang SC", sans-serif';
+          const w = ctx.measureText(name).width + 10;
+          ctx.fillStyle = 'rgba(255,255,255,0.9)';
+          roundRect(ctx, x - w / 2, y + 15, w, 17, 6);
+          ctx.fill();
+          ctx.fillStyle = '#182421';
+          ctx.fillText(name, x, y + 24);
+        }
+      }
+
+      function roundRect(ctx, x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+      }
+
+      let streamEs = null;
+      let streamToken = '';
+      function startLiveStream() {
+        if (!state.token) return;
+        if (streamEs && streamToken === state.token) return;
+        try { streamEs?.close(); } catch {}
+        streamToken = state.token;
+        const handleSnap = (snap) => {
+          if (Array.isArray(snap.drones)) {
+            for (const dr of snap.drones) {
+              state.liveDrones[dr.id] = dr;
+            }
+            if (state.trackOrderId && state.trackData) {
+              updateTrackSheet();
+            }
+            if (state.tab === 'orders') {
+              // 实时刷新活动卡片的距离文本，不重置滚屏状态
+              $$('[data-track].oc-track-bar').forEach((bar) => {
+                const oid = bar.dataset.track;
+                const ord = state.orders.find((x) => x.id === oid);
+                if (!ord) return;
+                const pIds = undeliveredSortieSet(ord);
+                const liveArr = Object.values(state.liveDrones).filter(
+                  (dr) => isDroneStillEnroute(dr) && pIds.has(dr.orderId) && (dr.legDistM != null || dr.distToDestM != null)
+                );
+                if (liveArr.length) {
+                  const allPick = liveArr.every((x) => x.legTarget === 'pickup');
+                  const maxD = Math.max(...liveArr.map((x) => (allPick ? (x.distToPickupM ?? x.legDistM ?? 0) : (x.legDistM ?? x.distToDestM ?? 0))));
+                  const etas = liveArr.map((x) => (allPick ? (x.legEtaSec ?? x.etaSec) : (x.legEtaSec ?? x.etaSec))).filter((v) => v != null && v > 0);
+                  const maxEta = etas.length ? Math.max(...etas) : null;
+                  const dt = maxD >= 1000 ? `${(maxD / 1000).toFixed(2)} km` : `${Math.round(maxD)} m`;
+                  const eta = maxEta != null ? ` · 约 ${maxEta} 秒${allPick ? '到达取货点' : '到达'}` : '';
+                  bar.firstElementChild.innerHTML = `🛰️ ${allPick ? '距取货点' : '距终点'} <b>${dt}</b>${eta}`;
+                }
+              });
+            }
+          }
+        };
+
+        try {
+          const url = `/api/miniapp/stream?token=${encodeURIComponent(state.token)}`;
+          streamEs = new EventSource(url);
+          streamEs.onmessage = (ev) => handleSnap(JSON.parse(ev.data));
+        } catch (e) {
+          console.warn('SSE unavailable', e);
+        }
+      }
+
+      function showModal(title, html) {
+        $('#modalTitle').textContent = title;
+        $('#modalBody').innerHTML = html;
+        $('#modalSheet').classList.add('open');
+      }
+
+      // 24h 降雨风速弹窗
+      $('#weatherBtn').addEventListener('click', () => {
+        const w = state.home?.weather;
+        if (!w) return;
+        showModal(
+          '彭城坝 · 农用无人机气象窗口',
+          `
+          <div class="form-card">
+            <b style="color:var(--pine);display:block;margin-bottom:6px">${w.badge} · ${w.tempC}°C · 湿度 ${w.humidity}</b>
+            <p style="font-size:12.5px;color:var(--muted);line-height:1.6">${w.summary}</p>
+          </div>
+          <div class="form-card">
+            ${w.hourly
+              .map(
+                (h) => `
+              <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px dashed var(--line);font-size:12.5px">
+                <b>${h.time}</b>
+                <span>${h.temp}°C · 风 ${h.wind}</span>
+                <span>降水 ${h.rain}</span>
+                <span style="padding:2px 8px;border-radius:99px;font-size:11px;font-weight:600;${h.ok ? 'background:#e3f5eb;color:#16794c' : 'background:#fdeaea;color:#c53030'}">${h.ok ? '适飞' : '慎飞'}</span>
+              </div>`
+              )
+              .join('')}
+          </div>`
+        );
+      });
+
+      // 我的挂账弹窗
+      $('#menuCredit').addEventListener('click', () => {
+        const credits = state.orders.filter((o) => o.isCreditPending || o.isUnpaid);
+        showModal(
+          '我的挂账明细',
+          credits.length
+            ? credits
+                .map(
+                  (o) => `
+                <div class="form-card" style="display:flex;align-items:center;justify-content:space-between">
+                  <div>
+                    <b style="font-size:13.5px">${o.serviceLabel} · ${o.plotName}</b>
+                    <div style="font-size:11.5px;color:var(--muted);margin-top:3px">订单 #${o.id} · ¥${o.amount}</div>
+                  </div>
+                  <button class="btn-sm amber" onclick="settleOne('${o.id}')">结清</button>
+                </div>`
+                )
+                .join('')
+            : '<div class="form-card" style="text-align:center;color:var(--muted);padding:32px">当前暂无未结清挂账账单</div>'
+        );
+      });
+
+      window.settleOne = async (id) => {
+        try {
+          if (await payMiniappOrder(id)) $('#modalSheet').classList.remove('open');
+          loadOrders();
+        } catch (e) { toast(e.message); }
+      };
+
+      // ============================
+      // 登录 / 注册 / 验证码 / 演示账号
+      // ============================
+      let demoAccountsCache = [];
+      let codeCountdownTimer = null;
+
+      async function loadDemoAccounts() {
+        const box = $('#demoAccountsBox');
+        if (!box) return;
+        try {
+          const r = await api('/api/miniapp/auth/demo-accounts', { skipAuthReset: true });
+          demoAccountsCache = r.accounts || [];
+          if (!demoAccountsCache.length) {
+            box.innerHTML = '<div style="font-size:12px;color:var(--muted)">暂无演示账号</div>';
+            return;
+          }
+          box.innerHTML = demoAccountsCache.map((acc, idx) => `
+            <button type="button" class="auth-demo-card" data-demo-idx="${idx}">
+              <div>
+                <b style="font-size:13px;color:var(--pine)">${escHtml(acc.name)} · ${escHtml(acc.maskedPhone)}</b>
+                <div style="font-size:11px;color:var(--muted);margin-top:2px">${escHtml(acc.villageName)} · ${escHtml(acc.tag)}</div>
+              </div>
+              <span style="font-size:11.5px;font-weight:700;color:var(--pine)">一键填入 ›</span>
+            </button>
+          `).join('');
+          box.querySelectorAll('[data-demo-idx]').forEach((btn) =>
+            btn.addEventListener('click', () => {
+              const acc = demoAccountsCache[Number(btn.dataset.demoIdx)];
+              if (!acc) return;
+              setAuthMode('password');
+              $('#authPhone').value = acc.phone;
+              $('#authPassword').value = acc.demoPassword || '123456';
+              toast(`已填入 ${acc.name}（${acc.maskedPhone}），点击登录即可`);
+            })
+          );
+        } catch (e) {
+          box.innerHTML = `<div style="font-size:12px;color:#b91c1c">${escHtml(e.message)}</div>`;
+        }
+      }
+
+      function setAuthMode(mode) {
+        state.authMode = mode;
+        const isReg = mode === 'register';
+        const isCode = mode === 'code';
+        const isReset = mode === 'reset';
+        $$('#authModeTabs .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.amode === mode));
+        $('#authSheetTitle').textContent = isReset ? '重置登录密码' : isReg ? '注册农户账号' : '登录云翼农飞';
+        $('#authNameRow').style.display = isReg ? 'flex' : 'none';
+        $('#authVillageRow').style.display = isReg ? 'flex' : 'none';
+        $('#authCodeRow').style.display = (isCode || isReset) ? 'flex' : 'none';
+        $('#authPwdRow').style.display = isCode ? 'none' : 'flex';
+        $('#authPwdLabel').textContent = isReset ? '设置新密码 *' : '登录密码 *';
+        $('#authSubmitBtn').textContent = isReset ? '确认重置密码' : isReg ? '立即注册并登录' : isCode ? '验证码登录' : '立即登录';
+        $('#toggleResetBtn').textContent = isReset ? '返回密码登录' : '忘记密码？';
+        $('#demoCodeTip').style.display = 'none';
+      }
+
+      function openAuthSheet(mode = 'password') {
+        setAuthMode(mode);
+        loadDemoAccounts();
+        $('#authSheet').classList.add('open');
+      }
+
+      $('#closeAuthSheet').addEventListener('click', () => {
+        state.pendingAction = null;
+        $('#authSheet').classList.remove('open');
+      });
+      $$('#authModeTabs .seg-btn').forEach((b) =>
+        b.addEventListener('click', () => setAuthMode(b.dataset.amode))
+      );
+      $('#toggleResetBtn').addEventListener('click', () => {
+        setAuthMode(state.authMode === 'reset' ? 'password' : 'reset');
+      });
+
+      $('#sendCodeBtn').addEventListener('click', async () => {
+        const phone = $('#authPhone').value.trim();
+        const btn = $('#sendCodeBtn');
+        try {
+          btn.disabled = true;
+          const purpose = state.authMode === 'reset' ? 'reset' : 'login';
+          const r = await api('/api/miniapp/auth/send-code', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ phone, purpose }),
+            skipAuthReset: true,
+          });
+          const tip = $('#demoCodeTip');
+          tip.style.display = 'block';
+          tip.textContent = `演示短信验证码：${r.demoCode}（5 分钟内有效）`;
+          $('#authCode').value = r.demoCode;
+          let sec = 60;
+          clearInterval(codeCountdownTimer);
+          btn.textContent = `${sec}s`;
+          codeCountdownTimer = setInterval(() => {
+            sec -= 1;
+            if (sec <= 0) {
+              clearInterval(codeCountdownTimer);
+              btn.disabled = false;
+              btn.textContent = '获取验证码';
+            } else {
+              btn.textContent = `${sec}s`;
+            }
+          }, 1000);
+        } catch (e) {
+          btn.disabled = false;
+          toast(e.message || '发送失败');
+        }
+      });
+
+      $('#authSubmitBtn').addEventListener('click', async () => {
+        const mode = state.authMode;
+        const phone = $('#authPhone').value.trim();
+        const password = $('#authPassword').value;
+        const code = $('#authCode').value.trim();
+        const name = $('#authName').value.trim();
+        const villageName = $('#authVillage').value.trim();
+        const btn = $('#authSubmitBtn');
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+          if (mode === 'reset') {
+            await api('/api/miniapp/auth/reset-password', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ phone, code, newPassword: password }),
+              skipAuthReset: true,
+            });
+            toast('密码已重置，请用新密码登录');
+            setAuthMode('password');
+            $('#authPassword').value = password;
+            return;
+          }
+          const endpoint = mode === 'register' ? '/api/miniapp/auth/register' : '/api/miniapp/auth/login';
+          const body = mode === 'register'
+            ? { phone, password, name, villageName }
+            : mode === 'code'
+            ? { mode: 'code', phone, code }
+            : { mode: 'password', phone, password };
+          const res = await api(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            skipAuthReset: true,
+          });
+          setSession(res.token, res.user, res.plots || []);
+          $('#authSheet').classList.remove('open');
+          toast(`欢迎回来，${res.user.name}`);
+          await loadOrders();
+          const cb = state.pendingAction;
+          state.pendingAction = null;
+          if (typeof cb === 'function') cb();
+        } catch (e) {
+          toast(e.message || '操作失败');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      async function loadMe(silent = true) {
+        if (!state.token) {
+          renderMineProfile();
+          syncCreditCapability();
+          return null;
+        }
+        try {
+          const r = await api('/api/miniapp/me', { skipAuthReset: false });
+          setSession(state.token, r.user, r.plots || []);
+          return r.user;
+        } catch (e) {
+          if (!silent) toast(e.message || '登录已过期');
+          return null;
+        }
+      }
+
+      // ============================
+      // 我的地块 CRUD 弹窗
+      // ============================
+      function renderPlotsModal(editingPlot = null) {
+        const ports = state.home?.vertiports || [{ id: 'P04', name: '彭城坝·主枢纽' }, { id: 'P05', name: '五谷台' }];
+        const portOptions = ports
+          .map((p) => `<option value="${escHtml(p.id)}" ${editingPlot?.port === p.id ? 'selected' : ''}>${escHtml(p.name)} (${escHtml(p.id)})</option>`)
+          .join('');
+        const listHtml = state.plots.length
+          ? state.plots.map((pl, idx) => `
+              <div class="form-card" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <div>
+                  <b style="font-size:13.5px">${escHtml(pl.name)}</b>
+                  <div style="font-size:11.5px;color:var(--muted);margin-top:3px">${escHtml(pl.crop)} · ${pl.acreage} 亩 · 起降点 ${escHtml(pl.port)}</div>
+                </div>
+                <div style="display:flex;gap:5px;flex-shrink:0">
+                  <button class="btn-sm primary" onclick="bookPlot(${idx})">打药</button>
+                  <button class="btn-sm" style="background:#eef2f1;color:var(--pine)" onclick="editPlot(${idx})">改</button>
+                  <button class="btn-sm" style="background:#fdeaea;color:#c53030" onclick="removePlot('${escHtml(pl.id)}')">删</button>
+                </div>
+              </div>
+            `).join('')
+          : '<div class="form-card" style="text-align:center;color:var(--muted);padding:18px">暂无常用地块，请在下方添加</div>';
+
+        showModal(
+          '我的常用农田地块',
+          `
+            ${listHtml}
+            <div class="form-card">
+              <div style="font-weight:700;color:var(--pine);margin-bottom:8px;font-size:13.5px">${editingPlot ? '编辑地块' : '+ 新增常用地块'}</div>
+              <input type="hidden" id="plotEditId" value="${escHtml(editingPlot?.id || '')}" />
+              <div class="form-row"><label>地块名称 *</label><input class="form-input" id="plotNameInp" value="${escHtml(editingPlot?.name || '')}" placeholder="例如：五谷台柑橘园 2 号坡" /></div>
+              <div class="form-row"><label>就近起降点</label><select class="form-select" id="plotPortInp">${portOptions}</select></div>
+              <div class="form-row"><label>主要作物</label><input class="form-input" id="plotCropInp" value="${escHtml(editingPlot?.crop || '柑橘')}" placeholder="柑橘 / 水稻 / 蔬菜" /></div>
+              <div class="form-row"><label>面积（亩）</label><input class="form-input" id="plotAcreInp" type="number" step="0.5" value="${editingPlot?.acreage || 10}" /></div>
+              <div style="display:flex;gap:8px;margin-top:10px">
+                ${editingPlot ? '<button type="button" class="btn-sm" style="background:#eef2f1;color:var(--ink)" id="plotCancelEditBtn">取消编辑</button>' : ''}
+                <button type="button" class="submit-btn" style="flex:1;padding:10px" id="plotSaveBtn">${editingPlot ? '保存修改' : '添加地块'}</button>
+              </div>
+            </div>
+          `
+        );
+        $('#plotCancelEditBtn')?.addEventListener('click', () => renderPlotsModal(null));
+        $('#plotSaveBtn')?.addEventListener('click', async () => {
+          try {
+            const res = await api('/api/miniapp/plots/save', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                id: $('#plotEditId').value,
+                name: $('#plotNameInp').value.trim(),
+                portId: $('#plotPortInp').value,
+                crop: $('#plotCropInp').value.trim(),
+                acreage: Number($('#plotAcreInp').value),
+              }),
+            });
+            state.plots = res.plots || [];
+            renderMineProfile();
+            toast(editingPlot ? '地块已更新' : '已新增常用地块');
+            renderPlotsModal(null);
+          } catch (e) {
+            toast(e.message || '保存失败');
+          }
+        });
+      }
+
+      $('#menuPlots').addEventListener('click', () => requireLogin(() => renderPlotsModal(null)));
+
+      window.editPlot = (idx) => {
+        const pl = state.plots[idx];
+        if (pl) renderPlotsModal(pl);
+      };
+
+      window.removePlot = async (id) => {
+        try {
+          const res = await api('/api/miniapp/plots/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id }),
+          });
+          state.plots = res.plots || [];
+          renderMineProfile();
+          toast('地块已删除');
+          renderPlotsModal(null);
+        } catch (e) {
+          toast(e.message || '删除失败');
+        }
+      };
+
+      window.bookPlot = (idx) => {
+        const pl = state.plots[idx];
+        if (!pl) return;
+        $('#modalSheet').classList.remove('open');
+        openOrderSheet('spray', { toPort: pl.port, plotName: pl.name, acreage: pl.acreage, crop: pl.crop });
+      };
+
+      // ============================
+      // 实名认证申报与个人资料修改
+      // ============================
+      function openCertModal() {
+        requireLogin(() => {
+          const u = state.user;
+          const stText = {
+            approved: '✓ 已通过 A/D 岗实名审核（支持先干活后挂账）',
+            pending: '⏳ 已提交，等待后台大屏 A/D 岗人工审核中',
+            rejected: '✗ 审核被驳回：' + (u.certRejectReason || '信息核验未通过'),
+            unverified: '未实名认证 · 认证通过后可开启挂账下单',
+          }[u.certStatus] || '未认证';
+          const stColor = u.certStatus === 'approved' ? '#16794c' : u.certStatus === 'rejected' ? '#b91c1c' : u.certStatus === 'pending' ? '#b45309' : 'var(--muted)';
+          showModal(
+            '实名与挂账资质认证',
+            `
+              <div class="form-card">
+                <p style="font-size:13px;line-height:1.7;color:var(--ink)">
+                  <b>当前账号：</b>${escHtml(u.name)}（${escHtml(u.maskedPhone)}）<br/>
+                  <b>所属村社：</b>${escHtml(u.villageName)}<br/>
+                  <b>认证状态：</b><span style="color:${stColor};font-weight:600">${escHtml(stText)}</span>
+                  ${u.certIdMasked ? `<br/><b>登记证件：</b>${escHtml(u.certRealName || u.name)}（${escHtml(u.certIdMasked)}）` : ''}
+                  ${u.certReviewedBy ? `<br/><b>审核岗位：</b>${escHtml(u.certReviewedBy)}` : ''}
+                </p>
+              </div>
+              ${u.certStatus === 'approved' ? '' : `
+                <div class="form-card">
+                  <div style="font-weight:700;color:var(--pine);margin-bottom:8px;font-size:13.5px">${u.certStatus === 'pending' ? '更新申报信息' : '提交实名与挂账准入申请'}</div>
+                  <div class="form-row"><label>真实姓名 *</label><input class="form-input" id="certRealName" value="${escHtml(u.certRealName || '')}" placeholder="请输入本人真实姓名（至少 2 字）" /></div>
+                  <div class="form-row"><label>18 位身份证号 *</label><input class="form-input" id="certIdCard" maxlength="18" placeholder="请输入 18 位身份证号（脱敏保存）" /></div>
+                  <div class="form-row"><label>所属村社 *</label><input class="form-input" id="certVillage" value="${escHtml(u.villageName)}" placeholder="请输入所属村社/合作社" /></div>
+                  <div id="certErr" style="font-size:12px;color:#b91c1c;margin-top:6px;display:none"></div>
+                  <button type="button" class="submit-btn" style="width:100%;margin-top:10px" id="certSubmitBtn">提交给后台 A/D 岗审核</button>
+                </div>
+              `}
+            `
+          );
+          $('#certSubmitBtn')?.addEventListener('click', async () => {
+            const errEl = $('#certErr');
+            const showErr = (msg) => {
+              if (errEl) { errEl.textContent = msg; errEl.style.display = 'block'; }
+              toast(msg);
+            };
+            const realName = $('#certRealName').value.trim();
+            const idCard = $('#certIdCard').value.trim().toUpperCase();
+            const villageName = $('#certVillage').value.trim();
+            if (!/^[\u4e00-\u9fa5A-Za-z·]{2,32}$/.test(realName)) {
+              return showErr('请填写真实姓名（至少 2 个汉字或字母）');
+            }
+            if (!/^\d{17}[\dX]$/.test(idCard)) {
+              return showErr('请输入 18 位有效身份证号');
+            }
+            const y = Number(idCard.slice(6, 10));
+            const m = Number(idCard.slice(10, 12));
+            const d = Number(idCard.slice(12, 14));
+            const dt = new Date(y, m - 1, d);
+            if (y < 1920 || y > 2012 || m < 1 || m > 12 || d < 1 || d > 31 || dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) {
+              return showErr('身份证号出生日期无效，请核对后重填');
+            }
+            if (!villageName) {
+              return showErr('请填写所属村社或示范区');
+            }
+            if (errEl) errEl.style.display = 'none';
+            try {
+              const r = await api('/api/miniapp/cert/apply', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ realName, idCard, villageName }),
+              });
+              setSession(state.token, r.user);
+              toast('已提交实名认证，等待后台 A/D 岗审核');
+              $('#modalSheet').classList.remove('open');
+            } catch (e) {
+              showErr(e.message || '提交失败');
+            }
+          });
+        });
+      }
+
+      function openProfileModal() {
+        requireLogin(() => {
+          const u = state.user;
+          showModal(
+            '编辑个人资料',
+            `
+              <div class="form-card">
+                <div class="form-row"><label>手机号（登录账号）</label><input class="form-input" value="${escHtml(u.maskedPhone)}" disabled /></div>
+                <div class="form-row"><label>姓名 / 称呼 *</label><input class="form-input" id="profName" value="${escHtml(u.name)}" /></div>
+                <div class="form-row"><label>所属村社 / 示范区</label><input class="form-input" id="profVillage" value="${escHtml(u.villageName)}" /></div>
+                <button type="button" class="submit-btn" style="width:100%;margin-top:10px" id="profSaveBtn">保存资料</button>
+              </div>
+            `
+          );
+          $('#profSaveBtn')?.addEventListener('click', async () => {
+            try {
+              const r = await api('/api/miniapp/profile', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  name: $('#profName').value.trim(),
+                  villageName: $('#profVillage').value.trim(),
+                }),
+              });
+              setSession(state.token, r.user);
+              toast('个人资料已更新');
+              $('#modalSheet').classList.remove('open');
+            } catch (e) {
+              toast(e.message || '保存失败');
+            }
+          });
+        });
+      }
+
+      $('#menuCert').addEventListener('click', openCertModal);
+      $('#certBadge').addEventListener('click', openCertModal);
+      $('#menuProfile').addEventListener('click', openProfileModal);
+      $('#mineProfileTrigger').addEventListener('click', () => {
+        if (!state.user) openAuthSheet('password');
+        else openProfileModal();
+      });
+
+      $('#menuLogout').addEventListener('click', async () => {
+        try {
+          await api('/api/miniapp/auth/logout', { method: 'POST', skipAuthReset: true });
+        } catch {}
+        clearSession(true);
+        toast('已退出当前账号');
+      });
+
+      $('#menuSupport').addEventListener('click', () => toast('彭城坝调度专线：400-882-2026（7×24h 接听）'));
+      $('#menuPromo').addEventListener('click', () => toast('已生成邻村邀请码：YUNYI-PCB88，好友首单减 ¥20'));
+      $('#locChip').addEventListener('click', () => toast('当前定位：彭城坝示范区（106.010°E, 31.472°N）'));
+
+      let pilotMode = false;
+      const PILOT_PHONE_KEY = 'yunyi.pilot.phone';
+
+      function syncPilotPortSelect() {
+        const sel = $('#pfHomePort');
+        const ports = state.home?.vertiports || [{ id: 'P04', name: '彭城坝·主枢纽' }];
+        if (sel && !sel.options.length) {
+          sel.innerHTML = ports.map((p) => `<option value="${p.id}">${p.id} · ${p.name}</option>`).join('');
+        }
+      }
+
+      async function loadPilotDevices() {
+        const listEl = $('#pilotDeviceList');
+        if (!listEl) return;
+        const phone = ($('#pilotQueryPhone')?.value || '').trim();
+        try {
+          const r = await api('/api/pilot/my-devices' + (phone ? '?phone=' + encodeURIComponent(phone) : ''), { skipAuthReset: true });
+          const devs = r.devices || [];
+          if (!devs.length) {
+            listEl.innerHTML = '<div style="font-size:12px;color:var(--muted)">暂无报备记录，请在下方提交飞手与无人机信息。</div>';
+            return;
+          }
+          listEl.innerHTML = devs.map((d) => {
+            const ok = d.reviewStatus === 'approved';
+            const rej = d.reviewStatus === 'rejected';
+            const badgeBg = ok ? '#e3f5eb' : rej ? '#fee2e2' : '#fef3c7';
+            const badgeClr = ok ? '#16794c' : rej ? '#b91c1c' : '#b45309';
+            const badgeTxt = ok ? '✅ 已准入 · 可接单' : rej ? '❌ 已驳回' : '⏳ 待 A 岗审核';
+            return `
+              <div style="border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                  <b style="color:var(--pine);font-size:13.5px">${escHtml(d.droneId)} · ${escHtml(d.model)}</b>
+                  <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:${badgeBg};color:${badgeClr}">${badgeTxt}</span>
+                </div>
+                <div style="font-size:12px;color:var(--ink);line-height:1.6">
+                  飞手：${escHtml(d.pilotName || '—')} (${escHtml(d.pilotPhone || '—')}) · 载重 ${d.maxPayloadKg}kg · 半径 ${d.radiusKm}km
+                </div>
+                <div style="font-size:11.5px;color:${rej ? '#b91c1c' : 'var(--muted)'};margin-top:3px">
+                  ${rej ? '驳回原因：' + escHtml(d.rejectReason || '未达准入要求') : escHtml(d.eligibilityText + ' · ' + d.maintHint)}
+                </div>
+              </div>
+            `;
+          }).join('');
+        } catch (e) {
+          listEl.innerHTML = `<div style="font-size:12px;color:#b91c1c">${escHtml(e.message)}</div>`;
+        }
+      }
+
+      function togglePilotMode(force) {
+        pilotMode = force != null ? !!force : !pilotMode;
+        const tabbar = document.querySelector('.tabbar');
+        const vp = document.querySelector('.viewport');
+        if (vp) vp.scrollTop = 0;
+        if (pilotMode) {
+          $$('.page').forEach((p) => p.classList.toggle('active', p.id === 'page-pilot'));
+          if (tabbar) tabbar.classList.add('is-hidden');
+          $('#roleSwitchBtn').textContent = '⇄ 切换农户端';
+          $('#navTitle').textContent = '云翼农飞 · 飞手端';
+          syncPilotPortSelect();
+          if (state.user) {
+            if (!$('#pfName').value) $('#pfName').value = state.user.name || '';
+            if (!$('#pfPhone').value) $('#pfPhone').value = state.user.phone || '';
+            if (!$('#pilotQueryPhone').value) $('#pilotQueryPhone').value = state.user.phone || '';
+          } else {
+            const savedPhone = localStorage.getItem(PILOT_PHONE_KEY) || '';
+            if (savedPhone && !$('#pfPhone').value) $('#pfPhone').value = savedPhone;
+          }
+          loadPilotDevices();
+        } else {
+          if (tabbar) tabbar.classList.remove('is-hidden');
+          $('#roleSwitchBtn').textContent = '⇄ 切换飞手端';
+          switchTab(state.tab || 'home');
+        }
+      }
+
+      $('#roleSwitchBtn').addEventListener('click', () => togglePilotMode());
+      $('#menuSwitchPilot').addEventListener('click', () => togglePilotMode(true));
+      $('#pilotRefreshBtn')?.addEventListener('click', loadPilotDevices);
+
+      $('#pilotSubmitBtn')?.addEventListener('click', () => requireLogin(async () => {
+        const payload = {
+          pilotName: $('#pfName').value.trim() || state.user?.name || '',
+          pilotPhone: $('#pfPhone').value.trim() || state.user?.phone || '',
+          droneId: $('#pfDroneId').value.trim(),
+          model: $('#pfModel').value,
+          maxPayloadKg: Number($('#pfPayload').value),
+          radiusKm: Number($('#pfRadius').value),
+          homePort: $('#pfHomePort').value || 'P04',
+          airspaceZone: $('#pfAirspace').value.trim(),
+          weeklySlots: $('#pfSlots').value.trim(),
+          serviceTypes: $('#pfServices').value.trim(),
+          batteryCycles: Number($('#pfCycles').value),
+          insuranceExpiry: $('#pfInsurance').value,
+          lastMaint: $('#pfMaint').value,
+        };
+        try {
+          const r = await api('/api/pilot/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          localStorage.setItem(PILOT_PHONE_KEY, payload.pilotPhone);
+          $('#pfDroneId').value = '';
+          toast(`已提交 ${r.droneId}，进入 A 岗待审核队列`);
+          await loadPilotDevices();
+        } catch (e) {
+          toast(e.message || '提交失败');
+        }
+      }));
+
+      // 初始化与定时刷新 + 实时位置推送
+      loadHome().then(() => { if (pilotMode) syncPilotPortSelect(); });
+      loadMe(true).then((u) => { if (u) loadOrders(); });
+      startLiveStream();
+      setInterval(loadOrders, 2500);
+      setInterval(loadHome, 6000);
+      setInterval(() => { if (state.user && (state.tab === 'mine' || state.user.certStatus === 'pending')) loadMe(true); }, 5000);
+      setInterval(() => { if (pilotMode) loadPilotDevices(); }, 3000);
+    </script>
+  </body>
+</html>

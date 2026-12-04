@@ -1,0 +1,52 @@
+<view class="wrap">
+  <view class="tabs">
+    <view class="tab {{filter==='all'?'on':''}}" data-f="all" bindtap="onFilter">全部</view>
+    <view class="tab {{filter==='active'?'on':''}}" data-f="active" bindtap="onFilter">进行中</view>
+    <view class="tab {{filter==='credit'?'on':''}}" data-f="credit" bindtap="onFilter">挂账待结</view>
+    <view class="tab {{filter==='done'?'on':''}}" data-f="done" bindtap="onFilter">已完成</view>
+  </view>
+
+  <view class="list">
+    <view wx:if="{{!loggedIn}}" class="card empty" bindtap="onGoLogin">
+      <view class="empty-t">请先登录账号</view>
+      <view class="empty-s">点击此处登录后查看您的专属作业订单与挂账明细</view>
+    </view>
+    <view wx:elif="{{!list.length}}" class="card empty">
+      <view class="empty-t">暂无相关订单</view>
+      <view class="empty-s">前往首页即可随时预约无人机打药、吊运或撒肥</view>
+    </view>
+
+    <view class="card ocard" wx:for="{{list}}" wx:key="id">
+      <view class="otop">
+        <text class="osvc">{{item.serviceLabel}} #{{item.id}}</text>
+        <text class="obadge {{item.badgeCls}}">{{item.badgeTxt}}</text>
+      </view>
+      <view class="obody">
+        <view wx:if="{{item.serviceType==='lift'}}">航线：{{item.fromName}} → {{item.toName}}</view>
+        <view wx:else>地块：{{item.plotName}}（就近 {{item.toName}}）</view>
+        <view class="ometa">
+          <text wx:if="{{item.serviceType==='lift'}}">吊运 {{item.weightKg}}kg</text>
+          <text wx:else>{{item.acreage || 10}} 亩</text>
+          <text wx:if="{{item.droneId}}"> · 派单机体 {{item.droneId}}</text>
+        </view>
+        <view class="ometa" wx:if="{{item.financeText}}">{{item.financeText}}</view>
+        <view wx:if="{{item.isTrackable}}" class="otrack" data-id="{{item.id}}" bindtap="onTrack">
+          <view>
+            <text wx:if="{{item.distText}}">🛰️ 距终点 <text class="otrack-dist">{{item.distText}}</text><text wx:if="{{item.etaSec}}"> · 约{{item.etaSec}}秒</text></text>
+            <text wx:else>🛰️ 正在等待无人机起飞...</text>
+          </view>
+          <text class="otrack-go">实时位置 ›</text>
+        </view>
+      </view>
+      <view class="ofoot">
+        <text class="oprice">¥{{item.amount}}</text>
+        <view class="obtns">
+          <button wx:if="{{item.canCancel}}" class="sbtn" data-id="{{item.id}}" bindtap="onCancel">取消</button>
+          <button wx:if="{{item.isTrackable}}" class="sbtn pine" data-id="{{item.id}}" bindtap="onTrack">实时追踪</button>
+          <button wx:else class="sbtn pine" data-idx="{{index}}" bindtap="onReorder">再来一单</button>
+          <button wx:if="{{item.canPay}}" class="sbtn amber" data-id="{{item.id}}" bindtap="onPay">{{item.canSettle ? '支付待结账单' : '立即付款'}}</button>
+        </view>
+      </view>
+    </view>
+  </view>
+</view>

@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "note": "演示编排表。duration_sec 全部留空，等逐字稿定稿后填。导演台按段落推进，改流程只改本文件。",
+  "modes": {
+    "manual": "人工按下一段推进（比赛默认）",
+    "auto": "按 duration_sec 自动播放（讲解/录屏用）",
+    "jump": "点击任意段落直接跳转（评委追问时用）"
+  },
+  "segments": [
+    {
+      "id": "s01",
+      "title": "开场 · 四屏同源",
+      "duration_sec": null,
+      "action": "none",
+      "params": {},
+      "cue": "四块屏不是四个系统，是同一份数据的四个切面。",
+      "expect": "四屏右上角时间戳一致（误差 < 2 秒）",
+      "owner": "主讲"
+    },
+    {
+      "id": "s02",
+      "title": "A 岗 · 改一个成本参数",
+      "duration_sec": null,
+      "action": "set_param",
+      "params": { "table": "cost_param", "key": "battery_price", "from": 5700, "to": 4500 },
+      "cue": "我只改一个数，你看它同时变了三处。",
+      "expect": "单次成本、年毛利、回本周期三处联动变化",
+      "owner": "A"
+    },
+    {
+      "id": "s03",
+      "title": "A 岗 · 预测冲上限",
+      "duration_sec": null,
+      "action": "set_param",
+      "params": { "table": "traffic_sample", "key": "online", "value": 5000 },
+      "cue": "直播加人，系统自己算出会超运力。",
+      "expect": "预测单量越过运力上限红线并标红",
+      "owner": "A"
+    },
+    {
+      "id": "s04",
+      "title": "C 岗 · 撮合与派单",
+      "duration_sec": null,
+      "action": "call_api",
+      "params": { "method": "POST", "path": "/api/orders/batch", "count": 5 },
+      "cue": "它给三套方案，并且说得出为什么淘汰另外两套。",
+      "expect": "三套方案 + 打分条 + 淘汰原因 + 本次撮合耗时",
+      "owner": "C"
+    },
+    {
+      "id": "s05",
+      "title": "注入事件 · 临时禁飞区",
+      "duration_sec": null,
+      "action": "inject_event",
+      "params": { "kind": "no_fly_zone", "center": "P05", "radius_m": 300 },
+      "cue": "现在我不动它，看它自己怎么办。",
+      "expect": "航线变红 → 2 秒内重排 → 新 ETA 弹出",
+      "owner": "主讲"
+    },
+    {
+      "id": "s06",
+      "title": "B 岗 · 第一人称与应急",
+      "duration_sec": null,
+      "action": "call_api",
+      "params": { "method": "POST", "path": "/api/drones/D01/cmd", "cmd": "land_here" },
+      "cue": "同一条数据，驾驶舱里和地面上看到的是同一个位置。",
+      "expect": "3D 姿态与遥测条同步，落点与面板一致",
+      "owner": "B"
+    },
+    {
+      "id": "s07",
+      "title": "D 岗 · 回单与结算",
+      "duration_sec": null,
+      "action": "call_api",
+      "params": { "method": "POST", "path": "/api/orders/{id}/settle" },
+      "cue": "这一单的钱，从订单流到账上，没有手工抄一遍。",
+      "expect": "结算单生成，月报数字同步变动",
+      "owner": "D"
+    },
+    {
+      "id": "s08",
+      "title": "收尾 · 回放复盘",
+      "duration_sec": null,
+      "action": "call_api",
+      "params": { "method": "GET", "path": "/api/replay", "window_min": 10 },
+      "cue": "改参数能预演，出了事能复盘——这就是数字孪生。",
+      "expect": "时间轴回放，可定位到任意一单的决策链",
+      "owner": "主讲"
+    }
+  ]
+}

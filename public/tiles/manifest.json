@@ -1,0 +1,12 @@
+{
+  "center": {
+    "lat": 31.558,
+    "lon": 105.965
+  },
+  "zoom": 14,
+  "grid": 9,
+  "x0": 13010,
+  "y0": 6673,
+  "imageryExt": "jpg",
+  "terrainExt": "png"
+}

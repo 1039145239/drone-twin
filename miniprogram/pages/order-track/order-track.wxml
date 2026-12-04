@@ -1,0 +1,57 @@
+<view class="track-page">
+  <map
+    id="droneMap"
+    class="track-map"
+    longitude="{{centerLon}}"
+    latitude="{{centerLat}}"
+    scale="{{mapScale}}"
+    enable-satellite="{{true}}"
+    markers="{{markers}}"
+    polyline="{{polyline}}"
+    include-points="{{includePoints}}"
+    show-location="{{false}}"
+  >
+    <cover-view class="hud-pill" wx:if="{{order}}">
+      <cover-view class="hud-title">{{order.serviceLabel}} #{{order.id}}</cover-view>
+      <cover-view class="hud-dist">{{distBadge}}</cover-view>
+    </cover-view>
+  </map>
+
+  <view class="sheet">
+    <view class="handle"></view>
+    <view class="hero">
+      <view>
+        <view class="stage">{{stageTitle}}</view>
+        <view class="eta">{{etaText}}</view>
+      </view>
+      <view class="dist-box">
+        <view class="dist-num">{{distNum}}</view>
+        <view class="dist-lbl">{{distUnit}}</view>
+      </view>
+    </view>
+
+    <view class="bar">
+      <view class="bar-fill" style="width: {{progressPct}}%;"></view>
+    </view>
+
+    <view class="stats">
+      <view class="stat">
+        <text class="st-l">执飞无人机</text>
+        <text class="st-v">{{droneText}}</text>
+      </view>
+      <view class="stat">
+        <text class="st-l">高度 / 航速</text>
+        <text class="st-v">{{altSpdText}}</text>
+      </view>
+      <view class="stat">
+        <text class="st-l">剩余电量</text>
+        <text class="st-v">{{battText}}</text>
+      </view>
+    </view>
+
+    <view class="route-row">
+      <text class="route-txt">{{routeText}}</text>
+      <button class="recenter-btn" bindtap="onRefreshNow">刷新定位</button>
+    </view>
+  </view>
+</view>

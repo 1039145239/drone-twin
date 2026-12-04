@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>快照查看器 · 彭城坝孪生</title>
+    <style>
+      :root {
+        --bg: #0a121c;
+        --panel: #101c28;
+        --line: #1d3346;
+        --cyan: #25d0ff;
+        --muted: #7f93a6;
+        --text: #dbe7f2;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      body {
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+        font-size: 13px;
+        padding: 24px 28px 60px;
+      }
+      h1 { font-size: 17px; letter-spacing: 0.1em; font-weight: 600; }
+      h1 span { color: var(--cyan); }
+      .sub { color: var(--muted); font-size: 11px; letter-spacing: 0.16em; margin-top: 6px; }
+      .bar { display: flex; gap: 28px; margin: 22px 0 26px; }
+      .stat b { display: block; font-size: 26px; color: var(--cyan); font-variant-numeric: tabular-nums; }
+      .stat span { font-size: 10px; letter-spacing: 0.16em; color: var(--muted); }
+      table { width: 100%; border-collapse: collapse; margin-bottom: 26px; }
+      th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+      th { font-size: 10px; letter-spacing: 0.16em; color: var(--muted); font-weight: 500; }
+      td { font-variant-numeric: tabular-nums; }
+      .s-enroute, .s-returning { color: var(--cyan); }
+      .s-charging { color: #2be08a; }
+      .s-idle { color: #8fa3b6; }
+      .s-takeoff, .s-landing, .s-loading, .s-hovering { color: #ffb020; }
+      .tag { font-size: 10px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 3px; color: var(--muted); }
+      .low { color: #ff6b78; }
+      .hint { color: var(--muted); font-size: 11px; line-height: 1.9; }
+      code { color: #9fd8f2; }
+    </style>
+  </head>
+  <body>
+    <h1>快照查看器 <span>· Pengchengba Twin</span></h1>
+    <div class="sub" id="meta">连接中…</div>
+
+    <div class="bar">
+      <div class="stat"><b id="s-total">-</b><span>机队</span></div>
+      <div class="stat"><b id="s-moving">-</b><span>在飞</span></div>
+      <div class="stat"><b id="s-dispatched">-</b><span>已派单</span></div>
+      <div class="stat"><b id="s-completed">-</b><span>已完成</span></div>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>机体</th><th>状态</th><th>电量</th><th>高度</th><th>航向</th>
+          <th>航段</th><th>任务</th><th>经度</th><th>纬度</th>
+        </tr>
+      </thead>
+      <tbody id="drones"></tbody>
+    </table>
+
+    <h1 style="font-size:14px">订单 <span id="order-count"></span></h1>
+    <table style="margin-top:12px">
+      <thead>
+        <tr><th>订单号</th><th>航段</th><th>重量</th><th>状态</th><th>是否挂起</th></tr>
+      </thead>
+      <tbody id="orders"></tbody>
+    </table>
+
+    <p class="hint">
+      数据来源 <code>GET /api/snapshot</code>，每秒自动刷新。<br />
+      这个页面只读，不参与演示；用来核对“画面上的飞机”和“库里的状态”是否一致。
+    </p>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+
+      function statusCell(s) {
+        return `<td class="s-${s}">${s}</td>`;
+      }
+
+      async function tick() {
+        try {
+          const r = await fetch('/api/admin/debug/snapshot', { cache: 'no-store', credentials: 'include' });
+          if (!r.ok) {
+            const err = await r.json().catch(() => ({}));
+            $('meta').textContent = err.error || `无权访问 (${r.status})`;
+            return;
+          }
+          const snap = await r.json();
+
+          $('meta').textContent =
+            'ts ' + snap.ts + ' · ' + new Date(snap.ts).toLocaleTimeString('zh-CN') + ' · 每 1 s 自动刷新';
+          $('s-total').textContent = snap.count;
+          $('s-moving').textContent = snap.moving;
+          $('s-dispatched').textContent = snap.dispatched;
+          $('s-completed').textContent = snap.completed;
+
+          $('drones').innerHTML = snap.drones
+            .map(
+              (d) => `<tr>
+                <td>${d.id}</td>
+                ${statusCell(d.status)}
+                <td class="${d.battery < 30 ? 'low' : ''}">${d.battery}%</td>
+                <td>${d.alt} m</td>
+                <td>${d.heading}°</td>
+                <td>${d.fromId || '—'} → ${d.toId || '—'}</td>
+                <td>${d.task || '—'}</td>
+                <td>${d.lon.toFixed(6)}</td>
+                <td>${d.lat.toFixed(6)}</td>
+              </tr>`
+            )
+            .join('');
+
+          const orders = snap.orders || [];
+          $('order-count').textContent = '· 最近 ' + orders.length + ' 单';
+          $('orders').innerHTML = orders
+            .map(
+              (o) => `<tr>
+                <td>${o.id}</td>
+                <td>${o.from_port} → ${o.to_port}</td>
+                <td>${o.weight_kg} kg</td>
+                <td class="s-${o.status}">${o.status}</td>
+                <td>${o.hold ? '<span class="tag">挂起</span>' : '—'}</td>
+              </tr>`
+            )
+            .join('');
+        } catch (e) {
+          $('meta').textContent = '接口未响应：' + e.message;
+        }
+      }
+
+      (async function bootstrap() {
+        try {
+          const meRes = await fetch('/api/admin/auth/me', { cache: 'no-store', credentials: 'include' });
+          const me = await meRes.json();
+          if (!me?.authenticated || !me?.user?.isSuper) {
+            $('meta').textContent = !me?.authenticated
+              ? '未登录：请先登录超级管理员账号后再打开实时数据表'
+              : `权限不足：当前账号「${me.user.displayName}」非超级管理员，无权查看全量实时数据表`;
+            return;
+          }
+          tick();
+          setInterval(tick, 1000);
+        } catch (e) {
+          $('meta').textContent = '鉴权检查失败：' + e.message;
+        }
+      })();
+    </script>
+  </body>
+</html>

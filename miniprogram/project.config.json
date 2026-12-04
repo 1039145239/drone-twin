@@ -1,0 +1,16 @@
+{
+  "description": "云翼农飞 · 无人机农业服务微信小程序（农户端）",
+  "packOptions": { "ignore": [] },
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true
+  },
+  "compileType": "miniprogram",
+  "libVersion": "3.4.0",
+  "appid": "touristappid",
+  "projectname": "yunyi-agridrone-farmer",
+  "condition": {}
+}

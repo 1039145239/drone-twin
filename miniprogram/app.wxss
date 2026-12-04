@@ -1,0 +1,19 @@
+page {
+  background-color: #f6f4ee;
+  color: #182321;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
+}
+
+.card {
+  background: #ffffff;
+  border-radius: 24rpx;
+  border: 1rpx solid rgba(11, 59, 54, 0.09);
+  box-shadow: 0 8rpx 24rpx rgba(11, 59, 54, 0.05);
+}
+
+.btn-pine {
+  background: linear-gradient(135deg, #0b3b36 0%, #155c54 100%);
+  color: #ffffff;
+  border-radius: 999rpx;
+  font-weight: 600;
+}

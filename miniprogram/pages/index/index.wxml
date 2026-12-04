@@ -1,0 +1,82 @@
+<view class="wrap">
+  <view class="hero">
+    <view class="loc-row">
+      <view class="loc-pill">📍 {{location}}</view>
+      <view class="role-btn" bindtap="onSwitchPilot">⇄ 切换飞手端</view>
+    </view>
+    <view class="hero-title">指尖叫机 · 田间直达</view>
+    <view class="hero-sub">T100S 大载重农用无人机随叫随飞，接单全程可追</view>
+  </view>
+
+  <view class="card tele-card">
+    <view class="tele-top">
+      <view class="tele-left">
+        <view class="dot"></view>
+        <text class="tele-bold">附近 {{availableDrones}} 架空闲 / 共 {{totalDrones}} 架 T100S</text>
+      </view>
+      <text class="eta-tag">最快 {{etaMin}} 分钟到场</text>
+    </view>
+    <view class="tele-weather" bindtap="onWeatherTap">
+      <view class="w-left">
+        <text class="w-badge">{{weather.badge}}</text>
+        <text class="w-txt">{{weather.tempC}}°C · {{weather.wind}} · 降水{{weather.rainProb}}</text>
+      </view>
+      <text class="w-more">气象窗 ›</text>
+    </view>
+  </view>
+
+  <view class="sec-head">
+    <text class="sec-title">选择无人机服务</text>
+    <text class="sec-tip">透明计价 · 先作业可挂账</text>
+  </view>
+
+  <view class="bento">
+    <view class="svc-hero" data-svc="lift" bindtap="goCreate">
+      <view class="svc-badge">山地转运 · 最大 95kg</view>
+      <view class="svc-h1">无人机吊运</view>
+      <view class="svc-desc">鲜果下山、农资建材上坡，起降点点对点直达</view>
+      <view class="svc-cta">立即叫机吊运 ›</view>
+    </view>
+
+    <view class="svc-grid">
+      <view class="svc-sub spray" data-svc="spray" bindtap="goCreate">
+        <view>
+          <view class="sub-tag">精准雾化防飘</view>
+          <view class="sub-h2">无人机打药</view>
+          <view class="sub-desc">果树 / 水稻 / 大棚</view>
+        </view>
+        <view class="sub-foot">
+          <text class="sub-price">¥14 / 亩起</text>
+          <text class="sub-go">›</text>
+        </view>
+      </view>
+
+      <view class="svc-sub spread" data-svc="spread" bindtap="goCreate">
+        <view>
+          <view class="sub-tag amber">85L 智能匀撒</view>
+          <view class="sub-h2">无人机撒肥</view>
+          <view class="sub-desc">颗粒肥 / 播种追肥</view>
+        </view>
+        <view class="sub-foot">
+          <text class="sub-price">¥11 / 亩起</text>
+          <text class="sub-go">›</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <view class="sec-head">
+    <text class="sec-title">农时快捷方案</text>
+    <text class="sec-tip">一键带入下单参数</text>
+  </view>
+
+  <view class="presets">
+    <view class="card preset-row" wx:for="{{presets}}" wx:key="id" data-idx="{{index}}" bindtap="goPreset">
+      <view>
+        <view class="p-title">{{item.title}}</view>
+        <view class="p-sub">{{item.sub}}</view>
+      </view>
+      <text class="p-btn">下单</text>
+    </view>
+  </view>
+</view>

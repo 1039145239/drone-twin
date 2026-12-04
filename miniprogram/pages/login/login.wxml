@@ -1,0 +1,61 @@
+<view class="wrap">
+  <view class="seg">
+    <view class="seg-item {{mode==='password'?'active':''}}" data-mode="password" bindtap="onModeTap">密码登录</view>
+    <view class="seg-item {{mode==='code'?'active':''}}" data-mode="code" bindtap="onModeTap">验证码登录</view>
+    <view class="seg-item {{mode==='register'?'active':''}}" data-mode="register" bindtap="onModeTap">新用户注册</view>
+  </view>
+
+  <view class="card box">
+    <view class="row">
+      <text class="lbl">手机号 *</text>
+      <input class="inp" type="number" maxlength="11" value="{{phone}}" placeholder="请输入 11 位手机号" bindinput="onInput" data-k="phone" />
+    </view>
+
+    <view class="row" wx:if="{{mode==='register'}}">
+      <text class="lbl">姓名 / 称呼 *</text>
+      <input class="inp" value="{{name}}" placeholder="例如：陈大哥" bindinput="onInput" data-k="name" />
+    </view>
+
+    <view class="row" wx:if="{{mode==='register'}}">
+      <text class="lbl">所属村社 / 示范区</text>
+      <input class="inp" value="{{villageName}}" placeholder="彭城坝社区" bindinput="onInput" data-k="villageName" />
+    </view>
+
+    <view class="row" wx:if="{{mode==='code' || mode==='reset'}}">
+      <text class="lbl">模拟短信验证码 *</text>
+      <view class="code-row">
+        <input class="inp code-inp" maxlength="6" value="{{code}}" placeholder="6 位验证码" bindinput="onInput" data-k="code" />
+        <button class="code-btn" disabled="{{countdown>0}}" bindtap="onSendCode">{{countdown > 0 ? countdown + 's' : '获取验证码'}}</button>
+      </view>
+      <view class="demo-tip" wx:if="{{demoCode}}">演示验证码：{{demoCode}}（5分钟内有效）</view>
+    </view>
+
+    <view class="row" wx:if="{{mode!=='code'}}">
+      <text class="lbl">{{mode==='reset' ? '设置新密码 *' : '登录密码 *'}}</text>
+      <input class="inp" password="true" value="{{password}}" placeholder="请输入 6 位以上密码" bindinput="onInput" data-k="password" />
+    </view>
+
+    <view class="reset-row">
+      <text class="hint">登录后可下单、查单与申报实名挂账</text>
+      <text class="link" bindtap="onToggleReset">{{mode==='reset' ? '返回密码登录' : '忘记密码？'}}</text>
+    </view>
+
+    <button class="btn-pine sub-btn" bindtap="onSubmit" loading="{{submitting}}">
+      {{mode==='reset' ? '确认重置密码' : mode==='register' ? '立即注册并登录' : mode==='code' ? '验证码登录' : '立即登录'}}
+    </button>
+  </view>
+
+  <view class="card box" wx:if="{{demoAccounts.length}}">
+    <view class="demo-head">
+      <text class="demo-title">一键填入数据库演示账号</text>
+      <text class="demo-sub">密码 123456</text>
+    </view>
+    <view class="demo-item" wx:for="{{demoAccounts}}" wx:key="id" data-idx="{{index}}" bindtap="onFillDemo">
+      <view>
+        <view class="d-name">{{item.name}} · {{item.maskedPhone}}</view>
+        <view class="d-meta">{{item.villageName}} · {{item.tag}}</view>
+      </view>
+      <text class="d-go">填入 ›</text>
+    </view>
+  </view>
+</view>

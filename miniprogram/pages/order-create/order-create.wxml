@@ -1,0 +1,76 @@
+<view class="wrap">
+  <view class="seg">
+    <view class="seg-item {{serviceType==='lift'?'active':''}}" data-svc="lift" bindtap="onSvcTap">无人机吊运</view>
+    <view class="seg-item {{serviceType==='spray'?'active':''}}" data-svc="spray" bindtap="onSvcTap">无人机打药</view>
+    <view class="seg-item {{serviceType==='spread'?'active':''}}" data-svc="spread" bindtap="onSvcTap">无人机撒肥</view>
+  </view>
+
+  <view class="card box">
+    <view class="row" wx:if="{{serviceType==='lift'}}">
+      <text class="lbl">起运起降点</text>
+      <picker range="{{ports}}" range-key="name" value="{{fromIdx}}" bindchange="onFromPick">
+        <view class="picker">{{ports[fromIdx] ? ports[fromIdx].name : '请选择'}}</view>
+      </picker>
+    </view>
+    <view class="row">
+      <text class="lbl">{{serviceType==='lift' ? '送达起降点' : '作业村落 / 就近起降点'}}</text>
+      <picker range="{{ports}}" range-key="name" value="{{toIdx}}" bindchange="onToPick">
+        <view class="picker">{{ports[toIdx] ? ports[toIdx].name : '请选择'}}</view>
+      </picker>
+    </view>
+    <view class="row" wx:if="{{serviceType!=='lift'}}">
+      <text class="lbl">地块名称</text>
+      <input class="inp" value="{{plotName}}" placeholder="例如：后山柑橘园 3 号地" bindinput="onPlotInput" />
+    </view>
+  </view>
+
+  <view class="card box">
+    <view class="row" wx:if="{{serviceType==='lift'}}">
+      <text class="lbl">货物重量（kg，最大 95kg）</text>
+      <view class="stepper">
+        <button class="sbtn" data-d="-5" bindtap="onWeightStep">−</button>
+        <text class="sval">{{weightKg}} kg</text>
+        <button class="sbtn" data-d="5" bindtap="onWeightStep">+</button>
+      </view>
+    </view>
+    <view class="row" wx:else>
+      <text class="lbl">作业面积（亩）</text>
+      <view class="stepper">
+        <button class="sbtn" data-d="-2" bindtap="onAcreStep">−</button>
+        <text class="sval">{{acreage}} 亩</text>
+        <button class="sbtn" data-d="2" bindtap="onAcreStep">+</button>
+      </view>
+    </view>
+    <view class="row">
+      <text class="lbl">作物 / 货物说明</text>
+      <input class="inp" value="{{crop}}" placeholder="如：柑橘、水稻、鲜果" bindinput="onCropInput" />
+    </view>
+    <view class="row">
+      <text class="lbl">结算方式</text>
+      <view class="pills">
+        <view class="pill {{payMode==='wechat'?'on':''}}" data-val="wechat" bindtap="onPayPick">模拟在线支付</view>
+        <view class="pill {{payMode==='credit'?'on':''}} {{canCredit?'':'disabled'}}" data-val="credit" bindtap="onPayPick">先干活后结账（挂账）</view>
+      </view>
+      <view class="credit-tip" wx:if="{{!canCredit}}">{{creditTip}}</view>
+    </view>
+    <view class="row">
+      <text class="lbl">优先级</text>
+      <view class="pills">
+        <view class="pill {{priority==='normal'?'on':''}}" data-val="normal" bindtap="onPrioPick">常规派单</view>
+        <view class="pill {{priority==='urgent'?'on':''}}" data-val="urgent" bindtap="onPrioPick">加急优先 (+¥25)</view>
+      </view>
+    </view>
+    <view class="row">
+      <text class="lbl">给飞手留言</text>
+      <input class="inp" value="{{remark}}" placeholder="备注电线、装卸坝子等" bindinput="onRemarkInput" />
+    </view>
+  </view>
+
+  <view class="footer">
+    <view>
+      <text class="price">¥{{estAmount}}</text>
+      <text class="pdesc">{{estDesc}}</text>
+    </view>
+    <button class="btn-pine sub-btn" bindtap="onSubmit" loading="{{submitting}}">确认发布订单</button>
+  </view>
+</view>

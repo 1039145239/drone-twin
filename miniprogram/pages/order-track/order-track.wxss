@@ -1,0 +1,134 @@
+.track-page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: #0e2420;
+}
+.track-map {
+  width: 100%;
+  flex: 1;
+  position: relative;
+}
+.hud-pill {
+  position: absolute;
+  top: 24rpx;
+  left: 24rpx;
+  right: 24rpx;
+  background: rgba(11, 59, 54, 0.9);
+  border-radius: 999rpx;
+  padding: 16rpx 28rpx;
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+.hud-title {
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+.hud-dist {
+  color: #ffd18a;
+  font-size: 24rpx;
+  font-weight: 700;
+}
+.sheet {
+  background: #ffffff;
+  border-radius: 36rpx 36rpx 0 0;
+  padding: 20rpx 32rpx 44rpx;
+  box-shadow: 0 -10rpx 32rpx rgba(11, 59, 54, 0.22);
+}
+.handle {
+  width: 72rpx;
+  height: 8rpx;
+  border-radius: 999rpx;
+  background: #dde4df;
+  margin: 0 auto 20rpx;
+}
+.hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+}
+.stage {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #0b3b36;
+}
+.eta {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #e67e22;
+  margin-top: 6rpx;
+}
+.dist-box {
+  text-align: right;
+}
+.dist-num {
+  font-size: 44rpx;
+  font-weight: 700;
+  color: #0b3b36;
+  line-height: 1.05;
+}
+.dist-lbl {
+  font-size: 22rpx;
+  color: #5f6f6a;
+}
+.bar {
+  height: 12rpx;
+  border-radius: 999rpx;
+  background: #edf2ee;
+  margin: 22rpx 0 18rpx;
+  overflow: hidden;
+}
+.bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #125c53, #e67e22);
+  border-radius: 999rpx;
+}
+.stats {
+  display: flex;
+  gap: 16rpx;
+  background: #f6f4ee;
+  border-radius: 20rpx;
+  padding: 18rpx 20rpx;
+  margin-bottom: 18rpx;
+}
+.stat {
+  flex: 1;
+}
+.st-l {
+  display: block;
+  font-size: 21rpx;
+  color: #5f6f6a;
+}
+.st-v {
+  display: block;
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #182421;
+  margin-top: 4rpx;
+}
+.route-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding-top: 12rpx;
+  border-top: 1rpx dashed #e3ddd1;
+}
+.route-txt {
+  font-size: 24rpx;
+  color: #5f6f6a;
+  flex: 1;
+}
+.recenter-btn {
+  margin: 0;
+  font-size: 23rpx;
+  padding: 0 24rpx;
+  height: 58rpx;
+  line-height: 58rpx;
+  border-radius: 999rpx;
+  background: #0b3b36;
+  color: #ffffff;
+}

@@ -1,0 +1,17 @@
+{
+  "name": "pengchengba",
+  "center": {
+    "lat": 31.472,
+    "lon": 106.01
+  },
+  "imageryZoom": 18,
+  "grid": 32,
+  "x0": 208248,
+  "y0": 106888,
+  "terrainZoom": 15,
+  "terrainGrid": 4,
+  "x0t": 26031,
+  "y0t": 13361,
+  "imageryExt": "jpg",
+  "terrainExt": "png"
+}

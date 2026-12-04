@@ -1,0 +1,4 @@
+@echo off
+chcp 65001 >nul
+title Pengchengba Low-Altitude Twin
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start-all.ps1"

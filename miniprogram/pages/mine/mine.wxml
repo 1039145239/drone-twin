@@ -1,0 +1,97 @@
+<view class="wrap">
+  <view class="hero">
+    <view class="user" bindtap="onHeroTap">
+      <view class="avatar">{{loggedIn ? avatarChar : '登'}}</view>
+      <view>
+        <view class="uname">{{loggedIn ? user.name + '（农户）' : '未登录（点击登录）'}}</view>
+        <view class="uphone">{{loggedIn ? user.maskedPhone + ' · ' + user.villageName : '登录后查看订单、地块与实名挂账'}}</view>
+      </view>
+    </view>
+    <text class="cert {{certClass}}" bindtap="onCertTap">{{certLabel}}</text>
+  </view>
+
+  <view class="card kpi">
+    <view class="kbox"><text class="knum">{{stats.total || 0}}</text><text class="klbl">总订单</text></view>
+    <view class="kbox"><text class="knum">¥{{stats.creditAmount || 0}}</text><text class="klbl">挂账待结</text></view>
+    <view class="kbox"><text class="knum">{{stats.totalAcres || 0}}亩</text><text class="klbl">累计飞防</text></view>
+  </view>
+
+  <view class="card menu">
+    <view class="mrow" bindtap="onGoOrders"><text>我的挂账账单</text><text class="mright">{{stats.creditCount || 0}} 笔 ›</text></view>
+    <view class="mrow" bindtap="onPlotsTap"><text>我的农田地块</text><text class="mright">{{plots.length}} 块常用地 ›</text></view>
+    <view class="mrow" bindtap="onCertTap"><text>实名与挂账认证</text><text class="mright">{{certMenuRight}} ›</text></view>
+    <view class="mrow" bindtap="onProfileTap"><text>个人资料与村社</text><text class="mright">{{loggedIn ? '修改' : '请登录'}} ›</text></view>
+    <view class="mrow" bindtap="onSupport"><text>联系平台调度客服</text><text class="mright">7×24h ›</text></view>
+    <view class="mrow" bindtap="onSwitchPilot"><text>切换到飞手端</text><text class="mright">敬请期待 ›</text></view>
+  </view>
+
+  <view class="card logout-card" wx:if="{{loggedIn}}" bindtap="onLogout">
+    退出当前账号
+  </view>
+
+  <!-- 实名认证申报弹窗 -->
+  <view class="mask" wx:if="{{panel==='cert'}}">
+    <view class="modal">
+      <view class="mhead">
+        <text class="mtitle">实名与挂账资质认证</text>
+        <text class="mclose" bindtap="closePanel">×</text>
+      </view>
+      <view class="minfo">
+        <view>当前状态：{{certLabel}}</view>
+        <view wx:if="{{user.certIdMasked}}">已登记证件：{{user.certRealName}}（{{user.certIdMasked}}）</view>
+        <view class="err" wx:if="{{user.certStatus==='rejected' && user.certRejectReason}}">驳回原因：{{user.certRejectReason}}</view>
+      </view>
+      <block wx:if="{{user.certStatus!=='approved'}}">
+        <input class="inp" value="{{certForm.realName}}" placeholder="真实姓名 *" bindinput="onCertInput" data-k="realName" />
+        <input class="inp" maxlength="18" value="{{certForm.idCard}}" placeholder="18 位身份证号（脱敏保存）*" bindinput="onCertInput" data-k="idCard" />
+        <input class="inp" value="{{certForm.villageName}}" placeholder="所属村社 *" bindinput="onCertInput" data-k="villageName" />
+        <button class="btn-pine mbtn" bindtap="submitCert">提交给后台 A/D 岗审核</button>
+      </block>
+    </view>
+  </view>
+
+  <!-- 个人资料弹窗 -->
+  <view class="mask" wx:if="{{panel==='profile'}}">
+    <view class="modal">
+      <view class="mhead">
+        <text class="mtitle">编辑个人资料</text>
+        <text class="mclose" bindtap="closePanel">×</text>
+      </view>
+      <input class="inp" value="{{profForm.name}}" placeholder="姓名 / 称呼 *" bindinput="onProfInput" data-k="name" />
+      <input class="inp" value="{{profForm.villageName}}" placeholder="所属村社 / 示范区" bindinput="onProfInput" data-k="villageName" />
+      <button class="btn-pine mbtn" bindtap="submitProfile">保存资料</button>
+    </view>
+  </view>
+
+  <!-- 常用农田地块管理弹窗 -->
+  <view class="mask" wx:if="{{panel==='plots'}}">
+    <view class="modal">
+      <view class="mhead">
+        <text class="mtitle">我的常用农田地块</text>
+        <text class="mclose" bindtap="closePanel">×</text>
+      </view>
+      <scroll-view scroll-y class="plist">
+        <view class="pitem" wx:for="{{plots}}" wx:key="id">
+          <view>
+            <view class="pname">{{item.name}}</view>
+            <view class="pmeta">{{item.crop}} · {{item.acreage}} 亩 · 起降点 {{item.port}}</view>
+          </view>
+          <view class="pacts">
+            <text class="pact go" data-idx="{{index}}" bindtap="bookPlot">打药</text>
+            <text class="pact del" data-id="{{item.id}}" bindtap="removePlot">删除</text>
+          </view>
+        </view>
+        <view class="pempty" wx:if="{{!plots.length}}">暂无常用地块，请在下方添加</view>
+      </scroll-view>
+      <view class="pform">
+        <input class="inp" value="{{plotForm.name}}" placeholder="新增地块名称 *" bindinput="onPlotInput" data-k="name" />
+        <view class="prow2">
+          <input class="inp half" value="{{plotForm.portId}}" placeholder="起降点 如 P05" bindinput="onPlotInput" data-k="portId" />
+          <input class="inp half" type="digit" value="{{plotForm.acreage}}" placeholder="亩数" bindinput="onPlotInput" data-k="acreage" />
+        </view>
+        <input class="inp" value="{{plotForm.crop}}" placeholder="主要作物（柑橘/水稻）" bindinput="onPlotInput" data-k="crop" />
+        <button class="btn-pine mbtn" bindtap="submitPlot">添加地块</button>
+      </view>
+    </view>
+  </view>
+</view>
