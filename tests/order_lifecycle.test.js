@@ -1,0 +1,248 @@
+const { describe, it, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { query, pool } = require('../server/db');
+const { calcSettlementDetail, orderQuote, allocateSortieRevenue } = require('../server/order_pricing');
+const { getPortsMap, getBillingOrders, orderFinancialState } = require('../server/order_reporting');
+
+const API_BASE = process.env.API_BASE_URL || 'http://127.0.0.1:5181';
+
+async function apiFetch(path, { method = 'GET', headers = {}, body } = {}) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method,
+    headers: {
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...headers,
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { raw: text };
+  }
+  return { status: res.status, headers: res.headers, data };
+}
+
+async function loginAdmin(username, password) {
+  const res = await apiFetch('/api/admin/auth/login', {
+    method: 'POST',
+    body: { username, password },
+  });
+  assert.equal(res.status, 200);
+  const match = (res.headers.get('set-cookie') || '').match(/dt_admin_sid=([^;]+)/);
+  assert.ok(match);
+  return `dt_admin_sid=${match[1]}`;
+}
+
+async function loginMiniapp(phone, password) {
+  const res = await apiFetch('/api/miniapp/auth/login', {
+    method: 'POST',
+    body: { phone, password },
+  });
+  assert.equal(res.status, 200);
+  return res.data.token;
+}
+
+describe('Order Pricing, Dispatch Scoring & Settlement Lifecycle', () => {
+  const cleanupOrderIds = [];
+  const cleanupAuditTargets = [];
+  const adminCookies = [];
+  const miniappTokens = [];
+
+  after(async () => {
+    for (const orderId of cleanupOrderIds) {
+      await query('DELETE FROM settlement WHERE order_id = ?', [orderId]).catch(() => {});
+      await query('DELETE FROM miniapp_refund WHERE order_id = ?', [orderId]).catch(() => {});
+      await query('DELETE FROM miniapp_payment WHERE order_id = ?', [orderId]).catch(() => {});
+      await query('DELETE FROM dispatch_decision WHERE order_id = ?', [orderId]).catch(() => {});
+      await query('DELETE FROM task WHERE order_id = ?', [orderId]).catch(() => {});
+      await query('DELETE FROM delivery_order WHERE id = ?', [orderId]).catch(() => {});
+    }
+    for (const targetId of cleanupAuditTargets) {
+      await query('DELETE FROM audit_log WHERE target_id = ?', [targetId]).catch(() => {});
+    }
+    await Promise.all(
+      adminCookies.map((c) =>
+        apiFetch('/api/admin/auth/logout', { method: 'POST', headers: { Cookie: c }, body: {} }).catch(() => {})
+      )
+    );
+    await Promise.all(
+      miniappTokens.map((t) =>
+        apiFetch('/api/miniapp/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${t}` },
+          body: {},
+        }).catch(() => {})
+      )
+    );
+    await pool.end();
+  });
+
+  it('computes lift/spray/spread pricing and exact cent-level split allocation', () => {
+    const portMap = new Map([
+      ['P01', { id: 'P01', name: '起点', lon: 106.0, lat: 31.47 }],
+      ['P02', { id: 'P02', name: '终点', lon: 106.0, lat: 31.47 }],
+    ]);
+
+    const lift = calcSettlementDetail(
+      { from_port: 'P01', to_port: 'P02', weight_kg: 15, priority: 'normal', extra: { serviceType: 'lift', km: 5 } },
+      portMap
+    );
+    // 80 + (15-5)*5 + (5-3)*7 = 80 + 50 + 14 = 144
+    assert.equal(lift.total, 144);
+    assert.equal(lift.baseFee, 80);
+    assert.equal(lift.weightFee, 50);
+    assert.equal(lift.distFee, 14);
+
+    const spray = calcSettlementDetail(
+      { from_port: 'P01', to_port: 'P02', weight_kg: 30, priority: 'urgent', extra: { serviceType: 'spray', acreage: 10 } },
+      portMap
+    );
+    // 30 + 10*14 + 25 = 195
+    assert.equal(spray.total, 195);
+
+    const quote = orderQuote({ from_port: 'P01', to_port: 'P02', weight_kg: 80, priority: 'urgent', extra: { serviceType: 'lift', km: 4.13 } }, portMap);
+    const shares = allocateSortieRevenue(quote, [26.67, 26.67, 26.66]);
+    assert.equal(shares.length, 3);
+    const sum = Number(shares.reduce((s, v) => s + v, 0).toFixed(2));
+    assert.equal(sum, quote);
+  });
+
+  it('creates an order via C-role API and returns candidate drone scoring', async () => {
+    const cCookie = await loginAdmin('role_c', 'demo123');
+    adminCookies.push(cCookie);
+
+    const created = await apiFetch('/api/orders/new', {
+      method: 'POST',
+      headers: { Cookie: cCookie },
+      body: {
+        from_port: 'P04',
+        to_port: 'P05',
+        weight_kg: 18,
+        priority: 'normal',
+        serviceType: 'lift',
+        hold: true,
+      },
+    });
+    assert.equal(created.status, 200);
+    assert.ok(created.data.order?.id, 'expected created order id');
+    const orderId = created.data.order.id;
+    cleanupOrderIds.push(orderId);
+
+    const scored = await apiFetch(`/api/orders/score?orderId=${encodeURIComponent(orderId)}`, {
+      headers: { Cookie: cCookie },
+    });
+    assert.equal(scored.status, 200);
+    assert.equal(scored.data.order.id, orderId);
+    assert.ok(Array.isArray(scored.data.candidates) && scored.data.candidates.length > 0);
+  });
+
+  it('completes miniapp order -> wechat payment -> confirm -> cancel & refund flow', async () => {
+    const token = await loginMiniapp('18000006521', '123456');
+    miniappTokens.push(token);
+
+    const createRes = await apiFetch('/api/miniapp/order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: {
+        fromPort: 'P04',
+        toPort: 'P05',
+        serviceType: 'lift',
+        weightKg: 15,
+        payMode: 'wechat',
+        schedule: '明天 10:00-12:00',
+      },
+    });
+    assert.equal(createRes.status, 200);
+    assert.equal(createRes.data.ok, true);
+    const order = createRes.data.order;
+    cleanupOrderIds.push(order.id);
+    cleanupAuditTargets.push(order.id);
+    assert.equal(order.paymentStatus, 'unpaid');
+
+    const payRes = await apiFetch('/api/miniapp/order/pay', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: { orderId: order.id },
+    });
+    assert.equal(payRes.status, 200);
+    assert.ok(payRes.data.paymentId, 'expected paymentId');
+
+    const confirmRes = await apiFetch('/api/miniapp/payment/confirm', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: { paymentId: payRes.data.paymentId },
+    });
+    assert.equal(confirmRes.status, 200);
+    assert.equal(confirmRes.data.ok, true);
+
+    const cancelRes = await apiFetch('/api/miniapp/order/cancel', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: { orderId: order.id },
+    });
+    assert.equal(cancelRes.status, 200);
+    assert.equal(cancelRes.data.ok, true);
+    assert.equal(cancelRes.data.cancelledCount, 1);
+
+    const portMap = await getPortsMap(query);
+    const [billed] = await getBillingOrders(query, portMap, [order.id]);
+    const fin = orderFinancialState(billed);
+    assert.equal(fin.settlementStatus, 'cancelled');
+    assert.equal(fin.refundStatus, 'succeeded');
+    assert.equal(fin.receivedAmount, 0);
+  });
+
+  it('settles a delivered order via D-role /api/settle and updates billing state consistently', async () => {
+    const dCookie = await loginAdmin('role_d', 'demo123');
+    adminCookies.push(dCookie);
+
+    const orderId = 'OTEST' + randomUUID().replaceAll('-', '').slice(0, 12);
+    const taskId = 'TTEST' + randomUUID().replaceAll('-', '').slice(0, 12);
+    cleanupOrderIds.push(orderId);
+    cleanupAuditTargets.push(orderId);
+
+    const now = new Date();
+    const depart = new Date(now.getTime() - 120000);
+    const plannedArrive = new Date(now.getTime() + 60000);
+    await query(
+      `INSERT INTO delivery_order
+       (id, priority, from_port, to_port, weight_kg, status, extra, confirm_status, dispatch_hold, dispatch_mode, created_at)
+       VALUES (?, 'normal', 'P04', 'P05', 25, 'delivered', ?, 'confirmed', 0, 'auto', ?)`,
+      [orderId, JSON.stringify({ source: 'c_manual', serviceType: 'lift', payMode: 'credit' }), depart]
+    );
+    await query(
+      `INSERT INTO task (id, order_id, drone_id, status, planned_depart, planned_arrive, actual_depart, actual_arrive)
+       VALUES (?, ?, 'D01', 'arrived', ?, ?, ?, ?)`,
+      [taskId, orderId, depart, plannedArrive, depart, now]
+    );
+
+    const pendingRes = await apiFetch('/api/settle/pending', { headers: { Cookie: dCookie } });
+    assert.equal(pendingRes.status, 200);
+    assert.ok(pendingRes.data.orders.some((o) => o.id === orderId), 'expected test order in pending settlement list');
+
+    const portMap = await getPortsMap(query);
+    const [beforeBill] = await getBillingOrders(query, portMap, [orderId]);
+    assert.equal(orderFinancialState(beforeBill).settlementStatus, 'pending');
+    assert.ok(beforeBill.quote > 0);
+
+    const settleRes = await apiFetch('/api/settle', {
+      method: 'POST',
+      headers: { Cookie: dCookie },
+      body: { orderId, actor: 'TEST_D' },
+    });
+    assert.equal(settleRes.status, 200);
+    assert.equal(settleRes.data.ok, true);
+    assert.equal(settleRes.data.orderId, orderId);
+    assert.equal(Number(settleRes.data.amount), beforeBill.quote);
+
+    const [afterBill] = await getBillingOrders(query, portMap, [orderId]);
+    const fin = orderFinancialState(afterBill);
+    assert.equal(fin.settlementStatus, 'settled');
+    assert.equal(fin.receivedAmount, beforeBill.quote);
+    assert.equal(fin.outstandingAmount, 0);
+  });
+});

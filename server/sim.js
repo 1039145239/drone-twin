@@ -3272,6 +3272,9 @@ module.exports = {
   resolveConflict,
   redispatch,
   injectAbort,
+  planSafePath,
+  segmentHitsActiveNoFly,
+  pointInActiveNoFly,
 };
 
 
