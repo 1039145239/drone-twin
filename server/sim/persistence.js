@@ -47,18 +47,6 @@ async function setConfirmMode(autoConfirm, defaultDispatchMode) {
 }
 
 async function loadDispatchControl() {
-  const columns = await query('SHOW COLUMNS FROM delivery_order');
-  const existing = new Set(columns.map((row) => row.Field));
-  const definitions = {
-    confirm_status: "ENUM('unconfirmed','confirmed') NULL",
-    dispatch_hold: 'TINYINT(1) NULL',
-    dispatch_mode: "ENUM('auto','confirm_b') NULL",
-  };
-  const missing = Object.entries(definitions)
-    .filter(([name]) => !existing.has(name))
-    .map(([name, definition]) => `ADD COLUMN ${name} ${definition}`);
-  if (missing.length) await query(`ALTER TABLE delivery_order ${missing.join(', ')}`);
-
   const [row] = await query('SELECT value FROM config WHERE `key`=?', [DISPATCH_CONFIG_KEY]);
   const config = typeof row?.value === 'string' ? JSON.parse(row.value) : row?.value;
   if (typeof config?.autoConfirmOrders === 'boolean') state.autoConfirmOrders = config.autoConfirmOrders;
@@ -66,54 +54,6 @@ async function loadDispatchControl() {
 }
 
 // ---------------- 载入 ----------------
-async function ensureProfileTable() {
-  await query(`CREATE TABLE IF NOT EXISTS drone_profile (
-    drone_id VARCHAR(16) PRIMARY KEY,
-    model VARCHAR(32) NOT NULL DEFAULT 'DJI T100S',
-    max_payload_kg DECIMAL(5,1) NOT NULL DEFAULT 50.0,
-    age_years DECIMAL(4,1) NOT NULL DEFAULT 1.2,
-    weekly_slots VARCHAR(48) NOT NULL DEFAULT '周一至周日全天',
-    ops_days INT NOT NULL DEFAULT 128,
-    battery_cycles INT NOT NULL DEFAULT 86,
-    insurance_expiry VARCHAR(16) NOT NULL DEFAULT '2027-06-30',
-    last_maint VARCHAR(16) NOT NULL DEFAULT '2026-11-18',
-    health_score DECIMAL(4,1) NOT NULL DEFAULT 94.5,
-    loss_score DECIMAL(4,1) NOT NULL DEFAULT 8.0,
-    ops_score DECIMAL(4,1) NOT NULL DEFAULT 93.0,
-    review_status VARCHAR(16) NOT NULL DEFAULT 'approved',
-    reject_reason VARCHAR(120) DEFAULT '',
-    airspace_zone VARCHAR(32) NOT NULL DEFAULT '全区适飞走廊',
-    radius_km DECIMAL(4,1) NOT NULL DEFAULT 3.5,
-    unit_cost DECIMAL(6,1) NOT NULL DEFAULT 22.0,
-    service_types VARCHAR(32) NOT NULL DEFAULT 'lift,spray,spread',
-    pilot_name VARCHAR(32) NOT NULL DEFAULT '',
-    pilot_phone VARCHAR(24) NOT NULL DEFAULT '',
-    home_port VARCHAR(16) NOT NULL DEFAULT 'P04',
-    preferred_routes VARCHAR(96) NOT NULL DEFAULT '全区骨干航线',
-    source VARCHAR(24) NOT NULL DEFAULT 'seed'
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
-
-  const cols = await query('SHOW COLUMNS FROM drone_profile');
-  const have = new Set(cols.map((c) => c.Field));
-  const alters = [
-    ['pilot_name', "ALTER TABLE drone_profile ADD COLUMN pilot_name VARCHAR(32) NOT NULL DEFAULT ''"],
-    ['pilot_phone', "ALTER TABLE drone_profile ADD COLUMN pilot_phone VARCHAR(24) NOT NULL DEFAULT ''"],
-    ['home_port', "ALTER TABLE drone_profile ADD COLUMN home_port VARCHAR(16) NOT NULL DEFAULT 'P04'"],
-    ['preferred_routes', "ALTER TABLE drone_profile ADD COLUMN preferred_routes VARCHAR(96) NOT NULL DEFAULT '全区骨干航线'"],
-    ['source', "ALTER TABLE drone_profile ADD COLUMN source VARCHAR(24) NOT NULL DEFAULT 'seed'"],
-  ];
-  for (const [col, sql] of alters) {
-    if (!have.has(col)) {
-      try {
-        await query(sql);
-      } catch (err) {
-        if (err.code !== 'ER_DUP_FIELDNAME') throw err;
-      }
-    }
-  }
-}
-
-let profileInitDone = false;
 let zonesInitDone = false;
 
 const DEFAULT_NOFLY_ZONES = [
@@ -202,14 +142,6 @@ async function refreshDispatchCostModel() {
 }
 
 async function loadStatic() {
-  if (!profileInitDone) {
-    try {
-      await ensureProfileTable();
-      profileInitDone = true;
-    } catch (err) {
-      log.warn({ err }, 'drone profile initialization failed');
-    }
-  }
   await loadZones();
 
   await refreshDispatchCostModel();
@@ -220,7 +152,7 @@ async function loadStatic() {
   }
 
   const profilesAtRead = new Map(state.profiles);
-  const rows = await query('SELECT id,model,status,battery_pct,home_vertiport,total_flights,extra FROM drone');
+  const rows = await query('SELECT id,model,status,battery_pct,home_vertiport,total_flights,current_task_id,extra FROM drone');
   const profRows = await query('SELECT * FROM drone_profile');
   const profById = new Map(profRows.map((x) => [x.drone_id, x]));
   const seen = new Set();
@@ -343,6 +275,7 @@ async function loadStatic() {
       offRoute: false,
       manualHolder: null,
       taskId: null,
+      persistedTaskId: r.current_task_id,
       orderId: null,
       dirty: true,
     });
@@ -455,7 +388,7 @@ async function persist() {
   persisting = true;
   const jobs = [];
   for (const d of state.drones.values()) {
-    if (d._faulting) continue;
+    if (d._faulting || d._assigning) continue;
     const status =
       d.phase === 'idle' ? 'idle' :
       d.phase === 'loading' ? 'loading' :
@@ -1007,12 +940,6 @@ function getLedger() {
 
 async function start() {
   await loadDispatchControl();
-  const [kind] = await query("SHOW COLUMNS FROM event_log LIKE 'kind'");
-  const indexes = await query("SHOW INDEX FROM event_log WHERE Key_name='idx_event_drone_ts'");
-  const migration = [];
-  if (kind.Type.startsWith('enum(')) migration.push('MODIFY COLUMN kind VARCHAR(48) NOT NULL');
-  if (!indexes.length) migration.push('ADD INDEX idx_event_drone_ts (drone_id, ts, id)');
-  if (migration.length) await query(`ALTER TABLE event_log ${migration.join(', ')}`);
   await loadStatic();
   log.info({ ports: state.ports.size, drones: state.drones.size }, 'simulation loaded');
 

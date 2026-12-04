@@ -34,7 +34,8 @@ drone-twin/
 ├── shared/
 │   └── pricing.mjs             # 前后端与小程序共用统一定价与分账规则
 ├── db/
-│   ├── schema_v2.sql           # 核心业务表结构（25 张表与 12 架无人机全量对齐）
+│   ├── migrations/             # 生产与测试共用的版本化 SQL 迁移
+│   ├── schema_v2.sql           # 历史演示重建脚本
 │   ├── seed_v2.sql             # 彭城坝基准点位、12 架无人机、演示账号与规则数据
 │   └── config.sql              # 系统颜色、阈值与展示配置
 ├── server/
@@ -111,15 +112,16 @@ FLUSH PRIVILEGES;
 
 > 注：[server/db.js](file:///c:/npm/drone-twin/server/db.js) 已配置 `allowPublicKeyRetrieval: true`，兼容 MySQL 8 默认的 `caching_sha2_password` 插件。
 
-2. **导入基线表结构与初始点位数据**（在项目根目录执行）：
+2. **初始化或升级数据库**。先安装服务端依赖并设置 `.env` 或 `DB_*` 环境变量，再执行：
 
 ```bash
-mysql -h 127.0.0.1 -P 3306 -u drone -pdrone123 drone_twin < db/schema_v2.sql
-mysql -h 127.0.0.1 -P 3306 -u drone -pdrone123 drone_twin < db/seed_v2.sql
-mysql -h 127.0.0.1 -P 3306 -u drone -pdrone123 drone_twin < db/config.sql
+npm ci --prefix server
+npm run db:migrate
 ```
 
-> 说明：扩展表会由 `server/index.js` 在启动时补齐。本地默认初始化演示账号和设备档案，生产账号初始化规则见下文。
+首次创建演示库时，用 `node scripts/init-test-db.js` 代替 `npm run db:migrate`，一次执行迁移并装载彭城坝点位、机队和配置。脚本仅接受空库。`db/schema_v2.sql` 和 `db/seed_v2.sql` 是含重置语句的历史演示脚本。
+
+应用监听端口前也会执行迁移。迁移按 `db/migrations/` 文件编号执行，`schema_migration` 记录版本和 SHA-256 校验和。升级已有 v2 库时先备份，再执行迁移。新增迁移使用下一个编号，已应用的文件保持原样。每个 `-- migrate:step` 下写一条 SQL，DDL 必须支持从已完成的步骤继续，因为 MySQL DDL 会隐式提交。
 
 ---
 
@@ -315,7 +317,7 @@ docker compose -f compose.redis.yml stop redis
 
 #### 使用空库复现 CI
 
-GitHub Actions 每次运行启动独立的 MySQL 8.0.28，初始化空库后启动 `127.0.0.1:5180`。健康检查通过后运行现有测试。
+GitHub Actions 每次运行启动独立的 MySQL 8.0.28，迁移并初始化空库后启动 `127.0.0.1:5180`，健康检查通过后运行测试。另一个作业会从空卷启动完整 Compose 栈并检查 Nginx 入口和生产演示门禁。
 
 本地复现时，先用 MySQL 管理账号创建新的空测试库，并给测试用户授予该库的权限。在运行初始化、启动服务和测试的终端中使用同一组 `DB_HOST`、`DB_PORT`、`DB_NAME`、`DB_USER`、`DB_PASSWORD`。设置 `NODE_ENV=test`、`SEED_ADMIN_ACCOUNTS=true` 和 `DEMO_MINIAPP_ENABLED=true`，让现有登录测试使用演示账号。初始化脚本拒绝含表或视图的库，每次重新初始化都使用新的空库。
 
@@ -329,6 +331,16 @@ node server/index.js
 ```
 
 服务启动后，在另一个带有相同数据库配置的终端运行 `npm.cmd test`。
+
+#### 使用 Docker Compose 部署
+
+在 `.env.compose.local` 中设置 `MYSQL_ROOT_PASSWORD`、`DB_PASSWORD`、`BOOTSTRAP_ADMIN_USERNAME` 和 `BOOTSTRAP_ADMIN_PASSWORD`。生产账号要求见 5.2 节。然后在仓库根目录运行：
+
+```bash
+docker compose --env-file .env.compose.local up --build --wait
+```
+
+Nginx 默认发布 `127.0.0.1:5180`，可用 `COMPOSE_HTTP_PORT` 更换端口。MySQL 和 Redis 仅在 Compose 网络内可访问，业务数据保存在 `mysql_data` 卷中。生产空库启动后需导入实际起降点、机队及成本配置。若要启动演示栈，使用独立项目和空卷，设置 `COMPOSE_NODE_ENV=development`，首次 `up` 前用 `docker compose --env-file .env.compose.local run --rm --build app node scripts/init-test-db.js` 装载演示数据。
 
 ### 6.2 常见问题
 - **页面提示 `API 未启动` 或请求失败**：检查统一单端口服务 `server/index.js`（`5180`）及 MySQL `3306` 是否在线。

@@ -161,28 +161,7 @@ function formatAdminUser(row) {
   };
 }
 
-async function ensureAdminAuthTables(query) {
-  await query(`CREATE TABLE IF NOT EXISTS admin_user (
-    id VARCHAR(48) PRIMARY KEY,
-    username VARCHAR(32) NOT NULL UNIQUE,
-    display_name VARCHAR(32) NOT NULL,
-    password_hash VARCHAR(255) NOT NULL,
-    permissions JSON NOT NULL,
-    is_super TINYINT(1) NOT NULL DEFAULT 0,
-    status ENUM('active','disabled') NOT NULL DEFAULT 'active',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
-
-  await query(`CREATE TABLE IF NOT EXISTS admin_session (
-    token VARCHAR(96) PRIMARY KEY,
-    user_id VARCHAR(48) NOT NULL,
-    expires_at BIGINT NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_admin_sess_uid (user_id),
-    INDEX idx_admin_sess_exp (expires_at)
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
-
+async function initializeAdminAccounts(query) {
   if (!demoAdminEnabled()) {
     if (process.env.NODE_ENV === 'production' || process.env.BOOTSTRAP_ADMIN_USERNAME || process.env.BOOTSTRAP_ADMIN_PASSWORD) {
       const admins = await query("SELECT id FROM admin_user WHERE is_super=1 AND status='active'");
@@ -497,7 +476,7 @@ async function resetAdminUserPassword(query, body) {
 module.exports = {
   ADMIN_COOKIE_NAME,
   ALL_PERMS,
-  ensureAdminAuthTables,
+  initializeAdminAccounts,
   resolveAdminSession,
   liveAdminSessionTokens,
   requireAdminAuth,

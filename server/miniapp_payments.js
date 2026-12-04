@@ -1,35 +1,10 @@
 const { randomUUID } = require('node:crypto');
-const { transaction } = require('./db');
+const { orderTransaction } = require('./db');
 const { getOrderGroup, summarizeFulfillment } = require('./order_fulfillment');
 const { writeAuditLog } = require('./d_service');
 
 const FARMER = '小程序农户';
 const SIM_REFUND_ACTOR = '系统模拟退款';
-
-async function ensureMiniappPaymentTables(query) {
-  await query(`
-    CREATE TABLE IF NOT EXISTS miniapp_payment (
-      id VARCHAR(40) PRIMARY KEY,
-      order_id VARCHAR(24) NOT NULL UNIQUE,
-      amount DECIMAL(10,2) NOT NULL,
-      status ENUM('pending','succeeded','cancelled') NOT NULL,
-      created_at DATETIME(3) NOT NULL,
-      succeeded_at DATETIME(3) NULL,
-      KEY idx_mp_succeeded (succeeded_at)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-  `);
-  await query(`
-    CREATE TABLE IF NOT EXISTS miniapp_refund (
-      id VARCHAR(40) PRIMARY KEY,
-      order_id VARCHAR(24) NOT NULL UNIQUE,
-      payment_id VARCHAR(40) NULL,
-      amount DECIMAL(10,2) NOT NULL,
-      status ENUM('succeeded') NOT NULL,
-      succeeded_at DATETIME(3) NOT NULL,
-      KEY idx_mr_succeeded (succeeded_at)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-  `);
-}
 
 function paymentError(message, statusCode = 409) {
   return Object.assign(new Error(message), { statusCode });
@@ -67,7 +42,7 @@ function checkPaymentWindow(main, progress) {
 }
 
 async function createMiniappPayment(orderId) {
-  return transaction(async (tx) => {
+  return orderTransaction(async (tx) => {
     const { main, members, progress } = await lockMiniappOrder(tx, orderId);
     checkPaymentWindow(main, progress);
     const [payment] = await tx('SELECT id, amount, status FROM miniapp_payment WHERE order_id=? FOR UPDATE', [main.id]);
@@ -96,7 +71,7 @@ async function createMiniappPayment(orderId) {
 async function confirmMiniappPayment(query, paymentId) {
   const [found] = await query('SELECT order_id FROM miniapp_payment WHERE id=?', [paymentId]);
   if (!found) throw paymentError('支付单不存在', 404);
-  return transaction(async (tx) => {
+  return orderTransaction(async (tx) => {
     const { main, members, progress } = await lockMiniappOrder(tx, found.order_id);
     checkPaymentWindow(main, progress);
     const [payment] = await tx('SELECT id, amount, status FROM miniapp_payment WHERE id=? FOR UPDATE', [paymentId]);
@@ -156,4 +131,4 @@ async function refundCancelledMiniappOrder(tx, members, alreadyCancelled) {
   return { refundId: id, refundStatus: 'succeeded', refundAmount: amount };
 }
 
-module.exports = { ensureMiniappPaymentTables, createMiniappPayment, confirmMiniappPayment, refundCancelledMiniappOrder };
+module.exports = { createMiniappPayment, confirmMiniappPayment, refundCancelledMiniappOrder };

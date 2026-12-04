@@ -1,5 +1,5 @@
 const { randomUUID } = require('node:crypto');
-const { query, transaction } = require('../db');
+const { query, transaction, orderTransaction } = require('../db');
 const { AppError } = require('../lib/errors');
 const { logger } = require('../lib/logger');
 const { invalidateReports } = require('../lib/report_cache');
@@ -219,8 +219,7 @@ async function updatePendingControl(order, changes) {
   }
 }
 
-async function pendingSortieIds(tx, order, confirmAll) {
-  const members = await getOrderGroup(tx, order.id, { lock: true });
+function pendingSortieIds(members, order, confirmAll) {
   if (confirmAll) {
     const progress = summarizeFulfillment(members);
     if (members.length !== progress.sortieCount || progress.cancelledCount) {
@@ -263,8 +262,9 @@ async function releaseOrderHold(orderId, mode, { confirmAll = false } = {}) {
     pendingMembers.forEach(assertPendingOrder);
     for (const member of pendingMembers) member._updatingControl = true;
     try {
-      releasedIds = await transaction(async (tx) => {
-        const ids = await pendingSortieIds(tx, order, confirmAll);
+      releasedIds = await orderTransaction(async (tx) => {
+        const members = await getOrderGroup(tx, order.id, { lock: true });
+        const ids = pendingSortieIds(members, order, confirmAll);
         await writeQueuedSorties(tx, ids, mode);
         return ids;
       });
@@ -280,7 +280,7 @@ async function releaseOrderHold(orderId, mode, { confirmAll = false } = {}) {
   return { ok: true, orderId, status: order.status, mode: order.dispatchMode, queuedCount: releasedIds.length };
 }
 
-async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false } = {}) {
+async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, allowHeld = true } = {}) {
   if (!d) throw new AppError('指定机体不存在', 404);
   if (d.manual || d.phase === 'manual') {
     throw new AppError(`互斥锁保护：${d.id} 正由 B岗人工驾驶中，平台不可抢控`, 409);
@@ -311,17 +311,26 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false } =
   d._assigning = true;
   try {
     await order._insertPromise;
-    await transaction(async (tx) => {
+    await orderTransaction(async (tx) => {
+      const members = await getOrderGroup(tx, order.id, { lock: true });
+      const stored = members.find((member) => member.id === order.id);
+      if (stored?.status !== 'pending' || stored.confirm_status !== 'confirmed'
+        || (!allowHeld && (stored.dispatch_hold || (stored.dispatch_mode && stored.dispatch_mode !== mode)))
+        || Number(stored.weight_kg) !== Number(order.weight_kg)
+        || (stored.extra.splitGroupId ?? null) !== (order.extra?.splitGroupId ?? null)) {
+        throw dispatchConflict('订单状态已变化，当前不可派单');
+      }
       const costModel = await readDispatchCostModel(tx, true);
       const candidates = scoreCandidates(order, { costModel, reservedDroneId: d.id, mode });
       chosen = candidates.find((item) => item.drone === d.id);
       if (!chosen || chosen.reject) throw dispatchConflict(chosen?.reject || '当前机体未通过五约束');
-      if (order.extra?.paymentRequired) {
-        const [payment] = await tx("SELECT id FROM miniapp_payment WHERE order_id=? AND status='succeeded'", [order.id.split('-')[0]]);
+      if (stored.extra.paymentRequired) {
+        const primary = members.find((member) => Number(member.extra.splitIdx) === 1) ?? stored;
+        const [payment] = await tx("SELECT id FROM miniapp_payment WHERE order_id=? AND status='succeeded'", [primary.id]);
         if (!payment) throw dispatchConflict('订单尚未支付，不能派单');
       }
       if (queueGroup && order.extra?.splitGroupId) {
-        const ids = await pendingSortieIds(tx, order, true);
+        const ids = pendingSortieIds(members, order, true);
         queuedIds = ids.filter((id) => id !== order.id);
         await writeQueuedSorties(tx, queuedIds, mode);
       }
@@ -332,6 +341,11 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false } =
         [mode, order.id]
       );
       if (!updated.affectedRows) throw dispatchConflict('订单状态已变化，当前不可派单');
+      // DB compare-and-swap rejects a drone claimed since this simulation last observed it.
+      const claimed = await tx(`UPDATE drone SET status=?, current_task_id=?
+        WHERE id=? AND status <> 'fault' AND (current_task_id IS NULL OR current_task_id=?)`,
+      [mode === 'confirm_b' ? 'idle' : 'loading', taskId, d.id, d.persistedTaskId ?? null]);
+      if (claimed.affectedRows !== 1) throw dispatchConflict('指定机体已有新任务，请刷新后重试');
       const now = Date.now();
       plannedArrival = new Date(now + confirmationMs + flightMs);
       await tx(
@@ -342,7 +356,6 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false } =
         'INSERT INTO dispatch_decision (ts,order_id,task_id,chosen_drone,candidates,elapsed_ms,reason) VALUES (?,?,?,?,?,?,?)',
         [new Date(), order.id, taskId, d.id, JSON.stringify(candidates), Math.max(elapsed, 1), reason]
       );
-      await tx('UPDATE drone SET status=?, current_task_id=? WHERE id=?', [mode === 'confirm_b' ? 'idle' : 'loading', taskId, d.id]);
       const latest = scoreCandidates(order, { costModel, reservedDroneId: d.id, mode }).find((item) => item.drone === d.id);
       if (!latest || latest.reject || order.status !== 'pending') throw dispatchConflict(latest?.reject || '派单期间订单状态变化，请重新校核');
     });
@@ -363,6 +376,7 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false } =
 
   d.stage = approachNeeded ? 'to_pickup' : 'to_dest';
   d.taskId = taskId;
+  d.persistedTaskId = taskId;
   d.orderId = order.id;
   d.fromId = order.from_port;
   d.toId = order.to_port;
@@ -611,7 +625,7 @@ async function tryDispatch() {
     if (!best) continue;
 
     try {
-      await assign(state.drones.get(best.drone), order, elapsed, mode);
+      await assign(state.drones.get(best.drone), order, elapsed, mode, { allowHeld: false });
       await invalidateReports();
       return;
     } catch (e) {
@@ -730,7 +744,7 @@ function markPaymentSucceeded(memberIds, releasedIds) {
 async function cancelOrder(orderId, refundOrder) {
   const order = state.orders.find((o) => o.id === orderId);
   await order?._insertPromise;
-  const { cancelledIds, refund } = await transaction(async (tx) => {
+  const { cancelledIds, refund } = await orderTransaction(async (tx) => {
     const members = await getOrderGroup(tx, orderId, { lock: true });
     if (!members.length) throw Object.assign(new Error('订单不存在'), { statusCode: 404 });
     const progress = summarizeFulfillment(members);

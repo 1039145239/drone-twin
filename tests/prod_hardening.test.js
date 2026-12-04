@@ -7,8 +7,8 @@ const { AppError } = require('../server/lib/errors');
 const { createLogger } = require('../server/lib/logger');
 const { createGateway, parseBody, takeOverResponse } = require('../server/lib/gateway');
 const { escapeCsvCell } = require('../server/d_service');
-const { ensureAdminAuthTables, getDemoAdminAccounts, loginAdminUser, logoutAdminUser, resolveAdminSession } = require('../server/admin_auth');
-const { ensureMiniappUserTables, getDemoAccounts, resolveAuthUser, sendVerificationCode } = require('../server/miniapp_users');
+const { initializeAdminAccounts, getDemoAdminAccounts, loginAdminUser, logoutAdminUser, resolveAdminSession } = require('../server/admin_auth');
+const { initializeMiniappDemoAccounts, getDemoAccounts, resolveAuthUser, sendVerificationCode } = require('../server/miniapp_users');
 const { createStreamHandlers } = require('../server/routes/stream');
 
 async function listen(t, registerRoutes, options) {
@@ -144,12 +144,12 @@ test('production demo gates exclude existing demo sessions and seed only the con
   assert.throws(() => sendVerificationCode(), { code: 'SMS_UNAVAILABLE' });
   assert.equal(await resolveAdminSession(query, { headers: { cookie: 'dt_admin_sid=x' } }), null);
   assert.equal(await resolveAuthUser(query, { headers: { authorization: 'Bearer test-session-012345' } }), null);
-  await assert.rejects(ensureAdminAuthTables(query), { code: 'ADMIN_BOOTSTRAP_REQUIRED' });
-  await ensureMiniappUserTables(query);
+  await assert.rejects(initializeAdminAccounts(query), { code: 'ADMIN_BOOTSTRAP_REQUIRED' });
+  await initializeMiniappDemoAccounts(query);
   assert.equal(queries.some(({ sql }) => sql.includes('INSERT INTO miniapp_user')), false);
   process.env.BOOTSTRAP_ADMIN_USERNAME = 'production-operator';
   process.env.BOOTSTRAP_ADMIN_PASSWORD = 'a-long-test-password';
-  await ensureAdminAuthTables(query);
+  await initializeAdminAccounts(query);
   const inserts = queries.filter(({ sql }) => sql.includes('INSERT INTO admin_user'));
   assert.deepEqual(inserts.map(({ values }) => values[1]), ['production-operator']);
 });

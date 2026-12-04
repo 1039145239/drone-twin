@@ -32,23 +32,33 @@ $Git = Resolve-Exe @(
 
 if (-not $Git) { throw '未找到 git 可执行文件' }
 if (-not $Node) { throw '未找到 node 可执行文件' }
+if (-not $NpmCmd) { throw '未找到 npm.cmd 可执行文件' }
 
+$OriginalPath = $env:Path
+$env:Path = "$(Split-Path -Parent $Node);$OriginalPath"
 Push-Location $Root
 try {
-  Write-Host '[1/3] 拉取最新代码 (git pull --ff-only)...' -ForegroundColor Cyan
+  Write-Host '[1/5] 拉取最新代码 (git pull --ff-only)...' -ForegroundColor Cyan
   & $Git pull --ff-only
+  if ($LASTEXITCODE -ne 0) { throw 'git pull --ff-only 执行失败' }
 
-  if ((Test-Path (Join-Path $Root 'server\package.json')) -and $NpmCmd) {
-    Write-Host '[2/3] 安装服务端依赖 (server)...' -ForegroundColor Cyan
-    & $NpmCmd --prefix (Join-Path $Root 'server') install
-  } else {
-    Write-Host '[2/3] 跳过 npm install（未找到 server\package.json 或 npm.cmd）' -ForegroundColor DarkGray
-  }
+  Write-Host '[2/5] 安装根目录依赖 (npm ci)...' -ForegroundColor Cyan
+  & $NpmCmd ci
+  if ($LASTEXITCODE -ne 0) { throw '根目录 npm ci 执行失败' }
 
-  Write-Host '[3/3] 执行全仓 JS 语法检查 (node --check)...' -ForegroundColor Cyan
-  $checkCode = "const fs=require('node:fs'),cp=require('node:child_process'),p=require('node:path');const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.name==='node_modules'||e.name==='.git'?[]:e.isDirectory()?walk(p.join(d,e.name)):(/\.(js|mjs|cjs)$/.test(e.name)?[p.join(d,e.name)]:[]));const files=walk('.');for(const f of files)cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});console.log('Syntax OK:',files.length,'files');"
-  & $Node -e $checkCode
+  Write-Host '[3/5] 安装服务端依赖 (npm ci --prefix server)...' -ForegroundColor Cyan
+  & $NpmCmd ci --prefix server
+  if ($LASTEXITCODE -ne 0) { throw '服务端 npm ci 执行失败' }
+
+  Write-Host '[4/5] 构建前端产物 (npm run build)...' -ForegroundColor Cyan
+  & $NpmCmd run build
+  if ($LASTEXITCODE -ne 0) { throw 'npm run build 执行失败' }
+
+  Write-Host '[5/5] 执行语法及类型检查 (npm run check)...' -ForegroundColor Cyan
+  & $NpmCmd run check
+  if ($LASTEXITCODE -ne 0) { throw 'npm run check 执行失败' }
   Write-Host '更新与检查完成。' -ForegroundColor Green
 } finally {
   Pop-Location
+  $env:Path = $OriginalPath
 }

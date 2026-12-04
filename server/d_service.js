@@ -1,84 +1,18 @@
 const { randomUUID } = require('node:crypto');
 const { calcCostModel } = require('./analytics');
-const { transaction } = require('./db');
+const { orderTransaction } = require('./db');
 const { logger } = require('./lib/logger');
 const { AppError } = require('./lib/errors');
-const { getOrderGroup, summarizeFulfillment } = require('./order_fulfillment');
+const { getOrderGroup, lockOrderGroups, summarizeFulfillment } = require('./order_fulfillment');
 const {
   businessTime, dayKey, shiftDay, formatBusinessTime, getPortsMap, getBillingOrders, summarizeOrderPeriod, summarizeOrderMonth,
 } = require('./order_reporting');
-
-let auditTableEnsured = false;
 
 const log = logger.child({ module: 'operations' });
 
 function unavailableRows(err) {
   log.warn({ err }, 'optional operations query failed');
   return [];
-}
-
-async function ensureAuditTable(query) {
-  if (auditTableEnsured) return;
-  await query(`
-    CREATE TABLE IF NOT EXISTS audit_log (
-      id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-      ts DATETIME(3) NOT NULL,
-      actor VARCHAR(32) NOT NULL DEFAULT '系统',
-      action_type VARCHAR(48) NOT NULL,
-      target_id VARCHAR(64) NULL,
-      summary VARCHAR(255) NOT NULL,
-      batch_id VARCHAR(64) NULL,
-      meta JSON NULL,
-      KEY idx_al_ts (ts),
-      KEY idx_al_action (action_type)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-  `);
-  auditTableEnsured = true;
-}
-
-async function ensureSettlementMetadata(query) {
-  await query(`
-    CREATE TABLE IF NOT EXISTS settlement (
-      id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-      ts DATETIME(3) NOT NULL,
-      order_id VARCHAR(24) NOT NULL,
-      weight_kg DECIMAL(6,2) NOT NULL,
-      distance_km DECIMAL(6,2) NOT NULL,
-      amount DECIMAL(10,2) NOT NULL,
-      status ENUM('pending','settled') DEFAULT 'settled',
-      actor VARCHAR(32) NULL,
-      batch_id VARCHAR(64) NULL,
-      UNIQUE KEY uk_order (order_id),
-      KEY idx_ts (ts)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-  `);
-  const columns = new Set((await query('SHOW COLUMNS FROM settlement')).map((row) => row.Field));
-  const missing = [
-    ['actor', 'VARCHAR(32) NULL'],
-    ['batch_id', 'VARCHAR(64) NULL'],
-  ].filter(([name]) => !columns.has(name));
-  if (missing.length) await query(`ALTER TABLE settlement ${missing.map(([name, type]) => `ADD COLUMN ${name} ${type}`).join(', ')}`);
-
-  // 历史流水只补取订单、时间可唯一对应的原审计。原审计缺项仍保留为空。
-  await query(`
-    UPDATE settlement s
-    JOIN (
-      SELECT receipt.id, MAX(a.actor) AS actor, MAX(a.batch_id) AS batch_id
-      FROM settlement receipt
-      JOIN audit_log a ON a.ts BETWEEN receipt.ts - INTERVAL 1 MINUTE AND receipt.ts + INTERVAL 1 MINUTE
-        AND a.action_type IN ('settle_single','settle_batch')
-        AND ((a.action_type = 'settle_single' AND a.target_id = receipt.order_id)
-          OR JSON_CONTAINS(a.meta, JSON_QUOTE(receipt.order_id), '$.orderIds'))
-        AND (a.action_type = 'settle_batch' OR a.meta->>'$.totalAmount' IS NULL
-          OR CAST(a.meta->>'$.totalAmount' AS DECIMAL(10,2)) = receipt.amount)
-      WHERE receipt.status = 'settled'
-        AND (receipt.actor IS NULL OR receipt.batch_id IS NULL)
-      GROUP BY receipt.id
-      HAVING COUNT(*) = 1
-    ) linked ON linked.id = s.id
-    SET s.actor = COALESCE(s.actor, linked.actor), s.batch_id = COALESCE(s.batch_id, linked.batch_id)
-    WHERE (s.actor IS NULL OR s.actor = linked.actor) AND (s.batch_id IS NULL OR s.batch_id = linked.batch_id)
-  `);
 }
 
 function settlementText(value, fallback, maxLength, label) {
@@ -95,7 +29,6 @@ function newSettlementBatchId() {
 
 async function writeAuditLog({ query, actor = '系统', actionType, targetId = null, summary, batchId = null, meta = null, required = false }) {
   try {
-    await ensureAuditTable(query);
     await query(
       'INSERT INTO audit_log (ts, actor, action_type, target_id, summary, batch_id, meta) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [new Date(), String(actor || '系统').slice(0, 32), String(actionType).slice(0, 48), targetId ? String(targetId).slice(0, 64) : null, String(summary || '').slice(0, 255), batchId ? String(batchId).slice(0, 64) : null, meta ? JSON.stringify(meta) : null]
@@ -162,7 +95,6 @@ async function getOrderReport(query) {
 }
 
 async function getD1Overview({ query, simState }) {
-  await ensureAuditTable(query);
   const [pRow] = await query('SELECT * FROM cost_param ORDER BY id LIMIT 1');
   const costModel = calcCostModel(pRow);
   const portMap = await getPortsMap(query);
@@ -341,7 +273,6 @@ async function getD1Overview({ query, simState }) {
 }
 
 async function getD2Workbench({ query, filter = 'all' }) {
-  await ensureAuditTable(query);
   const portMap = await getPortsMap(query);
   const todayStr = dayKey(new Date());
 
@@ -450,26 +381,16 @@ async function getD2Workbench({ query, filter = 'all' }) {
   };
 }
 
-async function lockBillingOrders(query, orderIds) {
-  // 小程序与 D 岗均先锁主单，避免同时付款与核销同一笔费用。
-  const ids = [...new Set(orderIds.flatMap((id) => [id.split('-')[0], id]))];
-  const placeholders = ids.map(() => '?').join(',');
-  await query(`SELECT id FROM delivery_order WHERE id IN (${placeholders}) ORDER BY id FOR UPDATE`, ids);
-}
-
 async function settleOrdersBatch({ query, orderIds = [], actor = 'D岗财务', batchId = null }) {
   const cleanIds = [...new Set((Array.isArray(orderIds) ? orderIds : [orderIds]).map((x) => String(x || '').trim()).filter(Boolean))];
   if (!cleanIds.length) throw new AppError('请选择至少一笔待结算订单');
   const operator = settlementText(actor, 'D岗财务', 32, '操作人');
   const batch = settlementText(batchId, null, 64, '批次号') || newSettlementBatchId();
 
-  await ensureAuditTable(query);
   const portMap = await getPortsMap(query);
-  const groups = await getBillingOrders(query, portMap, cleanIds);
-  if (!groups.length) throw new AppError('未找到对应订单', 404);
-  const memberIds = groups.flatMap((order) => order.members.map((member) => member.id));
-  return transaction(async (tx) => {
-    await lockBillingOrders(tx, memberIds);
+  return orderTransaction(async (tx) => {
+    const members = new Set(await lockOrderGroups(tx, cleanIds));
+    if (cleanIds.some((id) => !members.has(id))) throw new AppError('未找到对应订单', 404);
     const orders = await getBillingOrders(tx, portMap, cleanIds);
     return writeSettlementBatch({ query: tx, orders, actor: operator, batchId: batch });
   });
@@ -524,7 +445,6 @@ async function writeSettlementBatch({ query, orders, actor, batchId }) {
 }
 
 async function getD3Reconcile({ query, simState }) {
-  await ensureAuditTable(query);
   const [pRow] = await query('SELECT * FROM cost_param ORDER BY id LIMIT 1');
   const costModel = calcCostModel(pRow);
   const portMap = await getPortsMap(query);
@@ -709,8 +629,6 @@ async function queryExportReport({ query, type = 'daily', from = '', to = '' }) 
 }
 
 module.exports = {
-  ensureAuditTable,
-  ensureSettlementMetadata,
   writeAuditLog,
   getD1Overview,
   getD2Workbench,

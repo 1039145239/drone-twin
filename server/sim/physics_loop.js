@@ -394,7 +394,8 @@ function step(d, dt) {
         }
         if (d.taskId) {
           query('UPDATE task SET status=? WHERE id=?', ['done', d.taskId]).catch(reportStateWriteFailure);
-          query('UPDATE drone SET total_flights = total_flights + 1, current_task_id = NULL WHERE id=?', [d.id]).catch(reportStateWriteFailure);
+          query('UPDATE drone SET total_flights = total_flights + 1, current_task_id = NULL WHERE id=? AND current_task_id=?',
+            [d.id, d.taskId]).catch(reportStateWriteFailure);
           const prof = state.profiles.get(d.id);
           if (prof) {
             prof.totalFlights = (prof.totalFlights || 0) + 1;
@@ -739,8 +740,8 @@ async function droneCommand(droneId, cmd, opts = {}) {
         o.assignedDrone = null;
         o.reason = '返航撤单·重新排队';
         query(
-          'UPDATE delivery_order SET status=?, dispatch_hold=0 WHERE id=? AND status <> ?',
-          ['pending', orphanedId, 'delivered']
+          "UPDATE delivery_order SET status='pending', dispatch_hold=0 WHERE id=? AND status IN ('assigned','in_flight')",
+          [orphanedId]
         ).catch(reportStateWriteFailure);
       }
     }
@@ -799,8 +800,8 @@ async function droneCommand(droneId, cmd, opts = {}) {
         o.assignedDrone = null;
         o.reason = '急停迫降·重新排队';
         query(
-          'UPDATE delivery_order SET status=?, dispatch_hold=0 WHERE id=? AND status <> ?',
-          ['pending', orphanedId, 'delivered']
+          "UPDATE delivery_order SET status='pending', dispatch_hold=0 WHERE id=? AND status IN ('assigned','in_flight')",
+          [orphanedId]
         ).catch(reportStateWriteFailure);
       }
     }
@@ -899,8 +900,8 @@ async function injectFault(droneId) {
       o.assignedDrone = null;
       o.reason = '原机故障·自动补派中';
       query(
-        'UPDATE delivery_order SET status=?, dispatch_hold=1 WHERE id=? AND status <> ?',
-        ['pending', orphanedId, 'delivered']
+        "UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('assigned','in_flight')",
+        [orphanedId]
       ).catch(reportStateWriteFailure);
       const recovery = delay(2200).then(async () => {
         try {
@@ -931,8 +932,8 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
         o.hold = o.confirmStatus !== 'confirmed';
         o.reason = null;
         await query(
-          'UPDATE delivery_order SET status=?, dispatch_hold=? WHERE id=? AND status <> ?',
-          ['pending', Number(o.hold), o.id, 'delivered']
+          "UPDATE delivery_order SET dispatch_hold=? WHERE id=? AND status='pending'",
+          [Number(o.hold), o.id]
         ).catch(reportStateWriteFailure);
       }
     }
@@ -970,16 +971,16 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
         o.landBatch = '班线01 · 立即转运';
         liftAffected.push(o.id);
         await query(
-          'UPDATE delivery_order SET status=? WHERE id=? AND status <> ?',
-          ['cancelled', o.id, 'delivered']
+          "UPDATE delivery_order SET status='cancelled' WHERE id=? AND status IN ('pending','assigned','in_flight')",
+          [o.id]
         ).catch(reportStateWriteFailure);
       } else {
         o.status = 'weather_postponed';
         o.reason = '气象顺延·待复飞改期';
         agriAffected.push(o.id);
         await query(
-          'UPDATE delivery_order SET status=?, dispatch_hold=1 WHERE id=? AND status <> ?',
-          ['pending', o.id, 'delivered']
+          "UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('pending','assigned','in_flight')",
+          [o.id]
         ).catch(reportStateWriteFailure);
       }
       o.hold = true;

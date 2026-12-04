@@ -6,13 +6,12 @@ const environment = readEnv();
 const { pool, query, testConnection, drainDatabase } = require('./db');
 const { logger } = require('./lib/logger');
 const { createGateway, parseBody, takeOverResponse } = require('./lib/gateway');
+const { migrateDatabase } = require('./lib/migrations');
 const { startRedis, closeRedis } = require('./lib/redis');
 const { invalidateReports } = require('./lib/report_cache');
 const sim = require('./sim');
-const { ensureAuditTable, ensureSettlementMetadata } = require('./d_service');
-const { ensureMiniappPaymentTables } = require('./miniapp_payments');
-const { ensureMiniappUserTables, requireAuthUser, resolveAuthUser, liveMiniappSessionTokens } = require('./miniapp_users');
-const { ensureAdminAuthTables, liveAdminSessionTokens } = require('./admin_auth');
+const { initializeMiniappDemoAccounts, requireAuthUser, resolveAuthUser, liveMiniappSessionTokens } = require('./miniapp_users');
+const { initializeAdminAccounts, liveAdminSessionTokens } = require('./admin_auth');
 const { GET_ADMIN_PERMS, POST_ADMIN_PERMS, enforceAdminRoutePerm, requireAdminAuth } = require('./middleware/auth');
 const { createStreamHandlers } = require('./routes/stream');
 const authRoutes = require('./routes/auth');
@@ -141,11 +140,10 @@ async function start() {
   const v = await testConnection();
   log.info({ mysqlVersion: v.v }, 'MySQL connected');
 
-  await ensureAuditTable(query);
-  await ensureSettlementMetadata(query);
-  await ensureMiniappPaymentTables(query);
-  await ensureMiniappUserTables(query);
-  await ensureAdminAuthTables(query);
+  await migrateDatabase(pool, { onApplied: (migration) => log.info({ migration }, 'database migration applied') });
+  if (shuttingDown) return;
+  await initializeMiniappDemoAccounts(query);
+  await initializeAdminAccounts(query);
   if (shuttingDown) return;
   stopSimulation = await sim.start();
   if (shuttingDown) return stopSimulation();
@@ -160,7 +158,7 @@ async function start() {
 }
 
 function fatal(message, err) {
-  log.fatal({ err }, message);
+  log.fatal({ err, migration: err?.migration }, message);
   process.exit(1);
 }
 

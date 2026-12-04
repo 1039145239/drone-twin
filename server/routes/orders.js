@@ -161,16 +161,6 @@ const getRoutes = {
 const postRoutes = {
   // 成本参数写回数据库，并留一条修改历史（改了什么、旧值→新值、什么时候）
   '/api/cost/param': async (body) => {
-    await query(`CREATE TABLE IF NOT EXISTS cost_param_history (
-      id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-      ts DATETIME(3) NOT NULL,
-      field VARCHAR(32) NOT NULL,
-      old_value DECIMAL(12,2) NULL,
-      new_value DECIMAL(12,2) NULL,
-      actor VARCHAR(32) DEFAULT 'A',
-      KEY idx_cph_ts (ts)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
-
     const rows = await query('SELECT * FROM cost_param ORDER BY id LIMIT 1');
     const old = rows[0];
     if (!old) throw new Error('cost_param 为空');

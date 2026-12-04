@@ -1,10 +1,13 @@
 const { readFile } = require('node:fs/promises');
 const { resolve } = require('node:path');
 const mysql = require(require.resolve('mysql2/promise', { paths: [resolve(__dirname, '../server')] }));
+const { applyMigrations } = require('../server/lib/migrations');
+const { loadDotEnvFallback } = require('../server/lib/env');
 
-const fixtures = ['schema_v2.sql', 'seed_v2.sql', 'config.sql'];
+const fixtures = ['seed_v2.sql', 'config.sql'];
 
 async function initializeTestDatabase() {
+  loadDotEnvFallback();
   const { DB_HOST = '127.0.0.1', DB_PORT = '3306', DB_NAME, DB_USER, DB_PASSWORD } = process.env;
   if (!DB_NAME || !DB_USER || DB_PASSWORD === undefined) {
     throw new Error('Set DB_NAME, DB_USER and DB_PASSWORD for an existing empty test database.');
@@ -32,11 +35,12 @@ async function initializeTestDatabase() {
       throw new Error('The selected test database already contains tables or views. Select a new empty database.');
     }
 
+    await applyMigrations(connection, { onApplied: (filename) => console.log(`Applied ${filename}`) });
     for (const fixture of fixtures) {
       const sql = await readFile(resolve(__dirname, '../db', fixture), 'utf8');
       // Import into the database selected by the connection and omit the demo reset statements.
       const statements = sql.replace(
-        /^(?:CREATE DATABASE IF NOT EXISTS drone_twin[^;\r\n]*|USE drone_twin|DROP TABLE IF EXISTS \w+|DELETE FROM \w+);[ \t]*\r?$/gim,
+        /^(?:USE drone_twin|DELETE FROM \w+);[ \t]*\r?$/gim,
         ''
       );
       try {

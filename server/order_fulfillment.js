@@ -1,3 +1,5 @@
+const { AppError } = require('./lib/errors');
+
 function parseOrderExtra(raw) {
   if (!raw) return {};
   if (typeof raw === 'object') return raw;
@@ -12,20 +14,37 @@ const orderGroupKeySql = `CASE
   ELSE CONCAT('split:', o.extra->>'$.splitGroupId', ':', o.from_port, ':', o.to_port)
 END`;
 
-async function getOrderGroup(query, orderId, { lock = false } = {}) {
-  if (lock) {
-    const ids = [...new Set([orderId.split('-')[0], orderId])];
-    await query(`SELECT id FROM delivery_order WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY id FOR UPDATE`, ids);
-  }
-  const ids = await query(`
+async function findGroupIds(query, orderIds) {
+  const rows = await query(`
     SELECT o.id FROM delivery_order o
-    WHERE ${orderGroupKeySql} = (SELECT ${orderGroupKeySql} FROM delivery_order o WHERE o.id=?)`, [orderId]);
+    WHERE ${orderGroupKeySql} IN (
+      SELECT ${orderGroupKeySql} FROM delivery_order o WHERE o.id IN (${orderIds.map(() => '?').join(',')})
+    )`, orderIds);
+  return rows.map(({ id }) => id);
+}
+
+// Use orderTransaction (READ COMMITTED). Split creation locks the primary order.
+async function lockOrderGroups(tx, requestedIds) {
+  const members = new Set(await findGroupIds(tx, requestedIds));
+  const targets = [...new Set([...members, ...requestedIds].flatMap((id) => [id.split('-')[0], id]))];
+  const rows = await tx(`SELECT id FROM delivery_order FORCE INDEX (PRIMARY)
+    WHERE id IN (${targets.map(() => '?').join(',')}) ORDER BY id FOR UPDATE`, targets);
+  const locked = new Set(rows.map(({ id }) => id));
+  const current = await findGroupIds(tx, requestedIds);
+  if (current.length !== members.size || current.some((id) => !locked.has(id) || !members.has(id))) {
+    throw new AppError('订单架次已变化，请刷新后重试', 409);
+  }
+  return current;
+}
+
+async function getOrderGroup(query, orderId, { lock = false } = {}) {
+  const ids = await (lock ? lockOrderGroups(query, [orderId]) : findGroupIds(query, [orderId]));
   if (!ids.length) return [];
   const rows = await query(`
     SELECT o.id, o.from_port, o.to_port, o.weight_kg, o.status, o.extra, o.confirm_status, o.dispatch_hold, o.dispatch_mode
     FROM delivery_order o
     WHERE o.id IN (${ids.map(() => '?').join(',')})
-    ORDER BY o.id${lock ? ' FOR UPDATE' : ''}`, ids.map((row) => row.id));
+    ORDER BY o.id`, ids);
   return rows.map((row) => ({ ...row, extra: parseOrderExtra(row.extra) }));
 }
 
@@ -64,4 +83,4 @@ function deliveryDueAt(order, plannedArrival) {
   return Number.isFinite(time) ? time : null;
 }
 
-module.exports = { parseOrderExtra, orderGroupKeySql, getOrderGroup, summarizeFulfillment, groupOrderRows, deliveryDueAt };
+module.exports = { parseOrderExtra, orderGroupKeySql, lockOrderGroups, getOrderGroup, summarizeFulfillment, groupOrderRows, deliveryDueAt };

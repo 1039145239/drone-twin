@@ -29,9 +29,10 @@ async function query(sql, params = []) {
   return trackOperation(pool.execute(sql, params).then(([rows]) => rows));
 }
 
-async function runTransaction(run) {
+async function runTransaction(run, readCommitted) {
   const connection = await pool.getConnection();
   try {
+    if (readCommitted) await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     await connection.beginTransaction();
     const result = await run(async (sql, params = []) => {
       const [rows] = await connection.execute(sql, params);
@@ -51,6 +52,11 @@ function transaction(run) {
   return trackOperation(runTransaction(run));
 }
 
+// Read group membership before and after row locking without reusing a stale snapshot.
+function orderTransaction(run) {
+  return trackOperation(runTransaction(run, true));
+}
+
 async function drainDatabase() {
   while (pendingOperations.size) await Promise.allSettled(pendingOperations);
 }
@@ -60,4 +66,4 @@ async function testConnection() {
   return rows[0];
 }
 
-module.exports = { pool, query, testConnection, transaction, drainDatabase };
+module.exports = { pool, query, testConnection, transaction, orderTransaction, drainDatabase };

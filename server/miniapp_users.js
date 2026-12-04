@@ -150,56 +150,7 @@ function plotDto(row) {
   };
 }
 
-async function ensureMiniappUserTables(query) {
-  await query(`
-    CREATE TABLE IF NOT EXISTS miniapp_user (
-      id VARCHAR(36) PRIMARY KEY,
-      phone VARCHAR(20) NOT NULL UNIQUE,
-      password_hash VARCHAR(200) NOT NULL,
-      name VARCHAR(32) NOT NULL,
-      village_name VARCHAR(64) NOT NULL DEFAULT '彭城坝社区',
-      role ENUM('farmer','pilot','both') NOT NULL DEFAULT 'farmer',
-      cert_status ENUM('unverified','pending','approved','rejected') NOT NULL DEFAULT 'unverified',
-      cert_real_name VARCHAR(32) NULL,
-      cert_id_masked VARCHAR(32) NULL,
-      cert_reject_reason VARCHAR(255) NULL,
-      cert_submitted_at DATETIME(3) NULL,
-      cert_reviewed_by VARCHAR(32) NULL,
-      cert_reviewed_at DATETIME(3) NULL,
-      wx_openid VARCHAR(64) NULL UNIQUE,
-      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-      updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-      KEY idx_mu_cert (cert_status, cert_submitted_at)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-  `);
-
-  await query(`
-    CREATE TABLE IF NOT EXISTS miniapp_session (
-      token VARCHAR(80) PRIMARY KEY,
-      user_id VARCHAR(36) NOT NULL,
-      created_at DATETIME(3) NOT NULL,
-      expires_at DATETIME(3) NOT NULL,
-      KEY idx_ms_user (user_id),
-      KEY idx_ms_expires (expires_at)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-  `);
-
-  await query(`
-    CREATE TABLE IF NOT EXISTS farmer_plot (
-      id VARCHAR(36) PRIMARY KEY,
-      user_id VARCHAR(36) NOT NULL,
-      name VARCHAR(64) NOT NULL,
-      port_id VARCHAR(16) NOT NULL DEFAULT 'P05',
-      crop VARCHAR(32) NOT NULL DEFAULT '柑橘',
-      acreage DECIMAL(6,1) NOT NULL DEFAULT 10.0,
-      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-      updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-      KEY idx_fp_user (user_id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-  `);
-
-  await query('ALTER TABLE miniapp_user MODIFY COLUMN password_hash VARCHAR(200) NOT NULL');
-
+async function initializeMiniappDemoAccounts(query) {
   if (!demoMiniappEnabled()) return;
   const now = new Date();
   for (const demo of DEMO_USERS) {
@@ -609,7 +560,7 @@ async function assertPaymentOwner(query, paymentId, userRow) {
 }
 
 module.exports = {
-  ensureMiniappUserTables,
+  initializeMiniappDemoAccounts,
   resolveAuthUser,
   liveMiniappSessionTokens,
   requireAuthUser,
