@@ -2,10 +2,7 @@
   if (window.DroneStreamBus) return;
 
   function apiOriginUrl(path) {
-    const isLocal5180 =
-      location.port === '5180' &&
-      (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
-    return isLocal5180 ? `${location.protocol}//${location.hostname}:5181${path}` : path;
+    return path;
   }
 
   const listeners = new Set();

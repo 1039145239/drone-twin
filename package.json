@@ -4,9 +4,10 @@
   "private": true,
   "description": "无人机低空物流数字孪生系统（彭城坝）",
   "scripts": {
+    "start": "node server/index.js",
     "start:api": "node server/index.js",
-    "start:web": "node server.js",
-    "test": "node --test tests/*.test.js",
+    "start:web": "node server/index.js",
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
     "check": "node -e \"const fs=require('node:fs'),cp=require('node:child_process'),p=require('node:path');const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.name==='node_modules'||e.name==='.git'?[]:e.isDirectory()?walk(p.join(d,e.name)):(/\\.(js|mjs|cjs)$/.test(e.name)?[p.join(d,e.name)]:[]));const files=walk('.');for(const f of files)cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});console.log('Syntax OK:',files.length,'files');\""
   }
 }

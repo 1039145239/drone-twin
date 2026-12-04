@@ -1,4 +1,6 @@
 ﻿const http = require('node:http');
+const fs = require('node:fs');
+const nodePath = require('node:path');
 const { query, testConnection } = require('./db');
 const sim = require('./sim');
 const { orderGroupKeySql, summarizeFulfillment } = require('./order_fulfillment');
@@ -90,7 +92,65 @@ async function handleExportRequest(url, res, defaultType = 'daily') {
   res.end(csv);
 }
 
-const PORT = Number(process.env.API_PORT || 5181);
+const ROOT = nodePath.resolve(__dirname, '..');
+const PORT = Number(process.env.PORT || process.env.WEB_PORT || 5180);
+
+const STATIC_MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.hdr': 'application/octet-stream',
+  '.woff2': 'font/woff2',
+};
+
+function sendText(res, code, body, type = 'text/plain; charset=utf-8') {
+  res.writeHead(code, {
+    'Content-Type': type,
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function serveStatic(req, res, rawPath) {
+  let urlPath;
+  try {
+    urlPath = decodeURIComponent(rawPath);
+  } catch {
+    return sendText(res, 400, 'bad request');
+  }
+  if (urlPath === '/') urlPath = '/index.html';
+  const legacyRoleMatch = urlPath.match(/^\/([abcdABCD])\/?$/);
+  if (legacyRoleMatch) {
+    res.writeHead(302, { Location: '/?role=' + legacyRoleMatch[1].toUpperCase(), 'Cache-Control': 'no-store' });
+    return res.end();
+  }
+  if (urlPath === '/miniapp' || urlPath === '/miniapp/') urlPath = '/miniapp.html';
+
+  const rel = urlPath.replace(/^\/+/, '');
+  const candidates = [nodePath.resolve(ROOT, rel), nodePath.resolve(ROOT, 'public', rel)];
+  const tryNext = (idx) => {
+    if (idx >= candidates.length) return sendText(res, 404, 'not found: ' + urlPath);
+    const filePath = candidates[idx];
+    if (filePath !== ROOT && !filePath.startsWith(ROOT + nodePath.sep)) {
+      return sendText(res, 403, 'forbidden');
+    }
+    fs.stat(filePath, (err, stat) => {
+      if (err || !stat.isFile()) return tryNext(idx + 1);
+      const type = STATIC_MIME[nodePath.extname(filePath).toLowerCase()] || 'application/octet-stream';
+      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+      if (req.method === 'HEAD') return res.end();
+      fs.createReadStream(filePath).pipe(res);
+    });
+  };
+  tryNext(0);
+}
 
 function corsHeaders(req) {
   const origin = req?.headers?.origin;
@@ -1384,6 +1444,14 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // ---- 静态资源（同源统一托管） ----
+  if (!path.startsWith('/api')) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      return sendText(res, 405, 'method not allowed');
+    }
+    return serveStatic(req, res, path);
+  }
+
   // ---- SSE 实时流 ----
   if (path === '/api/stream') {
     try {
@@ -1498,8 +1566,8 @@ setInterval(() => {
   await sim.start();
 
   server.listen(PORT, '127.0.0.1', () => {
-    console.log(`[api] http://127.0.0.1:${PORT}`);
-    console.log(`[api] 实时流 http://127.0.0.1:${PORT}/api/stream`);
+    console.log(`[drone-twin] 统一服务已就绪: http://127.0.0.1:${PORT}`);
+    console.log(`[drone-twin] 实时流 SSE:    http://127.0.0.1:${PORT}/api/stream`);
   });
 
   // 遥测只保留 3 天：启动清一次，之后每小时清一次

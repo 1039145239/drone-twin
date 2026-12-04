@@ -1,7 +1,7 @@
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 
-const API_BASE = process.env.API_BASE_URL || 'http://127.0.0.1:5181';
+const API_BASE = process.env.API_BASE_URL || 'http://127.0.0.1:5180';
 
 async function apiFetch(path, { method = 'GET', headers = {}, body } = {}) {
   const init = {
@@ -190,5 +190,41 @@ describe('RBAC & Session Isolation', () => {
     });
     assert.equal(miniToAdminMe.status, 200);
     assert.equal(miniToAdminMe.data.authenticated, false);
+  });
+
+  it('serves static pages, role redirects, and same-origin /api/stream SSE on unified port 5180', async () => {
+    const homeRes = await fetch(`${API_BASE}/`);
+    assert.equal(homeRes.status, 200);
+    assert.match(homeRes.headers.get('content-type') || '', /text\/html/);
+    await homeRes.body?.cancel();
+
+    const miniRes = await fetch(`${API_BASE}/miniapp`);
+    assert.equal(miniRes.status, 200);
+    assert.match(miniRes.headers.get('content-type') || '', /text\/html/);
+    await miniRes.body?.cancel();
+
+    const redirectRes = await fetch(`${API_BASE}/a`, { redirect: 'manual' });
+    assert.equal(redirectRes.status, 302);
+    assert.equal(redirectRes.headers.get('location'), '/?role=A');
+
+    const jsRes = await fetch(`${API_BASE}/src/streamBus.js`);
+    assert.equal(jsRes.status, 200);
+    assert.match(jsRes.headers.get('content-type') || '', /text\/javascript/);
+    await jsRes.body?.cancel();
+
+    const sup = await loginAdmin('admin', 'admin123');
+    adminCookies.push(sup.cookie);
+    const ac = new AbortController();
+    const sseRes = await fetch(`${API_BASE}/api/stream`, {
+      headers: { Cookie: sup.cookie },
+      signal: ac.signal,
+    });
+    assert.equal(sseRes.status, 200);
+    assert.match(sseRes.headers.get('content-type') || '', /text\/event-stream/);
+    const reader = sseRes.body.getReader();
+    const { value } = await reader.read();
+    const chunk = new TextDecoder().decode(value);
+    assert.ok(chunk.includes('data: '), `expected SSE data frame, got: ${chunk}`);
+    ac.abort();
   });
 });

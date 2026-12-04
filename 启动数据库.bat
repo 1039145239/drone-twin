@@ -10,11 +10,14 @@ echo.
 
 set "MYSQLD="
 set "MYINI="
+set "MYSQLROOT="
 
 if exist "%~dp0tools\mysql-8.0.28-winx64\bin\mysqld.exe" (
+  set "MYSQLROOT=%~dp0tools\mysql-8.0.28-winx64"
   set "MYSQLD=%~dp0tools\mysql-8.0.28-winx64\bin\mysqld.exe"
   if exist "%~dp0tools\mysql-8.0.28-winx64\my.ini" set "MYINI=%~dp0tools\mysql-8.0.28-winx64\my.ini"
 ) else if exist "%~dp0..\tools\mysql-8.0.28-winx64\bin\mysqld.exe" (
+  set "MYSQLROOT=%~dp0..\tools\mysql-8.0.28-winx64"
   set "MYSQLD=%~dp0..\tools\mysql-8.0.28-winx64\bin\mysqld.exe"
   if exist "%~dp0..\tools\mysql-8.0.28-winx64\my.ini" set "MYINI=%~dp0..\tools\mysql-8.0.28-winx64\my.ini"
 )
@@ -28,8 +31,8 @@ if "%MYSQLD%"=="" (
   )
   mysqld.exe --console
 ) else if "%MYINI%"=="" (
-  "%MYSQLD%" --console
+  "%MYSQLD%" --basedir="%MYSQLROOT%" --datadir="%MYSQLROOT%\data" --console
 ) else (
-  "%MYSQLD%" --defaults-file="%MYINI%" --console
+  "%MYSQLD%" --defaults-file="%MYINI%" --basedir="%MYSQLROOT%" --datadir="%MYSQLROOT%\data" --console
 )
 pause

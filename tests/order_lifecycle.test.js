@@ -5,7 +5,7 @@ const { query, pool } = require('../server/db');
 const { calcSettlementDetail, orderQuote, allocateSortieRevenue } = require('../server/order_pricing');
 const { getPortsMap, getBillingOrders, orderFinancialState } = require('../server/order_reporting');
 
-const API_BASE = process.env.API_BASE_URL || 'http://127.0.0.1:5181';
+const API_BASE = process.env.API_BASE_URL || 'http://127.0.0.1:5180';
 
 async function apiFetch(path, { method = 'GET', headers = {}, body } = {}) {
   const res = await fetch(`${API_BASE}${path}`, {

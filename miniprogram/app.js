@@ -2,7 +2,7 @@ const TOKEN_KEY = 'yunyi_miniapp_token';
 
 App({
   globalData: {
-    apiBase: 'http://127.0.0.1:5181/api',
+    apiBase: 'http://127.0.0.1:5180/api',
     role: 'farmer',
     token: '',
     user: null,

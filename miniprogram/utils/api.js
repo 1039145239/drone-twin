@@ -1,6 +1,6 @@
 function request(path, method = 'GET', data, opts = {}) {
   const app = getApp();
-  const base = (app && app.globalData && app.globalData.apiBase) || 'http://127.0.0.1:5181/api';
+  const base = (app && app.globalData && app.globalData.apiBase) || 'http://127.0.0.1:5180/api';
   const header = { 'Content-Type': 'application/json' };
   const token = app && app.globalData && app.globalData.token;
   if (token) header.Authorization = 'Bearer ' + token;

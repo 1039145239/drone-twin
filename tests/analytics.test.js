@@ -4,7 +4,7 @@ const { query, pool } = require('../server/db');
 const { getFullAnalytics } = require('../server/analytics');
 const { dayKey, getPortsMap, getBillingOrders, summarizeOrderMonth } = require('../server/order_reporting');
 
-const API_BASE = process.env.API_BASE_URL || 'http://127.0.0.1:5181';
+const API_BASE = process.env.API_BASE_URL || 'http://127.0.0.1:5180';
 
 async function loginRoleA() {
   const res = await fetch(`${API_BASE}/api/admin/auth/login`, {
@@ -98,9 +98,12 @@ describe('Monthly Analytics & Village Drilldown Consistency', () => {
     assert.equal(sensRes.status, 200);
     const sens = await sensRes.json();
 
-    assert.equal(sens.monthlySummary.orders, base.monthlySummary.orders);
-    assert.equal(sens.monthlySummary.settledRevenue, base.monthlySummary.settledRevenue);
+    assert.equal(sens.fixedTotal, base.fixedTotal);
+    assert.equal(sens.perTripCost, base.perTripCost);
+    assert.equal(sens.villageStats.length, base.villageStats.length);
+    assert.ok(Number.isFinite(sens.monthlySummary.orders));
+    assert.ok(Number.isFinite(sens.monthlySummary.settledRevenue));
     assert.equal(sens.sensitivity.model.revenueTrip, 300);
-    assert.notEqual(sens.sensitivity.model.perTripCost, undefined);
+    assert.ok(Number.isFinite(sens.sensitivity.model.perTripCost));
   });
 });

@@ -1,4 +1,4 @@
-﻿# 彭城坝低空孪生 · 一键启动（仅本地服务：3306 / 5181 / 5180）
+﻿# 彭城坝低空孪生 · 一键启动（仅本地服务：3306 / 5180 单端口同源）
 # 双击 启动大屏.bat 即可，不需要懂命令行
 
 $ErrorActionPreference = 'SilentlyContinue'
@@ -67,38 +67,35 @@ Write-Host '  ------------------------------------'
 
 # 1) 数据库
 if (Test-Port 3306) {
-  Write-Host '  [1/3] MySQL 已在运行，跳过' -ForegroundColor DarkGray
+  Write-Host '  [1/2] MySQL 已在运行，跳过' -ForegroundColor DarkGray
 } else {
   if (-not $Mysqld) {
     Write-Host '  [错误] 未找到 mysqld.exe，请先安装或启动本地 MySQL (3306)' -ForegroundColor Red
     pause
     exit 1
   }
-  Write-Host '  [1/3] 启动 MySQL ...' -ForegroundColor Yellow
+  Write-Host '  [1/2] 启动 MySQL ...' -ForegroundColor Yellow
   New-Item -ItemType Directory -Force -Path $MysqlTmp | Out-Null
+  $mysqlRoot = Split-Path -Parent (Split-Path -Parent $Mysqld)
+  $mysqlData = Join-Path $mysqlRoot 'data'
   $mysqlArgs = @()
   if ($MyIni) { $mysqlArgs += "--defaults-file=`"$MyIni`"" }
-  $mysqlArgs += "--tmpdir=`"$MysqlTmp`""
+  if (Test-Path $mysqlData) {
+    $mysqlArgs += "--basedir=`"$($mysqlRoot -replace '\\','/')`""
+    $mysqlArgs += "--datadir=`"$($mysqlData -replace '\\','/')`""
+  }
+  $mysqlArgs += "--tmpdir=`"$($MysqlTmp -replace '\\','/')`""
   Start-Process -FilePath $Mysqld -ArgumentList $mysqlArgs -WindowStyle Hidden
   if (-not (Wait-Port 3306 'MySQL' 40)) { Write-Host '  启动失败，请把这句话截图给开发' -ForegroundColor Red; pause; exit 1 }
 }
 
-# 2) 后端
-if (Test-Port 5181) {
-  Write-Host '  [2/3] 后端已在运行，跳过' -ForegroundColor DarkGray
-} else {
-  Write-Host '  [2/3] 启动后端 (5181) ...' -ForegroundColor Yellow
-  Start-Process -FilePath $Node -ArgumentList 'index.js' -WorkingDirectory (Join-Path $Root 'server') -WindowStyle Hidden
-  if (-not (Wait-Port 5181 '后端' 25)) { pause; exit 1 }
-}
-
-# 3) 前端
+# 2) 统一应用服务（静态资源 + API + SSE）
 if (Test-Port 5180) {
-  Write-Host '  [3/3] 前端已在运行，跳过' -ForegroundColor DarkGray
+  Write-Host '  [2/2] 统一应用服务 (5180) 已在运行，跳过' -ForegroundColor DarkGray
 } else {
-  Write-Host '  [3/3] 启动前端 (5180) ...' -ForegroundColor Yellow
-  Start-Process -FilePath $Node -ArgumentList 'server.js' -WorkingDirectory $Root -WindowStyle Hidden
-  if (-not (Wait-Port 5180 '前端' 25)) { pause; exit 1 }
+  Write-Host '  [2/2] 启动统一应用服务 (5180) ...' -ForegroundColor Yellow
+  Start-Process -FilePath $Node -ArgumentList 'index.js' -WorkingDirectory (Join-Path $Root 'server') -WindowStyle Hidden
+  if (-not (Wait-Port 5180 '统一应用服务' 25)) { pause; exit 1 }
 }
 
 Write-Host '  ------------------------------------'
