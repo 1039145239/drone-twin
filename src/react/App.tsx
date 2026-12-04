@@ -9,6 +9,7 @@ import { GlobalBPopup } from './components/GlobalBPopup';
 import { RoleCView } from './components/RoleCView';
 import { RoleBView } from './components/RoleBView';
 import { RoleAView } from './components/RoleAView';
+import { RoleDView } from './components/RoleDView';
 import { DroneProfileModal } from './components/DroneProfileModal';
 
 interface BoundaryState {
@@ -75,6 +76,7 @@ export function App() {
       <RoleCView />
       <RoleBView />
       <RoleAView />
+      <RoleDView />
       <GlobalBPopup />
       <DroneDetailModal />
       <DroneProfileModal />

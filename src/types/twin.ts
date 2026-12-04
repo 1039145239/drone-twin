@@ -333,6 +333,130 @@ export interface HealthPayload {
   };
 }
 
+export interface DFunnelItem {
+  label: string;
+  count: number;
+}
+
+export interface DHourlyItem {
+  hour: number;
+  label: string;
+  orders: number;
+  delivered: number;
+}
+
+export interface D1OverviewPayload {
+  level1: {
+    ordersToday: number;
+    deliveredToday: number;
+    onTimeRate: number | null;
+    onTimeSamples?: number;
+    undatedDelivered?: number;
+    pendingSettleCount: number;
+    pendingSettleAmount: number;
+  };
+  level2: {
+    monthOrders: number;
+    monthDelivered: number;
+    monthCashReceived: number;
+    monthPendingAmount: number;
+    totalSettledAmountAll: number;
+    avgTicketPrice: number;
+    perTripCost: number;
+    perTripProfit: number;
+    fleetUtilizationPct: number;
+  };
+  funnel: DFunnelItem[];
+  hourly: DHourlyItem[];
+  topRoutes: Array<{ route: string; orders: number; settledAmount: number }>;
+  settlementProgress: { ratePct: number; settledCount: number; pendingCount: number };
+  pendingStructure: Array<{ label: string; count: number; amount: number }>;
+  alerts: Array<{ level: string; title: string; detail?: string }>;
+  pendingQueue: Array<{ id: string; route: string; weightKg: number; sortieCount?: number; amount: number }>;
+  conclusion: string;
+}
+
+export interface D2Item {
+  id: string;
+  source?: string;
+  route: string;
+  weightKg: number;
+  km: number;
+  sortieCount?: number;
+  amount: number;
+  quote: number;
+  received: number;
+  serviceType: string;
+  formulaText: string;
+  baseFee: number;
+  weightFee: number;
+  distFee: number;
+  urgentFee: number;
+}
+
+export interface D2WorkbenchPayload {
+  items: D2Item[];
+  pendingTotalCount: number;
+  pendingTotalAmount: number;
+  todaySettledCount: number;
+  todayCashReceived: number;
+  todayRefundedAmount: number;
+  pricingRule: { formula: string; notes: string };
+  recentSettlements: Array<{
+    orderId: string;
+    route: string;
+    flowLabel: string;
+    statusLabel: string;
+    actor?: string;
+    batchId?: string;
+    amount: number;
+  }>;
+  partialOrders?: Array<{
+    id: string;
+    route: string;
+    deliveredCount: number;
+    sortieCount: number;
+    cancelledCount: number;
+    received: number;
+  }>;
+}
+
+export interface D3ReconcilePayload {
+  reconcile: {
+    orders: number;
+    totalReceivable: number;
+    cashReceived: number;
+    settledRevenue: number;
+    grossReceived: number;
+    refundedAmount: number;
+    pendingGap: number;
+    unfulfilledReceipts: number;
+    avgTicketPrice: number;
+    perTripCost: number;
+    perTripProfit: number;
+    breakeven: number;
+    utilizationPct: number;
+  };
+  trend7d: Array<{ label: string; orders: number; delivered: number; settled: number }>;
+  anomalyBreakdown: Array<{ label: string; count: number; color: string }>;
+  routeDaily: Array<{
+    route: string;
+    orders: number;
+    delivered: number;
+    settledCount: number;
+    settledAmount: number;
+    onTimeRate: number | null;
+    onTimeSamples?: number;
+  }>;
+  auditLogs: Array<{
+    ts: number;
+    actor: string;
+    action_type: string;
+    batch_id?: string;
+    summary: string;
+  }>;
+}
+
 export interface PortItem {
   id: string;
   name: string;

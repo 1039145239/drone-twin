@@ -1,5 +1,5 @@
 import React from 'react';
-import type { AnalyticsComparePoint } from '../../types/twin';
+import type { AnalyticsComparePoint, DFunnelItem, DHourlyItem } from '../../types/twin';
 
 export const fmt = (n: number | null | undefined, d = 0): string =>
   Number(n || 0).toLocaleString('zh-CN', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -311,6 +311,146 @@ export function SensitivitySvg({
       <text x={w - padR} y={h - 6} textAnchor="end" fill="#849bb0" fontSize="9">
         1.35×溢价
       </text>
+    </svg>
+  );
+}
+
+export function FunnelSvg({ items }: { items: DFunnelItem[] }) {
+  if (!items.length) return null;
+  const maxVal = Math.max(1, ...items.map((x) => Number(x.count || 0)));
+  const colors = ['#28d7ff', '#38bdf8', '#2be08a', '#facc15', '#a78bfa'];
+  return (
+    <>
+      {items.map((it, idx) => {
+        const pct = Math.max(6, Math.round((Number(it.count || 0) / maxVal) * 100));
+        const conv =
+          idx === 0 ? '100%' : `${Math.round((Number(it.count || 0) / Math.max(1, Number(items[0].count || 0))) * 100)}%`;
+        return (
+          <div key={it.label} className="d-funnel-row">
+            <span className="d-funnel-lbl">{it.label}</span>
+            <div className="d-funnel-track">
+              <div
+                className="d-funnel-fill"
+                style={{ width: `${it.count > 0 ? pct : 0}%`, background: colors[idx % colors.length] }}
+              />
+            </div>
+            <b className="d-funnel-val">
+              {it.count} <small className="muted">({conv})</small>
+            </b>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+export function HourlyChartSvg({
+  hourly,
+  w = 420,
+  h = 132,
+}: {
+  hourly: DHourlyItem[];
+  w?: number;
+  h?: number;
+}) {
+  if (!hourly.length) return null;
+  const maxV = Math.max(2, ...hourly.map((x) => Number(x.orders || 0)));
+  const padL = 24;
+  const padR = 8;
+  const padT = 12;
+  const padB = 20;
+  const cw = w - padL - padR;
+  const ch = h - padT - padB;
+  const step = cw / hourly.length;
+  const bw = Math.max(4, step * 0.62);
+
+  return (
+    <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`}>
+      <line x1={padL} y1={padT + ch} x2={w - padR} y2={padT + ch} stroke="rgba(120,170,210,0.22)" />
+      {hourly.map((it, i) => {
+        const bh = (Number(it.orders || 0) / maxV) * ch;
+        const x = padL + i * step + (step - bw) / 2;
+        const y = padT + ch - bh;
+        const dh = (Number(it.delivered || 0) / maxV) * ch;
+        return (
+          <g key={it.hour}>
+            <rect
+              x={x.toFixed(1)}
+              y={y.toFixed(1)}
+              width={bw.toFixed(1)}
+              height={bh.toFixed(1)}
+              rx="2"
+              fill="rgba(40,215,255,0.45)"
+            >
+              <title>{`${it.label} 下单${it.orders} 送达${it.delivered}`}</title>
+            </rect>
+            {dh > 0 && (
+              <rect
+                x={x.toFixed(1)}
+                y={(padT + ch - dh).toFixed(1)}
+                width={bw.toFixed(1)}
+                height={dh.toFixed(1)}
+                rx="2"
+                fill="#2be08a"
+              />
+            )}
+            {i % 4 === 0 && (
+              <text x={(x + bw / 2).toFixed(1)} y={h - 5} textAnchor="middle" fill="#7f93a6" fontSize="9">
+                {String(it.hour).padStart(2, '0')}h
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+export function Trend7dSvg({
+  days,
+  w = 440,
+  h = 152,
+}: {
+  days: Array<{ label: string; orders: number; delivered: number; settled: number }>;
+  w?: number;
+  h?: number;
+}) {
+  if (!days.length) return null;
+  const padL = 28;
+  const padR = 12;
+  const padT = 18;
+  const padB = 24;
+  const cw = w - padL - padR;
+  const ch = h - padT - padB;
+  const maxV = Math.max(2, ...days.flatMap((d) => [d.orders || 0, d.delivered || 0, d.settled || 0]));
+  const xFor = (i: number) => padL + (i / Math.max(1, days.length - 1)) * cw;
+  const yFor = (v: number) => padT + (1 - Number(v || 0) / maxV) * ch;
+
+  const series: Array<['orders' | 'delivered' | 'settled', string]> = [
+    ['orders', '#28d7ff'],
+    ['delivered', '#2be08a'],
+    ['settled', '#ffb020'],
+  ];
+
+  return (
+    <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`}>
+      <line x1={padL} y1={padT + ch} x2={w - padR} y2={padT + ch} stroke="rgba(120,170,210,0.22)" />
+      {series.map(([key, color]) => {
+        const pts = days.map((d, i) => `${xFor(i).toFixed(1)},${yFor(d[key]).toFixed(1)}`).join(' ');
+        return (
+          <g key={key}>
+            <polyline fill="none" stroke={color} strokeWidth="2" points={pts} />
+            {days.map((d, i) => (
+              <circle key={i} cx={xFor(i).toFixed(1)} cy={yFor(d[key]).toFixed(1)} r="2.8" fill={color} />
+            ))}
+          </g>
+        );
+      })}
+      {days.map((d, i) => (
+        <text key={d.label} x={xFor(i).toFixed(1)} y={h - 6} textAnchor="middle" fill="#849bb0" fontSize="9">
+          {d.label}
+        </text>
+      ))}
     </svg>
   );
 }
