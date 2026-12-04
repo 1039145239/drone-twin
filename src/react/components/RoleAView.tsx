@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
+import { createAAnalyticsRefresh } from '../api/aAnalyticsRefresh.mjs';
 import { BatteryCurveSvg, CompareChartSvg, DonutSvg, RadarSvg, SensitivitySvg, fmt } from './ChartsSvg';
 import { FarmerAuditSection } from './FarmerAuditSection';
 import type {
@@ -17,6 +18,7 @@ type RoleATab = 'monitor' | 'ledger' | 'health' | 'profit';
 export function RoleAView() {
   const role = useTwinSelector((s) => s.role);
   const selectedVillage = useTwinSelector((s) => s.selectedVillage);
+  const deliveredCount = useTwinSelector((s) => (s.role === 'A' ? s.snapshot?.orderStats?.delivered : undefined));
 
   const [tab, setTab] = useState<RoleATab>('monitor');
   const [ledgerFilter, setLedgerFilter] = useState('all');
@@ -26,6 +28,7 @@ export function RoleAView() {
 
   const [monitor, setMonitor] = useState<MonitorPayload | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
+  const [analyticsRefresh] = useState(() => createAAnalyticsRefresh(setAnalytics));
   const [ledger, setLedger] = useState<LedgerDevice[]>([]);
   const [farmers, setFarmers] = useState<FarmerListResponse | null>(null);
   const [health, setHealth] = useState<HealthPayload | null>(null);
@@ -47,16 +50,15 @@ export function RoleAView() {
 
   async function loadExtras() {
     try {
-      const [lRes, aRes, cRes] = await Promise.all([
+      const [lRes, cRes] = await Promise.all([
         fetch('/api/a/ledger', { cache: 'no-store' }),
-        fetch('/api/a/analytics', { cache: 'no-store' }),
         fetch('/api/cost', { cache: 'no-store' }),
+        analyticsRefresh.refresh(),
       ]);
       if (lRes.ok) {
         const lData = (await lRes.json()) as { devices?: LedgerDevice[] };
         setLedger(lData.devices || []);
       }
-      if (aRes.ok) setAnalytics((await aRes.json()) as AnalyticsPayload);
       if (cRes.ok) {
         const cData = (await cRes.json()) as { param?: CostParam };
         if (cData?.param) setCostParam(cData.param);
@@ -128,7 +130,17 @@ export function RoleAView() {
   useEffect(() => {
     if (role !== 'A') return;
     void Promise.all([loadExtras(), loadMonitor(), loadFarmers()]);
+    return analyticsRefresh.cancel;
   }, [role]);
+
+  useEffect(() => {
+    if (role !== 'A' || tab !== 'monitor') return;
+    return analyticsRefresh.watch();
+  }, [role, tab, analyticsRefresh]);
+
+  useEffect(() => {
+    if (role === 'A' && tab === 'monitor') analyticsRefresh.refreshVisible();
+  }, [role, tab, deliveredCount, analyticsRefresh]);
 
   useEffect(() => {
     const onRefresh = () => {
