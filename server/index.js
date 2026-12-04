@@ -3,6 +3,7 @@ const { randomUUID } = require('node:crypto');
 const { pool, query, testConnection, drainDatabase } = require('./db');
 const { AppError } = require('./lib/errors');
 const { logger } = require('./lib/logger');
+const { startRedis, closeRedis } = require('./lib/redis');
 const sim = require('./sim');
 const { ensureAuditTable, ensureSettlementMetadata } = require('./d_service');
 const { ensureMiniappPaymentTables } = require('./miniapp_payments');
@@ -141,6 +142,7 @@ async function start() {
   stopSimulation = await sim.start();
   if (shuttingDown) return stopSimulation();
 
+  void startRedis();
   stream.startSseBroadcast();
   server.listen(PORT, '127.0.0.1', () => {
     log.info({ host: '127.0.0.1', port: server.address().port }, 'drone-twin ready');
@@ -170,6 +172,7 @@ async function shutdown(signal) {
     const simulationDrained = stopSimulation?.(requestsDrained);
     stream.stop();
     await Promise.all([startup, closed, simulationDrained, pruneTask, requestsDrained]);
+    closeRedis();
     await drainDatabase();
     await pool.end();
     log.info('shutdown completed');

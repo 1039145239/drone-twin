@@ -132,7 +132,7 @@ mysql -h 127.0.0.1 -P 3306 -u drone -pdrone123 drone_twin < db/config.sql
 npm install
 npm run build
 
-# 服务端：安装 mysql2 与 Pino
+# 服务端依赖
 cd server && npm install --omit=dev
 ```
 
@@ -148,6 +148,8 @@ cd server && npm install --omit=dev
 | `PORT` / `WEB_PORT` | `5180` | **统一同源单端口服务**（`server/index.js` 同时承载 `dist/` 静态资源、REST API 与 SSE） |
 | `API_PORT` | `5180` | 历史兼容环境变量（未显式分离时与 `PORT` 同端口） |
 | `LOG_LEVEL` | `info` | Pino JSON 日志级别 |
+| `REDIS_ENABLED` | `false` | 设置为 `true` 时启动 Redis 客户端 |
+| `REDIS_URL` | `redis://127.0.0.1:6379` | 客户端连接地址，支持 `redis://` 和 `rediss://` |
 | `CORS_ALLOWED_ORIGINS` | 空 | 允许跨域访问的完整 Origin，以逗号分隔。同源访问无需配置 |
 | `COOKIE_SECURE` / `TRUST_PROXY` | `false` | 显式要求 Secure Cookie，或从可信同机代理识别 HTTPS |
 | `SEED_ADMIN_ACCOUNTS` / `DEMO_MINIAPP_ENABLED` | 开发时启用 | 设置 `false` 关闭相应演示功能，生产环境强制关闭 |
@@ -288,6 +290,18 @@ server {
   - API 响应包含 X-Request-Id，可用于关联访问日志和脱敏的 5xx 错误。请求体上限为 1 MiB，超限返回 413。
   - 后端定时自动清理 3 天前的 `telemetry_1s` 历史遥测（每小时执行一次）。
   - 导出每日运营/结算对账单：D 岗 `③ D3 日报与对账` 内直接下载 UTF-8 BOM CSV。
+
+#### 启用本地 Redis
+
+```powershell
+docker compose -f compose.redis.yml up -d --wait
+```
+
+Compose 将 Redis 发布到 `127.0.0.1:6379`，用于本地开发。将 `.env` 中的 `REDIS_ENABLED` 设为 `true` 后重启应用，连接成功时服务日志会记录 `Redis ready`。设置 `REDIS_ENABLED=false` 时，应用跳过 Redis 连接，可直接在 MySQL 环境中运行。
+
+```powershell
+docker compose -f compose.redis.yml stop redis
+```
 
 #### 使用空库复现 CI
 
