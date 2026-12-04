@@ -299,6 +299,7 @@ export function mountPanels(root, authUser = null) {
     state.role = role;
     root.dataset.role = role;
     document.body.dataset.role = role;
+    window.dispatchEvent(new CustomEvent('twin:role-changed', { detail: { role } }));
     document.title = ROLE_TITLES[role] || '低空物流调度孪生';
 
     if (location.pathname === '/' || location.pathname === '/index.html') {

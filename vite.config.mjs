@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
 
 /**
@@ -20,7 +21,7 @@ function externalImportmapThree() {
 
 export default defineConfig({
   publicDir: 'public',
-  plugins: [externalImportmapThree()],
+  plugins: [externalImportmapThree(), react()],
   server: {
     port: 5173,
     proxy: {

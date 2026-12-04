@@ -10,9 +10,18 @@
     "start:api": "node server/index.js",
     "start:web": "node server/index.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
-    "check": "node -e \"const fs=require('node:fs'),cp=require('node:child_process'),p=require('node:path');const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.name==='node_modules'||e.name==='.git'||e.name==='dist'?[]:e.isDirectory()?walk(p.join(d,e.name)):(/\\.(js|mjs|cjs)$/.test(e.name)?[p.join(d,e.name)]:[]));const files=walk('.');for(const f of files)cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});console.log('Syntax OK:',files.length,'files');\""
+    "typecheck": "tsc --noEmit",
+    "check": "node -e \"const fs=require('node:fs'),cp=require('node:child_process'),p=require('node:path');const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.name==='node_modules'||e.name==='.git'||e.name==='dist'?[]:e.isDirectory()?walk(p.join(d,e.name)):(/\\.(js|mjs|cjs)$/.test(e.name)?[p.join(d,e.name)]:[]));const files=walk('.');for(const f of files)cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});console.log('Syntax OK:',files.length,'files');\" && npx tsc --noEmit"
   },
   "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
     "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }

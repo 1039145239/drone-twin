@@ -16,6 +16,7 @@ import { mountPanels } from './ui/panels.js';
 import { ensureAdminAuthenticated, bindUserBarEvents } from './ui/authAdmin.js';
 import { createNfzController } from './ui/nfzController.js';
 import { createCameraController } from './ui/cameraController.js';
+import { mountReactOverlay, twinStore } from './react/mountReact.tsx';
 
 
 const canvas = document.getElementById('scene');
@@ -187,6 +188,7 @@ function connectSnapshotStream() {
         }
       }
       panels?.setSnapshot(snap);
+      twinStore.setSnapshot(snap);
       const spdScale = snap.timeScale || 1;
       if (Date.now() - lastSpeedClickAt > 400) {
         document.querySelectorAll('#sim-speed-bar button[data-scale]').forEach((btn) => {
@@ -704,8 +706,10 @@ renderer.setAnimationLoop(() => {
 });
 
 (async function bootstrap() {
+  mountReactOverlay(document.getElementById('react-root'));
   const currentUser = await ensureAdminAuthenticated();
   window.__adminUser = currentUser;
+  twinStore.setAuthUser(currentUser);
   bindUserBarEvents(currentUser);
   await init(currentUser);
 })().catch((err) => {
