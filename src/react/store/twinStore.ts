@@ -11,6 +11,7 @@ export interface TwinStoreState {
   selectedDroneId: string | null;
   bCamMode: 'chase' | 'fpv' | null;
   bManualDroneId: string | null;
+  bManualRouteBlocked: boolean;
   selectedVillage: { id?: string; name?: string } | null;
   detailDroneId: string | null;
   passwordModalOpen: boolean;
@@ -31,6 +32,7 @@ let state: TwinStoreState = {
   selectedDroneId: null,
   bCamMode: null,
   bManualDroneId: null,
+  bManualRouteBlocked: false,
   selectedVillage: null,
   detailDroneId: null,
   passwordModalOpen: false,
@@ -116,6 +118,12 @@ export const twinStore = {
   setBManualDroneId(bManualDroneId: string | null) {
     if (state.bManualDroneId === bManualDroneId) return;
     state = { ...state, bManualDroneId };
+    emit();
+  },
+
+  setBManualRouteBlocked(bManualRouteBlocked: boolean) {
+    if (state.bManualRouteBlocked === bManualRouteBlocked) return;
+    state = { ...state, bManualRouteBlocked };
     emit();
   },
 

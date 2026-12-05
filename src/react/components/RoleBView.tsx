@@ -47,6 +47,7 @@ export function RoleBView() {
   const snap = useTwinSelector((s) => s.snapshot);
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
   const bCamMode = useTwinSelector((s) => s.bCamMode);
+  const manualRouteBlocked = useTwinSelector((s) => s.bManualRouteBlocked);
 
   const [bHolder] = useState(() => 'B-' + Math.random().toString(36).slice(2, 6));
   const [manualId, setManualId] = useState<string | null>(null);
@@ -310,6 +311,12 @@ export function RoleBView() {
             <div className="muted small">无可用机体</div>
           ) : (
             <>
+              {manualRouteBlocked && (
+                <div className="alert-card" role="status">
+                  <b>当前空域无可用规划航线</b>
+                  <span>请查看地图上的禁飞区与当前任务终点。</span>
+                </div>
+              )}
               {(active.offRoute || active.status === 'fault' || !active.hatchLocked) && (
                 <div className="alert-card critical">
                   <b>

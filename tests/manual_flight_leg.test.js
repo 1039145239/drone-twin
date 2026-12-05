@@ -60,11 +60,23 @@ test('the controlled drone takes priority over another manual drone and the sele
   assert.equal(selectManualFlightDrone([automatic], null, null), null);
 });
 
-test('manual guidance skips detour waypoints behind the rendered aircraft', async () => {
-  const { nextDetourWaypoint } = await import('../src/geo/manualFlightLeg.mjs');
-  const detour = [{ x: 0, z: 0 }, { x: 60, z: 40 }, { x: 120, z: 40 }, { x: 180, z: 0 }];
-  assert.equal(nextDetourWaypoint({ x: 10, z: 9 }, detour), 1);
-  assert.equal(nextDetourWaypoint({ x: 95, z: 43 }, detour), 2);
-  assert.equal(nextDetourWaypoint({ x: 165, z: 11 }, detour), 3);
-  assert.equal(nextDetourWaypoint(detour[1], detour), 2);
+test('the manual guidance profile keeps the planned bend and clears a ridge with fixed endpoints', async () => {
+  const { buildGuidanceProfile } = await import('../src/geo/guidanceProfile.mjs');
+  const detour = [{ x: 0, z: 0 }, { x: 60, z: 40 }, { x: 180, z: 40 }];
+  const groundAt = (x) => x > 80 && x < 110 ? 110 : 0;
+  const points = buildGuidanceProfile(detour, 32, 2, groundAt);
+
+  assert.deepEqual([points[0].x, points[0].y, points[0].z], [0, 32, 0]);
+  assert.deepEqual([points.at(-1).x, points.at(-1).y, points.at(-1).z], [180, 2, 40]);
+  assert.ok(points.some(({ x, z }) => x === 60 && z === 40));
+  assert.ok(points.some(({ x, y }) => x > 80 && x < 110 && y >= 138));
+  assert.ok(points.slice(1, -1).every(({ x, y }) => y > groundAt(x)));
+});
+
+test('the manual guidance profile supports a vertical approach to the destination', async () => {
+  const { buildGuidanceProfile } = await import('../src/geo/guidanceProfile.mjs');
+  const port = { x: 60, z: 40 };
+  const points = buildGuidanceProfile([port, port], 24, 2, () => 0);
+
+  assert.deepEqual(points.map(({ x, y, z }) => [x, y, z]), [[60, 24, 40], [60, 2, 40]]);
 });

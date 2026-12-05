@@ -18,26 +18,3 @@ export function selectManualFlightDrone(placed, controlledId, selectedId) {
   const active = preferred ?? placed.find((drone) => drone.status === 'manual');
   return active?.status === 'manual' ? active : null;
 }
-
-/** 只保留最靠近飞机的航段之后的绕飞点，接管时无需折返原航线起点。 */
-export function nextDetourWaypoint(position, waypoints) {
-  let nearest = Infinity;
-  let nextIndex = 1;
-  for (let i = 1; i < waypoints.length; i++) {
-    const start = waypoints[i - 1];
-    const end = waypoints[i];
-    const dx = end.x - start.x;
-    const dz = end.z - start.z;
-    const offsetX = position.x - start.x;
-    const offsetZ = position.z - start.z;
-    const lengthSquared = dx * dx + dz * dz;
-    if (!lengthSquared) continue;
-    const t = Math.max(0, Math.min(1, (offsetX * dx + offsetZ * dz) / lengthSquared));
-    const distance = Math.hypot(offsetX - t * dx, offsetZ - t * dz);
-    if (distance <= nearest) {
-      nearest = distance;
-      nextIndex = i;
-    }
-  }
-  return nextIndex;
-}

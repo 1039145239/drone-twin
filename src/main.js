@@ -678,7 +678,7 @@ function renderFrame() {
     const placed = fleet.update(renderTs, terrain.project, terrain.sampleHeight, camera.position);
     const { role, bManualDroneId, selectedDroneId } = twinStore.getState();
     const manualDrone = role === 'B' ? selectManualFlightDrone(placed, bManualDroneId, selectedDroneId) : null;
-    manualFlightRoutes.update(manualDrone);
+    twinStore.setBManualRouteBlocked(manualFlightRoutes.update(manualDrone, clock.elapsedTime));
     network.routeGroup.visible = !manualDrone;
     fleet.routeGroup.visible = !manualDrone;
     nfz.setDetourRoutesVisible(!manualDrone);

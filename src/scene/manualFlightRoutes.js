@@ -1,23 +1,31 @@
 import * as THREE from 'three';
-import { nextDetourWaypoint, resolveManualFlightTarget } from '../geo/manualFlightLeg.mjs';
+import { planSafePath, segmentHitsNoFlyZones } from '../../shared/nofly_path.mjs';
+import { resolveManualFlightTarget } from '../geo/manualFlightLeg.mjs';
+import { buildGuidanceProfile } from '../geo/guidanceProfile.mjs';
 import { ROUTE_RADIUS, ROUTE_RADIAL_SEGMENTS } from './routes.js';
 
 const routeVertex = /* glsl */ `
-  attribute float routeOffset;
-  varying float vDistance;
+  varying float vProgress;
   void main() {
-    vDistance = routeOffset + uv.y * length(instanceMatrix[1].xyz);
-    gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+    vProgress = uv.x;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 
 const routeFragment = /* glsl */ `
   uniform vec3 uColor;
-  uniform float uPeriod;
-  varying float vDistance;
+  uniform float uTime;
+  uniform float uLength;
+  uniform float uDashCycles;
+  varying float vProgress;
   void main() {
-    if (fract(vDistance / uPeriod) >= 2.0 / 3.0) discard;
-    gl_FragColor = vec4(uColor, 1.0);
+    float dashPhase = fract(vProgress * uDashCycles);
+    float dash = 1.0 - smoothstep(0.60, 0.67, dashPhase);
+    if (dash < 0.01) discard;
+    float flow = fract((vProgress * uLength - uTime * 40.0) / 144.0);
+    float pulse = smoothstep(0.0, 0.4, flow) * (1.0 - smoothstep(0.4, 0.7, flow));
+    vec3 color = mix(uColor * 0.76, vec3(0.56, 1.0, 0.74), pulse * 0.66);
+    gl_FragColor = vec4(color, dash * (0.76 + pulse * 0.24));
     #include <colorspace_fragment>
   }
 `;
@@ -31,101 +39,113 @@ export function createManualFlightRoutes(scene, vertiports, terrain) {
     portNames.set(port.name, portNames.has(port.name) ? null : point);
   }
   const material = new THREE.ShaderMaterial({
-    uniforms: { uColor: { value: new THREE.Color(0x2be08a) }, uPeriod: { value: 36 } },
+    uniforms: {
+      uColor: { value: new THREE.Color(0x2be08a) },
+      uTime: { value: 0 },
+      uLength: { value: 0 },
+      uDashCycles: { value: 0 },
+    },
     vertexShader: routeVertex,
     fragmentShader: routeFragment,
+    transparent: true,
+    depthWrite: false,
   });
 
-  function createMesh(capacity) {
-    const geometry = new THREE.CylinderGeometry(ROUTE_RADIUS, ROUTE_RADIUS, 1, ROUTE_RADIAL_SEGMENTS, 1, true);
-    geometry.setAttribute('routeOffset', new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1));
-    const route = new THREE.InstancedMesh(geometry, material, capacity);
-    route.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    route.frustumCulled = false;
-    route.count = 0;
-    scene.add(route);
-    return route;
-  }
-
-  let mesh = createMesh(1);
-  let detours = new Map();
   const targets = new Map();
+  const guides = new Map();
+  let zones = null;
+  let zoneKey = '';
+  let visibleMesh = null;
 
-  function pointAt([lon, lat], height) {
-    const { x, z } = terrain.project(lon, lat);
-    return new THREE.Vector3(x, terrain.sampleHeight(x, z) + height, z);
+  function removeGuide(id, guide) {
+    if (guide.mesh) {
+      scene.remove(guide.mesh);
+      guide.mesh.geometry.dispose();
+    }
+    guides.delete(id);
   }
 
   function setSnapshot(snap) {
-    const orders = new Map((snap?.orders ?? []).map((order) => [order.id, order]));
-    const nextDetours = new Map();
-    targets.clear();
-
-    for (const drone of snap?.drones ?? []) {
-      const { id, orderId, stage, routeWaypoints } = drone;
-      const taskLeg = `${orderId}:${stage}`;
-      if (drone.status === 'enroute' && routeWaypoints?.length > 2) {
-        const height = Math.max(42, drone.alt || 0);
-        const points = routeWaypoints.map((point, index) => pointAt(point, height + (index === 0 ? 6 : 16)));
-        nextDetours.set(id, { taskLeg, points });
-      }
-
-      const destination = resolveManualFlightTarget(drone, orders.get(orderId), ports, portNames);
-      if (!destination) continue;
-
-      // 接管期间遥测停止发送绕飞点，沿用当前任务航段最近的规划。
-      const detour = detours.get(id);
-      const waypoints = detour?.taskLeg === taskLeg ? detour.points : null;
-      if (waypoints) nextDetours.set(id, detour);
-      targets.set(id, { end: pointAt(destination, 2), waypoints });
+    if (Array.isArray(snap?.noflyZones)) {
+      zones = snap.noflyZones.filter((zone) => zone.active);
+      zoneKey = JSON.stringify(zones.map(({ id, lon, lat, radiusM, shape, polygon }) => [id, lon, lat, radiusM, shape, polygon]));
     }
-    detours = nextDetours;
+    const orders = new Map((snap?.orders ?? []).map((order) => [order.id, order]));
+    targets.clear();
+    for (const drone of snap?.drones ?? []) {
+      const destination = resolveManualFlightTarget(drone, orders.get(drone.orderId), ports, portNames);
+      if (!destination) continue;
+      const [lon, lat] = destination;
+      const key = `${drone.orderId}:${drone.stage}:${drone.manualHolder}:${lon},${lat}`;
+      targets.set(drone.id, { key, end: { lon, lat } });
+    }
+    for (const [id, guide] of guides) {
+      if (guide.key !== targets.get(id)?.key) removeGuide(id, guide);
+    }
   }
 
-  const axis = new THREE.Vector3(0, 1, 0);
-  const direction = new THREE.Vector3();
-  const center = new THREE.Vector3();
-  const scale = new THREE.Vector3(1, 1, 1);
-  const rotation = new THREE.Quaternion();
-  const transform = new THREE.Matrix4();
+  function buildGuide(pos, target) {
+    const start = terrain.unproject(pos.x, pos.z);
+    const plan = planSafePath(start, target.end, zones);
+    if (!plan.ok) return { key: target.key, start, zoneKey, blocked: true };
 
-  function update(drone) {
-    mesh.count = 0;
-    const target = targets.get(drone?.id);
-    if (!target) return;
-
-    const { end, waypoints } = target;
-    const start = drone.pos;
-    const remaining = waypoints?.slice(nextDetourWaypoint(start, waypoints), -1) ?? [];
-    const points = [start, ...remaining, end];
-    if (points.length - 1 > mesh.instanceMatrix.count) {
-      scene.remove(mesh);
-      mesh.geometry.dispose();
-      mesh.dispose();
-      mesh = createMesh(points.length - 1);
-    }
-
-    const offsets = mesh.geometry.attributes.routeOffset;
-    let distance = 0;
+    const waypoints = plan.path.map(({ lon, lat }) => terrain.project(lon, lat));
+    waypoints[0] = { x: pos.x, z: pos.z };
+    const end = waypoints.at(-1);
+    const profile = buildGuidanceProfile(waypoints, pos.y, terrain.sampleHeight(end.x, end.z) + 2, terrain.sampleHeight);
+    const points = profile.map(({ x, y, z }) => new THREE.Vector3(x, y, z));
+    const curve = new THREE.CurvePath();
     for (let i = 1; i < points.length; i++) {
-      const from = points[i - 1];
-      const to = points[i];
-      const length = direction.subVectors(to, from).length();
-      if (length < 0.001) continue;
-      rotation.setFromUnitVectors(axis, direction.divideScalar(length));
-      center.lerpVectors(from, to, 0.5);
-      scale.y = length;
-      mesh.setMatrixAt(mesh.count, transform.compose(center, rotation, scale));
-      offsets.setX(mesh.count, distance);
-      mesh.count++;
-      distance += length;
+      if (points[i - 1].distanceToSquared(points[i]) > 1e-6) curve.add(new THREE.LineCurve3(points[i - 1], points[i]));
     }
+    const length = curve.getLength();
+    const guide = { key: target.key, start, zoneKey, path: plan.path, length, blocked: false };
+    if (length <= 0.001) return guide;
 
-    if (!mesh.count) return;
-    // 首尾都落在实段，中途的间隔沿整条航线连续分布。
-    material.uniforms.uPeriod.value = distance / (Math.max(2, Math.round(distance / 36)) - 0.4);
-    mesh.instanceMatrix.needsUpdate = true;
-    offsets.needsUpdate = true;
+    const geometry = new THREE.TubeGeometry(curve, Math.max(24, Math.ceil(length / 4)), ROUTE_RADIUS, ROUTE_RADIAL_SEGMENTS, false);
+    guide.mesh = new THREE.Mesh(geometry, material);
+    guide.mesh.renderOrder = 5;
+    scene.add(guide.mesh);
+    return guide;
+  }
+
+  function needsReplan(guide, pos) {
+    if (!guide) return true;
+    if (guide.blocked) {
+      if (guide.zoneKey !== zoneKey) return true;
+      const start = terrain.project(guide.start.lon, guide.start.lat);
+      return Math.hypot(pos.x - start.x, pos.z - start.z) >= 16;
+    }
+    if (guide.zoneKey === zoneKey) return false;
+    const invalid = guide.path.some((end, i) => {
+      if (!i) return false;
+      const start = guide.path[i - 1];
+      return segmentHitsNoFlyZones(zones, start.lat, start.lon, end.lat, end.lon);
+    });
+    if (!invalid) guide.zoneKey = zoneKey;
+    return invalid;
+  }
+
+  function update(drone, elapsed) {
+    const target = targets.get(drone?.id);
+    if (visibleMesh) visibleMesh.visible = false;
+    visibleMesh = null;
+    if (!target || !zones) return false;
+
+    let guide = guides.get(drone.id);
+    if (needsReplan(guide, drone.pos)) {
+      if (guide) removeGuide(drone.id, guide);
+      guide = buildGuide(drone.pos, target);
+      guides.set(drone.id, guide);
+    }
+    if (guide.mesh) {
+      visibleMesh = guide.mesh;
+      visibleMesh.visible = true;
+      material.uniforms.uLength.value = guide.length;
+      material.uniforms.uDashCycles.value = Math.max(2, Math.round(guide.length / 36)) - 0.4;
+      material.uniforms.uTime.value = elapsed;
+    }
+    return guide.blocked;
   }
 
   return { setSnapshot, update };
