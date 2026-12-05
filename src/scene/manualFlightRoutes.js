@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { resolveManualFlightLeg } from '../geo/manualFlightLeg.mjs';
 import { buildClearanceProfile } from '../geo/routeProfile.js';
+import { createRouteTube } from './routes.js';
 
 const LEG_SEGMENTS = 64;
 
@@ -16,14 +17,14 @@ export function createManualFlightRoutes(scene, vertiports, terrain) {
   group.visible = false;
   scene.add(group);
 
-  const material = new THREE.LineBasicMaterial({ color: 0x2be08a, toneMapped: false });
-  const lines = new Map();
+  const material = new THREE.MeshBasicMaterial({ color: 0x2be08a, toneMapped: false });
+  const routes = new Map();
   const detours = new Map();
 
-  function removeLine(id, line) {
-    group.remove(line);
-    line.geometry.dispose();
-    lines.delete(id);
+  function removeRoute(id, mesh) {
+    group.remove(mesh);
+    mesh.geometry.dispose();
+    routes.delete(id);
   }
 
   function setSnapshot(snap) {
@@ -48,9 +49,9 @@ export function createManualFlightRoutes(scene, vertiports, terrain) {
       const waypoints = detour?.taskLeg === taskLeg ? detour.waypoints : null;
       if (waypoints) activeDetours.add(id);
       const key = `${leg.key}:${waypoints?.join(';') ?? ''}`;
-      const current = lines.get(id);
+      const current = routes.get(id);
       if (current?.key === key) continue;
-      if (current) removeLine(id, current.line);
+      if (current) removeRoute(id, current.mesh);
 
       let points;
       if (waypoints) {
@@ -66,13 +67,17 @@ export function createManualFlightRoutes(scene, vertiports, terrain) {
         points = Array.from(profile.xs, (x, index) => new THREE.Vector3(x, profile.ys[index], profile.zs[index]));
       }
 
-      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), material);
-      group.add(line);
-      lines.set(id, { key, line });
+      const curve = new THREE.CurvePath();
+      for (let i = 1; i < points.length; i++) {
+        curve.add(new THREE.LineCurve3(points[i - 1], points[i]));
+      }
+      const mesh = new THREE.Mesh(createRouteTube(curve), material);
+      group.add(mesh);
+      routes.set(id, { key, mesh });
     }
 
-    for (const [id, { line }] of lines) {
-      if (!displayed.has(id)) removeLine(id, line);
+    for (const [id, { mesh }] of routes) {
+      if (!displayed.has(id)) removeRoute(id, mesh);
     }
     for (const id of detours.keys()) {
       if (!activeDetours.has(id)) detours.delete(id);

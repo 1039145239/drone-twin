@@ -1,6 +1,10 @@
 ﻿import * as THREE from 'three';
 import { buildClearanceProfile } from '../geo/routeProfile.js';
 
+export function createRouteTube(curve) {
+  return new THREE.TubeGeometry(curve, 160, 1.4, 6, false);
+}
+
 /** 航线：密集采样地形并提前抬升越过山脊，保证不被山体遮挡 */
 function buildCurve(a, b, rng, groundAt) {
   const prof = buildClearanceProfile(a.x, a.z, b.x, b.z, 40, groundAt, 98);
@@ -114,7 +118,7 @@ export function createNetwork(scene, vertiports, groundAt) {
 
   for (const [i, j] of edges.slice(0, 26)) {
     const curve = buildCurve(vertiports[i], vertiports[j], rng, groundAt);
-    const geo = new THREE.TubeGeometry(curve, 160, 1.4, 6, false);
+    const geo = createRouteTube(curve);
 
     const mat = new THREE.ShaderMaterial({
       uniforms: {
