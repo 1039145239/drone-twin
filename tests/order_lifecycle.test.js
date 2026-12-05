@@ -140,6 +140,23 @@ describe('Order Pricing, Dispatch Scoring & Settlement Lifecycle', () => {
     assert.ok(Array.isArray(scored.data.candidates) && scored.data.candidates.length > 0);
   });
 
+  it('stores a generated demo order with its source and keeps it out of automatic dispatch', async () => {
+    const cCookie = await loginAdmin('role_c', 'demo123');
+    adminCookies.push(cCookie);
+    const created = await apiFetch('/api/orders/new', {
+      method: 'POST',
+      headers: { Cookie: cCookie },
+      body: { source: 'c_demo', hold: true, receiverName: '调度演练', receiverPhone: '—', cargoName: '模拟货物' },
+    });
+    assert.equal(created.status, 200);
+    const order = created.data.order;
+    cleanupOrderIds.push(order.id);
+    const [stored] = await query(`SELECT status, dispatch_hold, extra->>'$.source' AS source
+      FROM delivery_order WHERE id=?`, [order.id]);
+    assert.deepEqual(stored, { status: 'pending', dispatch_hold: 1, source: 'c_demo' });
+    assert.equal((await query('SELECT id FROM task WHERE order_id=?', [order.id])).length, 0);
+  });
+
   it('completes miniapp order -> wechat payment -> confirm -> cancel & refund flow', async () => {
     const token = await loginMiniapp('18000006521', '123456');
     miniappTokens.push(token);

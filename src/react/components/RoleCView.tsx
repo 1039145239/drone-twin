@@ -4,14 +4,7 @@ import { twinStore, useTwinSelector } from '../store/twinStore';
 import { FleetPool } from './FleetPool';
 import { DroneCard } from './DroneCard';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
-import type { OrderItem, OrderMatchPending, PortItem } from '../../types/twin';
-
-const DEFAULT_PORTS: PortItem[] = [
-  { id: 'P04', name: '彭城坝·主枢纽' },
-  { id: 'P03', name: '蔬菜大棚' },
-  { id: 'P06', name: '柑橘基地' },
-  { id: 'P01', name: '砂石码头' },
-];
+import type { OrderItem, OrderMatchPending } from '../../types/twin';
 
 const GATE_DEFS: Array<[string, string]> = [
   ['radius', '① 作业半径'],
@@ -22,13 +15,13 @@ const GATE_DEFS: Array<[string, string]> = [
 ];
 
 const EMPTY_ORDERS: OrderItem[] = [];
+const DEMO_ORDER_SOURCE = 'c_demo';
 
 export function RoleCView() {
   const role = useTwinSelector((s) => s.role);
   const authenticated = useTwinSelector((s) => s.authUser !== null);
   const snap = useTwinSelector((s) => s.snapshot);
   const orders = useTwinSelector((s) => s.orders);
-  const storePorts = useTwinSelector((s) => s.ports);
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
 
   const [cDispatchMode, setCDispatchMode] = useState<'auto' | 'confirm_b'>('auto');
@@ -39,17 +32,9 @@ export function RoleCView() {
   const [verifiedMatch, setVerifiedMatch] = useState<string | null>(null);
   const [businessDispatching, setBusinessDispatching] = useState(false);
   const [gateAnimStep, setGateAnimStep] = useState(5);
-  const [liveFormOpen, setLiveFormOpen] = useState(false);
+  const [creatingDemoOrder, setCreatingDemoOrder] = useState(false);
+  const [demoOrderNotice, setDemoOrderNotice] = useState('');
   const [pendingPreflightIds, setPendingPreflightIds] = useState<string[]>([]);
-
-  // Live form fields
-  const portsList = storePorts.length ? storePorts : DEFAULT_PORTS;
-  const [lfFrom, setLfFrom] = useState('P04');
-  const [lfTo, setLfTo] = useState('P03');
-  const [lfName, setLfName] = useState('直播客户·张先生');
-  const [lfPhone, setLfPhone] = useState('138****5190');
-  const [lfCargo, setLfCargo] = useState('青花椒/柑橘');
-  const [lfKg, setLfKg] = useState('24');
 
   const leftEl = typeof document !== 'undefined' ? document.getElementById('react-panel-left') : null;
   const rightEl = typeof document !== 'undefined' ? document.getElementById('react-panel-right') : null;
@@ -76,14 +61,6 @@ export function RoleCView() {
       setCDispatchMode(snap.defaultDispatchMode);
     }
   }, [snap?.defaultDispatchMode, userPickedMode]);
-
-  // Keep default live form ports aligned when loaded
-  useEffect(() => {
-    if (portsList.length > 1) {
-      setLfFrom((prev) => (portsList.some((p) => p.id === prev) ? prev : portsList[0].id));
-      setLfTo((prev) => (portsList.some((p) => p.id === prev) ? prev : portsList[1].id));
-    }
-  }, [portsList.length]);
 
   // Gate 5-light reveal animation
   useEffect(() => {
@@ -229,14 +206,24 @@ export function RoleCView() {
     }
   }
 
-  async function handleNewOrder() {
-    const orderId = pending?.order.id;
-    if (orderId) await releaseOrder(orderId);
-    return openOrderMatch('/api/orders/new', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hold: true }),
-    });
+  async function generateDemoOrder() {
+    setCreatingDemoOrder(true);
+    setDemoOrderNotice('');
+    try {
+      const response = await fetch('/api/orders/new', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: DEMO_ORDER_SOURCE, hold: true, receiverName: '调度演练', receiverPhone: '—', cargoName: '模拟货物' }),
+      });
+      const data = await response.json() as { order?: { id: string }; error?: string };
+      if (!response.ok || !data.order?.id) throw new Error(data.error || '生成模拟订单失败');
+      setDemoOrderNotice(`模拟订单 ${data.order.id} 已生成，可在订单池打开撮合。`);
+      await refreshOrdersAndSnap();
+    } catch (error) {
+      setDemoOrderNotice(error instanceof Error ? error.message : '生成模拟订单失败');
+    } finally {
+      setCreatingDemoOrder(false);
+    }
   }
 
   async function handleSwitchAutoConfirm(val: boolean) {
@@ -267,25 +254,6 @@ export function RoleCView() {
     } finally {
       setSwitchingDispatchMode(false);
     }
-  }
-
-  async function handleSubmitLiveForm() {
-    await fetch('/api/orders/new', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        source: 'd_live',
-        hold: false,
-        from_port: lfFrom,
-        to_port: lfTo,
-        receiverName: lfName,
-        receiverPhone: lfPhone,
-        cargoName: lfCargo,
-        weight_kg: Number(lfKg) || 20,
-      }),
-    });
-    setLiveFormOpen(false);
-    await refreshOrdersAndSnap();
   }
 
   async function handleTakeoverToAuto(boId: string, taskId?: string | number | null) {
@@ -390,14 +358,12 @@ export function RoleCView() {
                 <button
                   type="button"
                   className="cmd tiny"
-                  disabled={dispatchControlsBusy}
                   onClick={() => {
-                    const orderId = pending.order.id;
                     setPending(null);
-                    void releaseOrder(orderId);
+                    setVerifiedMatch(null);
                   }}
                 >
-                  {dispatchToB ? '收起并派给 B 岗' : '收起并自动派'}
+                  收起撮合
                 </button>
               </div>
 
@@ -472,90 +438,11 @@ export function RoleCView() {
           )}
 
           <div className="panel-head">
-            <h3 className="panel-title">双源订单池</h3>
-            <div style={{ display: 'flex', gap: 4 }}>
-              <button
-                type="button"
-                className="cmd tiny warn"
-                onClick={() => setLiveFormOpen((v) => !v)}
-              >
-                {liveFormOpen ? '收起直播单' : '+ D岗直播单'}
-              </button>
-              <button type="button" className="cmd tiny" disabled={dispatchControlsBusy} onClick={handleNewOrder}>
-                + 新建撮合
-              </button>
-            </div>
+            <h3 className="panel-title">订单池</h3>
           </div>
 
-          {liveFormOpen && (
-            <div className="mini-form anim-in">
-              <div style={{ fontSize: 11, color: '#7fd4f5', fontWeight: 600, marginBottom: 6 }}>
-                📺 D 岗直播间快速录单
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 6 }}>
-                <label className="muted" style={{ fontSize: 10 }}>
-                  起点
-                  <select id="lf-from" value={lfFrom} onChange={(e) => setLfFrom(e.target.value)}>
-                    {portsList.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.id} · {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="muted" style={{ fontSize: 10 }}>
-                  终点
-                  <select id="lf-to" value={lfTo} onChange={(e) => setLfTo(e.target.value)}>
-                    {portsList.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.id} · {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 6 }}>
-                <label className="muted" style={{ fontSize: 10 }}>
-                  收货人
-                  <input id="lf-name" value={lfName} onChange={(e) => setLfName(e.target.value)} />
-                </label>
-                <label className="muted" style={{ fontSize: 10 }}>
-                  脱敏电话
-                  <input id="lf-phone" value={lfPhone} onChange={(e) => setLfPhone(e.target.value)} />
-                </label>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 8 }}>
-                <label className="muted" style={{ fontSize: 10 }}>
-                  货物品类
-                  <input id="lf-cargo" value={lfCargo} onChange={(e) => setLfCargo(e.target.value)} />
-                </label>
-                <label className="muted" style={{ fontSize: 10 }}>
-                  重量(kg)
-                  <input
-                    id="lf-kg"
-                    type="number"
-                    min={1}
-                    max={95}
-                    value={lfKg}
-                    onChange={(e) => setLfKg(e.target.value)}
-                  />
-                </label>
-              </div>
-              <button
-                type="button"
-                className="ctrl small go"
-                id="lf-submit"
-                disabled={dispatchControlsBusy}
-                style={{ width: '100%' }}
-                onClick={handleSubmitLiveForm}
-              >
-                确认提交 D岗直播订单
-              </button>
-            </div>
-          )}
-
           {!merged.length && (
-            <div className="muted small">当前暂无订单，可通过小程序下单、D岗直播录单或点击「+ 新建撮合」。</div>
+            <div className="muted small">当前暂无订单，请通过小程序下单。</div>
           )}
 
           {merged.slice(0, 6).map((o) => {
@@ -568,7 +455,8 @@ export function RoleCView() {
               ex = {};
             }
             const svc = ex.serviceType === 'spray' ? '打药' : ex.serviceType === 'spread' ? '撒肥' : '吊运';
-            const src = ex.source === 'miniapp' ? '小程序' : ex.source === 'd_live' ? 'D岗直播' : '调度';
+            const isDemo = ex.source === DEMO_ORDER_SOURCE;
+            const src = isDemo ? '模拟' : ex.source === 'miniapp' ? '小程序' : ex.source === 'd_live' ? 'D岗直播' : '调度';
             const srcCls = ex.source === 'miniapp' ? 'info' : ex.source === 'd_live' ? 'warn' : 'ok';
             const receiver = String(ex.farmerName || ex.receiverName || '彭城坝农户');
             const phone = String(ex.farmerPhone || '180****6521');
@@ -619,7 +507,7 @@ export function RoleCView() {
                   </span>
                 </div>
                 <div className="muted" style={{ fontSize: 10, marginTop: 3 }}>
-                  {receiver} ({phone}) · {cargo} {scaleTxt}
+                  {receiver}{!isDemo && ` (${phone})`} · {cargo} {scaleTxt}
                 </div>
                 <div style={{ fontSize: 10.5, color: '#cfe6ff', marginTop: 2 }}>
                   起运: {fromTxt} → 目的: {plotTxt}
@@ -743,6 +631,17 @@ export function RoleCView() {
           })}
 
           <h3 className="panel-title">异常应急处置与演练</h3>
+          <div className="ctrl-row">
+            <button
+              type="button"
+              className="ctrl small"
+              disabled={creatingDemoOrder || dispatchControlsBusy}
+              onClick={() => void generateDemoOrder()}
+            >
+              生成模拟订单
+            </button>
+          </div>
+          {demoOrderNotice && <div className="muted small" role="status">{demoOrderNotice}</div>}
           <div className="ctrl-row">
             <button
               type="button"

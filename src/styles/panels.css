@@ -1559,31 +1559,6 @@
   }
   .order-card:hover { border-color: rgba(40, 215, 255, 0.45); background: rgba(20, 40, 62, 0.72); }
   .order-card:active { transform: scale(0.985); }
-  .mini-form {
-    padding: 8px 10px;
-    margin-bottom: 10px;
-    border-radius: 7px;
-    background: rgba(14, 30, 48, 0.9);
-    border: 1px solid rgba(40, 215, 255, 0.36);
-  }
-  .mini-form.anim-in {
-    animation: miniFormIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-  @keyframes miniFormIn {
-    0% { opacity: 0; transform: translateY(-8px) scale(0.98); }
-    100% { opacity: 1; transform: translateY(0) scale(1); }
-  }
-  .mini-form select, .mini-form input {
-    width: 100%;
-    padding: 4px 6px;
-    margin-top: 2px;
-    font-family: inherit;
-    font-size: 11px;
-    color: #eaf6ff;
-    background: rgba(18, 34, 52, 0.95);
-    border: 1px solid rgba(110, 160, 200, 0.32);
-    border-radius: 4px;
-  }
 
   /* A 岗 / D 岗宽屏 2D 工作台 */
   .board-a,
@@ -1770,7 +1745,7 @@
     .cockpit, .meltdown-banner, .fpv-reticle, .wb-modal, .wb-box, .b-global-popup, .ctrl, .subtab, .cmd, .seg-row button, .speed-bar button, .a-nav button {
       transition: none !important;
     }
-    .b-global-card, .mini-form.anim-in, .d-notice.on, #a-content.tab-entering, #d-tab-content.tab-entering {
+    .b-global-card, .d-notice.on, #a-content.tab-entering, #d-tab-content.tab-entering {
       animation: none !important;
     }
   }
