@@ -353,5 +353,8 @@ export function createNfzController({ THREE, scene, canvas, camera, raycaster, n
     undoPoint,
     updateNoFlyZones,
     updateDetourRoutes,
+    setDetourRoutesVisible(visible) {
+      detourLinesGroup.visible = visible;
+    },
   };
 }

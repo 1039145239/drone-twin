@@ -423,9 +423,9 @@ export function createFleet(scene, max = 64) {
   scene.add(rotorMesh);
   scene.add(blurMesh);
   scene.add(halos);
-  scene.add(legs);
-  scene.add(planLegs);
-  scene.add(dests);
+  const routeGroup = new THREE.Group();
+  routeGroup.add(legs, planLegs, dests);
+  scene.add(routeGroup);
 
   // 快照缓冲：保留最近若干帧，按渲染时刻找前后两帧插值
   const buf = [];
@@ -762,5 +762,5 @@ export function createFleet(scene, max = 64) {
     return placed;
   }
 
-  return { mesh, rotorMesh, blurMesh, halos, legs, push, update, ids, get latest() { return next; } };
+  return { mesh, rotorMesh, blurMesh, halos, legs, routeGroup, push, update, ids, get latest() { return next; } };
 }

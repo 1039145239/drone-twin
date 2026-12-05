@@ -10,6 +10,7 @@ export interface TwinStoreState {
   ports: PortItem[];
   selectedDroneId: string | null;
   bCamMode: 'chase' | 'fpv' | null;
+  bManualDroneId: string | null;
   selectedVillage: { id?: string; name?: string } | null;
   detailDroneId: string | null;
   passwordModalOpen: boolean;
@@ -29,6 +30,7 @@ let state: TwinStoreState = {
   ports: [],
   selectedDroneId: null,
   bCamMode: null,
+  bManualDroneId: null,
   selectedVillage: null,
   detailDroneId: null,
   passwordModalOpen: false,
@@ -108,6 +110,12 @@ export const twinStore = {
   setBCamMode(bCamMode: 'chase' | 'fpv' | null) {
     if (state.bCamMode === bCamMode) return;
     state = { ...state, bCamMode };
+    emit();
+  },
+
+  setBManualDroneId(bManualDroneId: string | null) {
+    if (state.bManualDroneId === bManualDroneId) return;
+    state = { ...state, bManualDroneId };
     emit();
   },
 

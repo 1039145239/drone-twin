@@ -1,9 +1,8 @@
 ﻿import * as THREE from 'three';
 import { buildClearanceProfile } from '../geo/routeProfile.js';
 
-export function createRouteTube(curve) {
-  return new THREE.TubeGeometry(curve, 160, 1.4, 6, false);
-}
+export const ROUTE_RADIUS = 1.4;
+export const ROUTE_RADIAL_SEGMENTS = 6;
 
 /** 航线：密集采样地形并提前抬升越过山脊，保证不被山体遮挡 */
 function buildCurve(a, b, rng, groundAt) {
@@ -49,6 +48,8 @@ export function createNetwork(scene, vertiports, groundAt) {
 
   const group = new THREE.Group();
   scene.add(group);
+  const routeGroup = new THREE.Group();
+  group.add(routeGroup);
 
   // ---- 起降点标记 ----
   const ringMat = new THREE.MeshBasicMaterial({
@@ -118,7 +119,7 @@ export function createNetwork(scene, vertiports, groundAt) {
 
   for (const [i, j] of edges.slice(0, 26)) {
     const curve = buildCurve(vertiports[i], vertiports[j], rng, groundAt);
-    const geo = createRouteTube(curve);
+    const geo = new THREE.TubeGeometry(curve, 160, ROUTE_RADIUS, ROUTE_RADIAL_SEGMENTS, false);
 
     const mat = new THREE.ShaderMaterial({
       uniforms: {
@@ -134,7 +135,7 @@ export function createNetwork(scene, vertiports, groundAt) {
 
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 2;
-    group.add(mesh);
+    routeGroup.add(mesh);
     materials.push(mat);
 
     routes.push({ curve, mesh, from: i, to: j });
@@ -142,6 +143,7 @@ export function createNetwork(scene, vertiports, groundAt) {
 
   return {
     group,
+    routeGroup,
     routes,
     vertiports,
     update(elapsed) {

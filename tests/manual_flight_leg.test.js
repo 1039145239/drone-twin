@@ -14,41 +14,57 @@ const manualDrone = {
 };
 
 test('manual pickup uses the current flight leg when telemetry is ready', async () => {
-  const { resolveManualFlightLeg } = await import('../src/geo/manualFlightLeg.mjs');
-  const route = resolveManualFlightLeg(manualDrone, order, ports, portNames);
-  assert.deepEqual(route.start, home);
-  assert.deepEqual(route.end, pickup);
-  assert.equal(resolveManualFlightLeg(manualDrone, undefined, ports, portNames).key, route.key);
+  const { resolveManualFlightTarget } = await import('../src/geo/manualFlightLeg.mjs');
+  assert.deepEqual(resolveManualFlightTarget(manualDrone, order, ports, portNames), pickup);
+  assert.deepEqual(resolveManualFlightTarget(manualDrone, undefined, ports, portNames), pickup);
 });
 
 test('manual delivery switches to the drop-off even while telemetry points to the pickup', async () => {
-  const { resolveManualFlightLeg } = await import('../src/geo/manualFlightLeg.mjs');
+  const { resolveManualFlightTarget } = await import('../src/geo/manualFlightLeg.mjs');
   const takingOff = { ...manualDrone, stage: 'to_dest', lon: pickup[0], lat: pickup[1] };
-  const route = resolveManualFlightLeg(takingOff, order, ports, portNames);
-  assert.deepEqual(route.start, pickup);
-  assert.deepEqual(route.end, destination);
-  assert.notEqual(route.key, resolveManualFlightLeg(manualDrone, order, ports, portNames).key);
-  assert.equal(resolveManualFlightLeg({ ...takingOff, legFrom: pickup, legTo: destination }, order, ports, portNames).key, route.key);
-  assert.equal(resolveManualFlightLeg(takingOff, undefined, ports, portNames).key, route.key);
+  assert.deepEqual(resolveManualFlightTarget(takingOff, order, ports, portNames), destination);
+  assert.deepEqual(resolveManualFlightTarget(takingOff, undefined, ports, portNames), destination);
 });
 
 test('takeover during initial takeoff resolves zero-length placeholder endpoints', async () => {
-  const { resolveManualFlightLeg } = await import('../src/geo/manualFlightLeg.mjs');
-  const route = resolveManualFlightLeg({ ...manualDrone, legFrom: pickup, legTo: pickup }, { ...order, status: 'assigned' }, ports, portNames);
-  assert.deepEqual(route.start, home);
-  assert.deepEqual(route.end, pickup);
+  const { resolveManualFlightTarget } = await import('../src/geo/manualFlightLeg.mjs');
+  const takingOff = { ...manualDrone, legFrom: pickup, legTo: pickup };
+  assert.deepEqual(resolveManualFlightTarget(takingOff, { ...order, status: 'assigned' }, ports, portNames), pickup);
 });
 
 test('manual guidance is limited to an active, B-confirmed delivery leg', async () => {
-  const { resolveManualFlightLeg } = await import('../src/geo/manualFlightLeg.mjs');
+  const { resolveManualFlightTarget } = await import('../src/geo/manualFlightLeg.mjs');
   for (const changes of [
     { status: 'enroute' }, { stage: 'returning' }, { orderId: null }, { orderId: 'O2' },
     { planMeta: { ...manualDrone.planMeta, bConfirmed: false } },
     { planMeta: { ...manualDrone.planMeta, dispatchMode: 'auto' } },
   ]) {
-    assert.equal(resolveManualFlightLeg({ ...manualDrone, ...changes }, order, ports, portNames), null);
+    assert.equal(resolveManualFlightTarget({ ...manualDrone, ...changes }, order, ports, portNames), null);
   }
   for (const status of ['delivered', 'cancelled', 'pending']) {
-    assert.equal(resolveManualFlightLeg(manualDrone, { ...order, status }, ports, portNames), null);
+    assert.equal(resolveManualFlightTarget(manualDrone, { ...order, status }, ports, portNames), null);
   }
+});
+
+test('the controlled drone takes priority over another manual drone and the selected drone', async () => {
+  const { selectManualFlightDrone } = await import('../src/geo/manualFlightLeg.mjs');
+  const other = { id: 'D1', status: 'manual' };
+  const controlled = { id: 'D2', status: 'manual' };
+  const automatic = { id: 'D3', status: 'enroute' };
+  const placed = [other, controlled, automatic];
+
+  assert.equal(selectManualFlightDrone(placed, controlled.id, automatic.id), controlled);
+  assert.equal(selectManualFlightDrone(placed, null, controlled.id), controlled);
+  assert.equal(selectManualFlightDrone(placed, null, automatic.id), null);
+  assert.equal(selectManualFlightDrone(placed, null, null), other);
+  assert.equal(selectManualFlightDrone([automatic], null, null), null);
+});
+
+test('manual guidance skips detour waypoints behind the rendered aircraft', async () => {
+  const { nextDetourWaypoint } = await import('../src/geo/manualFlightLeg.mjs');
+  const detour = [{ x: 0, z: 0 }, { x: 60, z: 40 }, { x: 120, z: 40 }, { x: 180, z: 0 }];
+  assert.equal(nextDetourWaypoint({ x: 10, z: 9 }, detour), 1);
+  assert.equal(nextDetourWaypoint({ x: 95, z: 43 }, detour), 2);
+  assert.equal(nextDetourWaypoint({ x: 165, z: 11 }, detour), 3);
+  assert.equal(nextDetourWaypoint(detour[1], detour), 2);
 });

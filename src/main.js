@@ -6,6 +6,7 @@ import { createTerrain } from './geo/terrain.js';
 import { createNetwork } from './scene/routes.js';
 import { createFleet } from './scene/fleet.js';
 import { createManualFlightRoutes } from './scene/manualFlightRoutes.js';
+import { selectManualFlightDrone } from './geo/manualFlightLeg.mjs';
 import { createLabels } from './scene/labels.js';
 import { createGreenhouseCluster } from './scene/greenhouse.js';
 import { createBuildings3D } from './scene/buildings3d.js';
@@ -675,7 +676,12 @@ function renderFrame() {
   if (fleet && terrain) {
     const renderTs = Date.now() + clockOffset - 150;
     const placed = fleet.update(renderTs, terrain.project, terrain.sampleHeight, camera.position);
-    manualFlightRoutes.group.visible = twinStore.getState().role === 'B';
+    const { role, bManualDroneId, selectedDroneId } = twinStore.getState();
+    const manualDrone = role === 'B' ? selectManualFlightDrone(placed, bManualDroneId, selectedDroneId) : null;
+    manualFlightRoutes.update(manualDrone);
+    network.routeGroup.visible = !manualDrone;
+    fleet.routeGroup.visible = !manualDrone;
+    nfz.setDetourRoutesVisible(!manualDrone);
     updateDroneLabels(placed);
 
     // 冲突连线

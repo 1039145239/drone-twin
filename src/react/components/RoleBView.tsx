@@ -113,6 +113,7 @@ export function RoleBView() {
   useEffect(() => {
     if (!manualId) return;
     window.__manualFlightActive = true;
+    twinStore.setBManualDroneId(manualId);
     manualKeysRef.current.clear();
     lastZeroSentRef.current = false;
 
@@ -142,6 +143,7 @@ export function RoleBView() {
       window.removeEventListener('keyup', onKeyUp);
       window.clearInterval(timer);
       window.__manualFlightActive = false;
+      twinStore.setBManualDroneId(null);
       manualKeysRef.current.clear();
     };
   }, [manualId]);
