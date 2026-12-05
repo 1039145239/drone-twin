@@ -219,6 +219,21 @@ test('automatic matching reports a failed attempt and retries when the order mee
   assert.equal(sim.state.automaticMatchFailures.has(order), false);
 });
 
+test('automatic matching reports an operating blocker ahead of a known loss', async (t) => {
+  const { order, droneId } = await dispatchFixture(t, { extra: { amount: 0 } });
+  const lastDispatch = sim.state.lastDispatch;
+  t.after(() => { sim.state.lastDispatch = lastDispatch; });
+  sim.state.drones.get(droneId).battery = 10;
+  await sim.releaseOrderHold(order.id, 'auto');
+  sim.state.lastDispatch = 0;
+  await tryDispatch();
+
+  const { candidates: [candidate] } = await sim.scoreForOrder(order.id, 'auto');
+  assert.equal(candidate.gates.cost.ok, false);
+  assert.equal(candidate.businessOverrideEligible, false);
+  assert.equal(pendingDispatchStage(order), '撮合失败 · 剩余电量不足');
+});
+
 test('switching to automatic flight queues confirmed miniapp orders and preserves order gates', async (t) => {
   const configKey = 'dispatch.confirmation';
   const [previous] = await query('SELECT value FROM config WHERE `key`=?', [configKey]);

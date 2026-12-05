@@ -4,6 +4,7 @@ import { twinStore, useTwinSelector } from '../store/twinStore';
 import { FleetPool } from './FleetPool';
 import { DroneCard } from './DroneCard';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
+import { GROUP_MARGIN_FAILED, MARGIN_FAILED, MATCH_FAILED_PREFIX } from '../../../shared/dispatch_stages.mjs';
 import type { OrderItem, OrderMatchPending } from '../../types/twin';
 
 const GATE_DEFS: Array<[string, string]> = [
@@ -16,7 +17,7 @@ const GATE_DEFS: Array<[string, string]> = [
 
 const EMPTY_ORDERS: OrderItem[] = [];
 const DEMO_ORDER_SOURCE = 'c_demo';
-const MATCH_FAILED_PREFIX = '撮合失败 · ';
+type MatchPurpose = 'manual' | 'businessOverride';
 
 export function RoleCView() {
   const role = useTwinSelector((s) => s.role);
@@ -30,6 +31,7 @@ export function RoleCView() {
   const [userPickedMode, setUserPickedMode] = useState(false);
   const [cDispatchNotice, setCDispatchNotice] = useState('');
   const [pending, setPending] = useState<OrderMatchPending | null>(null);
+  const [matchPurpose, setMatchPurpose] = useState<MatchPurpose>('manual');
   const [verifiedMatch, setVerifiedMatch] = useState<string | null>(null);
   const [businessDispatching, setBusinessDispatching] = useState(false);
   const [gateAnimStep, setGateAnimStep] = useState(5);
@@ -97,13 +99,17 @@ export function RoleCView() {
     }
   }
 
-  const matchOrderId = pending?.order.id;
-  const matchKey = `${matchOrderId}:${cDispatchMode}`;
+  const autoConfirm = snap?.autoConfirmOrders ?? true;
+  const isOverrideMatch = matchPurpose === 'businessOverride';
+  const canShowMatch = pending !== null && (isOverrideMatch || !autoConfirm || pending.order.extra?.source === DEMO_ORDER_SOURCE);
+  const matchOrderId = canShowMatch ? pending?.order.id : undefined;
+  const matchDispatchMode = (isOverrideMatch && pending?.order.dispatchMode) || cDispatchMode;
+  const matchKey = `${matchOrderId}:${matchDispatchMode}`;
 
   useEffect(() => {
     if (role !== 'C' || !authenticated || !matchOrderId || businessDispatching) return;
     const controller = new AbortController();
-    const url = '/api/orders/score?' + new URLSearchParams({ orderId: matchOrderId, mode: cDispatchMode });
+    const url = '/api/orders/score?' + new URLSearchParams({ orderId: matchOrderId, mode: matchDispatchMode });
     let inFlight = false;
     const refresh = async () => {
       if (inFlight || document.visibilityState !== 'visible') return;
@@ -137,7 +143,7 @@ export function RoleCView() {
       window.removeEventListener('twin:refresh-open-match', refresh);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [role, authenticated, matchOrderId, cDispatchMode, matchKey, businessDispatching]);
+  }, [role, authenticated, matchOrderId, matchDispatchMode, matchKey, businessDispatching]);
 
   // Clear open match if order cancelled or no longer pending
   const memOrders = snap?.orders ?? EMPTY_ORDERS;
@@ -145,23 +151,23 @@ export function RoleCView() {
   const cancelledIds = new Set(combinedOrderRows.filter((o) => o?.status === 'cancelled').map((o) => o.id));
   const previewRow = pending ? combinedOrderRows.find((o) => o?.id === pending.order.id) : null;
   useEffect(() => {
-    if (pending && (cancelledIds.has(pending.order.id) || (previewRow && previewRow.status !== 'pending'))) {
+    if (pending && (!canShowMatch || cancelledIds.has(pending.order.id) || (previewRow && previewRow.status !== 'pending'))) {
       setPending(null);
     }
-  }, [pending?.order.id, previewRow?.status, cancelledIds.size]);
+  }, [pending?.order.id, canShowMatch, previewRow?.status, cancelledIds.size]);
 
   if (role !== 'C' || !leftEl || !rightEl) return null;
 
-  const autoConfirm = snap?.autoConfirmOrders !== undefined ? Boolean(snap.autoConfirmOrders) : true;
   const dispatchToB = cDispatchMode === 'confirm_b';
   const dispatchControlsBusy = switchingDispatchMode || businessDispatching;
 
-  async function openOrderMatch(url: string, options: RequestInit) {
+  async function openOrderMatch(url: string, options: RequestInit, purpose: MatchPurpose = 'manual') {
     try {
       const r = await fetch(url, options);
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || '撮合请求失败');
       setVerifiedMatch(null);
+      setMatchPurpose(purpose);
       setPending(data as OrderMatchPending);
     } catch (e) {
       window.alert(e instanceof Error ? e.message : '撮合请求失败');
@@ -169,7 +175,7 @@ export function RoleCView() {
     await refreshOrdersAndSnap();
   }
 
-  async function sendDispatchAction(url: string, orderId: string, values: Record<string, unknown>) {
+  async function sendDispatchAction(url: string, orderId: string, values: Record<string, unknown>, confirmationNotice?: string) {
     try {
       const res = await fetch(url, {
         method: 'POST',
@@ -180,7 +186,9 @@ export function RoleCView() {
       if (!res.ok || !data.ok) throw new Error(data.error || '派单失败');
       setPending((current) => current?.order.id === orderId ? null : current);
       const count = data.queuedCount ?? 0;
-      if (data.taskId) {
+      if (confirmationNotice) {
+        setCDispatchNotice(confirmationNotice);
+      } else if (data.taskId) {
         const stage = data.mode === 'confirm_b' ? '等待 B 岗安检' : '按指令自动飞行';
         setCDispatchNotice(`${orderId} ${data.businessOverride ? '已经营特批派给' : '已派给'} ${data.drone}，${stage}${count ? `。同组另有 ${count} 个架次已入队` : ''}`);
       } else {
@@ -197,11 +205,17 @@ export function RoleCView() {
     return sendDispatchAction('/api/orders/release', orderId, { mode: cDispatchMode });
   }
 
+  function confirmForAutomaticMatching(orderId: string, needsPayment: boolean) {
+    const action = needsPayment ? 'match' : dispatchToB ? 'to_b' : 'auto_dispatch';
+    return sendDispatchAction('/api/orders/confirm', orderId, { action, mode: cDispatchMode },
+      needsPayment ? `${orderId} 已确认，付款后进入派单队列` : undefined);
+  }
+
   async function dispatchWithBusinessOverride(orderId: string, droneId: string) {
     setBusinessDispatching(true);
     setVerifiedMatch(null);
     try {
-      await sendDispatchAction('/api/orders/dispatch', orderId, { droneId, mode: cDispatchMode, businessOverride: true });
+      await sendDispatchAction('/api/orders/dispatch', orderId, { droneId, mode: matchDispatchMode, businessOverride: true });
     } finally {
       setBusinessDispatching(false);
     }
@@ -333,7 +347,7 @@ export function RoleCView() {
             </div>
           )}
 
-          {pending && (
+          {pending && canShowMatch && (
             <div
               className="match-box"
               style={{
@@ -347,7 +361,7 @@ export function RoleCView() {
             >
               <div className="panel-head">
                 <div className="match-title">
-                  五约束亮灯撮合 · {pending.order.from_port}→{pending.order.to_port} ({pending.order.weight_kg}kg)
+                  {isOverrideMatch ? '经营特批校核' : '五约束亮灯撮合'} · {pending.order.from_port}→{pending.order.to_port} ({pending.order.weight_kg}kg)
                 </div>
                 <button
                   type="button"
@@ -357,7 +371,7 @@ export function RoleCView() {
                     setVerifiedMatch(null);
                   }}
                 >
-                  收起撮合
+                  {isOverrideMatch ? '关闭特批校核' : '收起撮合'}
                 </button>
               </div>
 
@@ -405,7 +419,7 @@ export function RoleCView() {
                       </div>
                       <b className="m-score">{c.reject ? '—' : c.score.toFixed(3)}</b>
                       <div className="match-actions">
-                        {!c.reject && (
+                        {!isOverrideMatch && !c.reject && (
                           <button
                             type="button"
                             className="cmd tiny"
@@ -474,6 +488,10 @@ export function RoleCView() {
             const matchFailure = st === 'pending' && !isUnconfirmed && chainTxt.startsWith(MATCH_FAILED_PREFIX)
               ? chainTxt.slice(MATCH_FAILED_PREFIX.length)
               : null;
+            const manualMatching = !autoConfirm || isDemo;
+            const needsPayment = ex.paymentRequired === true && (mem.paymentStatus ?? o.paymentStatus) !== 'succeeded';
+            const canRelease = !needsPayment && (mem.hold ?? o.hold) && (!dispatchToB || !manualMatching);
+            const canOpenOverride = !manualMatching && (matchFailure === MARGIN_FAILED || matchFailure === GROUP_MARGIN_FAILED);
             const stCls =
               matchFailure ? 'bad' : st === 'delivered' ? 'ok' : isUnconfirmed || st === 'awaiting_b' || st === 'land_transfer' ? 'warn' : 'info';
 
@@ -531,7 +549,7 @@ export function RoleCView() {
                   </div>
                 )}
 
-                {st === 'pending' && (
+                {st === 'pending' && (isUnconfirmed || manualMatching || canRelease || canOpenOverride) && (
                   <div style={{ display: 'flex', gap: 5, marginTop: 5, flexWrap: 'wrap' }}>
                     {isUnconfirmed ? (
                       <button
@@ -540,31 +558,55 @@ export function RoleCView() {
                         disabled={dispatchControlsBusy}
                         onClick={(ev) => {
                           ev.stopPropagation();
-                          void openOrderMatch('/api/orders/confirm', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ orderId: o.id, action: 'match', mode: cDispatchMode }),
-                          });
+                          if (manualMatching) {
+                            void openOrderMatch('/api/orders/confirm', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ orderId: o.id, action: 'match', mode: cDispatchMode }),
+                            });
+                          } else {
+                            void confirmForAutomaticMatching(o.id, needsPayment);
+                          }
                         }}
                       >
-                        确认并撮合
+                        {manualMatching ? '确认并撮合' : '确认订单'}
                       </button>
                     ) : (
                       <>
-                        <button
-                          type="button"
-                          className="cmd tiny"
-                          onClick={(ev) => {
-                            ev.stopPropagation();
-                            void openOrderMatch(
-                              '/api/orders/score?' + new URLSearchParams({ orderId: o.id, mode: cDispatchMode }),
-                              { cache: 'no-store' }
-                            );
-                          }}
-                        >
-                          五约束亮灯撮合
-                        </button>
-                        {!dispatchToB && (mem.hold ?? o.hold) && (
+                        {manualMatching && (
+                          <button
+                            type="button"
+                            className="cmd tiny"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              void openOrderMatch(
+                                '/api/orders/score?' + new URLSearchParams({ orderId: o.id, mode: cDispatchMode }),
+                                { cache: 'no-store' }
+                              );
+                            }}
+                          >
+                            五约束亮灯撮合
+                          </button>
+                        )}
+                        {canOpenOverride && (
+                          <button
+                            type="button"
+                            className="cmd tiny warn business-override"
+                            disabled={dispatchControlsBusy || isMelt}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              const mode = mem.dispatchMode ?? o.dispatchMode ?? cDispatchMode;
+                              void openOrderMatch(
+                                '/api/orders/score?' + new URLSearchParams({ orderId: o.id, mode }),
+                                { cache: 'no-store' },
+                                'businessOverride'
+                              );
+                            }}
+                          >
+                            经营特批派发
+                          </button>
+                        )}
+                        {canRelease && (
                           <button
                             type="button"
                             className="cmd tiny"
@@ -579,7 +621,7 @@ export function RoleCView() {
                         )}
                       </>
                     )}
-                    {dispatchToB && (
+                    {dispatchToB && manualMatching && (
                       <button
                         type="button"
                         className="cmd tiny warn"

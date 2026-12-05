@@ -490,6 +490,8 @@ export interface OrderMatchPending {
     from_port: string;
     to_port: string;
     weight_kg: number;
+    dispatchMode?: 'auto' | 'confirm_b';
+    extra?: { source?: string };
   };
   candidates: MatchCandidate[];
 }

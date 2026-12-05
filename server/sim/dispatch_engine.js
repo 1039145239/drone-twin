@@ -7,6 +7,7 @@ const { calcCostModel } = require('../analytics');
 const { getOrderGroup, parseOrderExtra, summarizeFulfillment, deliveryDueAt } = require('../order_fulfillment');
 const { checkBooking, checkRoster, checkProfilePermission } = require('../dispatch_policy');
 const { orderQuote, allocateSortieRevenue } = require('../order_pricing');
+const { MARGIN_FAILED, GROUP_MARGIN_FAILED } = require('../../shared/dispatch_stages.mjs');
 const {
   state,
   CRUISE_MPS,
@@ -145,7 +146,7 @@ function scoreCandidates(order, { costModel = state.dispatchCostModel, reservedD
     else if (!g3Ok) reject = '剩余电量不足';
     else if (!hasCost) reject = 'A岗成本模型未就绪';
     else if (!hasQuote) reject = '缺少整单报价或架次分摊';
-    else if (!g5Ok) reject = estMargin < 0 ? '综合毛利不达标' : '同组有架次毛利不达标';
+    else if (!g5Ok) reject = estMargin < 0 ? MARGIN_FAILED : GROUP_MARGIN_FAILED;
 
     const rawScore =
       0.50 * (1 - Math.min(1, distFrom / maxRadiusM)) +

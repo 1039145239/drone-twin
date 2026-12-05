@@ -1,6 +1,7 @@
 const { query } = require('../db');
 const { AppError } = require('../lib/errors');
 const { logger } = require('../lib/logger');
+const { MATCH_FAILED_PREFIX } = require('../../shared/dispatch_stages.mjs');
 
 const log = logger.child({ module: 'simulation-events' });
 
@@ -67,7 +68,7 @@ function pendingDispatchStage(order) {
   const failure = state.automaticMatchFailures.get(order);
   const mode = order.dispatchMode || state.defaultDispatchMode;
   if (!order.hold && !state.weatherMeltdown.active && failure?.mode === mode) {
-    return `撮合失败 · ${failure.reason}`;
+    return `${MATCH_FAILED_PREFIX}${failure.reason}`;
   }
   return !order.hold && order.dispatchMode === 'confirm_b' ? '待派给 B 岗' : '待撮合';
 }
