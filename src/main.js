@@ -5,6 +5,7 @@ import './streamBus.js';
 import { createTerrain } from './geo/terrain.js';
 import { createNetwork } from './scene/routes.js';
 import { createFleet } from './scene/fleet.js';
+import { createManualFlightRoutes } from './scene/manualFlightRoutes.js';
 import { createLabels } from './scene/labels.js';
 import { createGreenhouseCluster } from './scene/greenhouse.js';
 import { createBuildings3D } from './scene/buildings3d.js';
@@ -76,6 +77,7 @@ let buildings3d = null;
 let scenery = null;
 let glbBuildings = null;
 let fleet = null;
+let manualFlightRoutes = null;
 let labels = null;
 let panels = null;
 let clockOffset = 0;
@@ -163,6 +165,7 @@ function connectSnapshotStream() {
         clockOffset = clockOffset * 0.92 + offset * 0.08;
       }
       fleet?.push(snap);
+      manualFlightRoutes?.setSnapshot(snap);
       setText('stat-drones', snap.moving ?? snap.count ?? 0);
       lastConflicts = snap.conflicts || [];
       latestZoneByDrone.clear();
@@ -434,6 +437,8 @@ async function init(currentUser) {
 
   // 4. 机队：数量来自数据库
   fleet = createFleet(scene, 64);
+  manualFlightRoutes = createManualFlightRoutes(scene, projected, terrain);
+  manualFlightRoutes.setSnapshot(twinStore.getState().snapshot);
   const droneRes = await fetch('/api/drones', { cache: 'no-store' });
   const { drones } = await droneRes.json();
 
@@ -670,6 +675,7 @@ function renderFrame() {
   if (fleet && terrain) {
     const renderTs = Date.now() + clockOffset - 150;
     const placed = fleet.update(renderTs, terrain.project, terrain.sampleHeight, camera.position);
+    manualFlightRoutes.group.visible = twinStore.getState().role === 'B';
     updateDroneLabels(placed);
 
     // 冲突连线
