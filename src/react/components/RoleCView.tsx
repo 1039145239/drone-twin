@@ -32,6 +32,7 @@ export function RoleCView() {
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
 
   const [cDispatchMode, setCDispatchMode] = useState<'auto' | 'confirm_b'>('auto');
+  const [switchingDispatchMode, setSwitchingDispatchMode] = useState(false);
   const [userPickedMode, setUserPickedMode] = useState(false);
   const [cDispatchNotice, setCDispatchNotice] = useState('');
   const [pending, setPending] = useState<OrderMatchPending | null>(null);
@@ -174,6 +175,8 @@ export function RoleCView() {
   if (role !== 'C' || !leftEl || !rightEl) return null;
 
   const autoConfirm = snap?.autoConfirmOrders !== undefined ? Boolean(snap.autoConfirmOrders) : true;
+  const dispatchToB = cDispatchMode === 'confirm_b';
+  const dispatchControlsBusy = switchingDispatchMode || businessDispatching;
 
   async function openOrderMatch(url: string, options: RequestInit) {
     try {
@@ -246,6 +249,8 @@ export function RoleCView() {
   }
 
   async function handleSwitchDispatchMode(m: 'auto' | 'confirm_b') {
+    if (m === cDispatchMode || dispatchControlsBusy) return;
+    setSwitchingDispatchMode(true);
     try {
       const res = await fetch('/api/orders/confirm-mode', {
         method: 'POST',
@@ -259,6 +264,8 @@ export function RoleCView() {
       setCDispatchNotice('');
     } catch (err) {
       window.alert(err instanceof Error ? err.message : '派单模式切换失败');
+    } finally {
+      setSwitchingDispatchMode(false);
     }
   }
 
@@ -350,6 +357,7 @@ export function RoleCView() {
                 key={m}
                 type="button"
                 className={cDispatchMode === m ? 'on' : ''}
+                disabled={dispatchControlsBusy}
                 onClick={() => handleSwitchDispatchMode(m)}
               >
                 {lbl}
@@ -382,13 +390,14 @@ export function RoleCView() {
                 <button
                   type="button"
                   className="cmd tiny"
+                  disabled={dispatchControlsBusy}
                   onClick={() => {
                     const orderId = pending.order.id;
                     setPending(null);
                     void releaseOrder(orderId);
                   }}
                 >
-                  {cDispatchMode === 'confirm_b' ? '收起并派给 B 岗' : '收起并自动派'}
+                  {dispatchToB ? '收起并派给 B 岗' : '收起并自动派'}
                 </button>
               </div>
 
@@ -440,16 +449,16 @@ export function RoleCView() {
                           <button
                             type="button"
                             className="cmd tiny"
-                            disabled={businessDispatching}
+                            disabled={dispatchControlsBusy}
                             onClick={() => sendDispatchAction('/api/orders/dispatch', pending.order.id, { droneId: c.drone, mode: cDispatchMode })}
                           >
-                            {cDispatchMode === 'confirm_b' ? '派给 B 岗' : '派它'}
+                            {dispatchToB ? '派给 B 岗' : '自动飞行派单'}
                           </button>
                         )}
                         <button
                           type="button"
                           className="cmd tiny warn business-override"
-                          disabled={businessDispatching || isMelt || verifiedMatch !== matchKey || !c.businessOverrideEligible}
+                          disabled={dispatchControlsBusy || isMelt || verifiedMatch !== matchKey || !c.businessOverrideEligible}
                           onClick={() => void dispatchWithBusinessOverride(pending.order.id, c.drone)}
                         >
                           经营特批派发
@@ -472,7 +481,7 @@ export function RoleCView() {
               >
                 {liveFormOpen ? '收起直播单' : '+ D岗直播单'}
               </button>
-              <button type="button" className="cmd tiny" onClick={handleNewOrder}>
+              <button type="button" className="cmd tiny" disabled={dispatchControlsBusy} onClick={handleNewOrder}>
                 + 新建撮合
               </button>
             </div>
@@ -536,6 +545,7 @@ export function RoleCView() {
                 type="button"
                 className="ctrl small go"
                 id="lf-submit"
+                disabled={dispatchControlsBusy}
                 style={{ width: '100%' }}
                 onClick={handleSubmitLiveForm}
               >
@@ -642,6 +652,7 @@ export function RoleCView() {
                       <button
                         type="button"
                         className="cmd tiny"
+                        disabled={dispatchControlsBusy}
                         onClick={(ev) => {
                           ev.stopPropagation();
                           void openOrderMatch('/api/orders/confirm', {
@@ -668,10 +679,11 @@ export function RoleCView() {
                         >
                           五约束亮灯撮合
                         </button>
-                        {cDispatchMode === 'auto' && (
+                        {!dispatchToB && (
                           <button
                             type="button"
                             className="cmd tiny"
+                            disabled={dispatchControlsBusy}
                             onClick={(ev) => {
                               ev.stopPropagation();
                               void releaseOrder(o.id);
@@ -682,16 +694,19 @@ export function RoleCView() {
                         )}
                       </>
                     )}
-                    <button
-                      type="button"
-                      className="cmd tiny warn"
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        void sendDispatchAction('/api/orders/confirm', o.id, { action: 'to_b' });
-                      }}
-                    >
-                      直接派给 B 岗
-                    </button>
+                    {dispatchToB && (
+                      <button
+                        type="button"
+                        className="cmd tiny warn"
+                        disabled={dispatchControlsBusy}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          void sendDispatchAction('/api/orders/confirm', o.id, { action: 'to_b' });
+                        }}
+                      >
+                        直接派给 B 岗
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

@@ -135,6 +135,17 @@ test('business override assigns only the selected loss-making sortie and preserv
   assert.match(decision.reason, /^经营特批.*毛利/);
 });
 
+test('business override in automatic flight mode skips the B handoff', async (t) => {
+  const { order, droneId } = await dispatchFixture(t, { extra: { amount: 0 } });
+  const result = await sim.dispatchManual(order.id, droneId, 'auto', { businessOverride: true });
+  assert.equal(result.businessOverride, true);
+  assert.equal(result.mode, 'auto');
+  assert.equal(order.status, 'assigned');
+  assert.equal(sim.state.drones.get(droneId).phase, 'loading');
+  const [stored] = await query('SELECT status, dispatch_mode FROM delivery_order WHERE id=?', [order.id]);
+  assert.deepEqual(stored, { status: 'assigned', dispatch_mode: 'auto' });
+});
+
 test('business override rejects each failed operating gate even after a green preview', async (t) => {
   const { order, droneId } = await dispatchFixture(t, { extra: { amount: 0 } });
   const drone = sim.state.drones.get(droneId);
