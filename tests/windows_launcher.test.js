@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { rm } = require('node:fs/promises');
+const { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { existsSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
@@ -68,4 +69,49 @@ test('Windows reaps owned launcher children when the launcher is terminated', {
   assert.ok(launcher.kill());
   for (let attempt = 0; attempt < 40 && isRunning(pid); attempt++) await sleep(100);
   assert.equal(isRunning(pid), false);
+});
+
+test('Windows clears a temporary demo when its launcher closes and preserves the normal database', {
+  skip: process.platform !== 'win32', timeout: 15000,
+}, async (t) => {
+  const project = await mkdtemp(join(tmpdir(), 'drone-twin-temp-demo-'));
+  const scripts = join(project, 'scripts');
+  const runtime = join(project, '.runtime');
+  const sessionId = randomUUID().replaceAll('-', '');
+  const temporary = join(runtime, 'temporary-demos', sessionId);
+  const persistent = join(runtime, 'mysql-data');
+  const sentinel = join(persistent, 'keep.txt');
+  await mkdir(scripts);
+  await mkdir(persistent, { recursive: true });
+  await writeFile(sentinel, 'existing database');
+  await copyFile(resolve(__dirname, '../scripts/temporary-demo.ps1'), join(scripts, 'temporary-demo.ps1'));
+
+  const code = `
+    $ErrorActionPreference = 'Stop'
+    $owner = Get-Process -Id $PID
+    $started = $owner.StartTime.ToUniversalTime().Ticks
+    $arguments = @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$env:TEMP_DEMO_SCRIPT+'"'),'-SessionId',$env:TEMP_DEMO_ID,'-OwnerProcessId',$PID,'-OwnerStarted',$started)
+    Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -WindowStyle Hidden
+    Start-Sleep -Seconds 60
+  `;
+  const launcher = spawn('powershell.exe', ['-NoProfile', '-Command', code], {
+    windowsHide: true,
+    env: { ...process.env, TEMP_DEMO_SCRIPT: join(scripts, 'temporary-demo.ps1'), TEMP_DEMO_ID: sessionId },
+  });
+  t.after(async () => {
+    launcher.kill();
+    if (resolve(project).startsWith(join(tmpdir(), 'drone-twin-temp-demo-'))) await rm(project, { recursive: true, force: true });
+  });
+
+  const marker = join(temporary, 'launcher-session.json');
+  for (let attempt = 0; attempt < 50 && !existsSync(marker); attempt++) await sleep(100);
+  assert.ok(existsSync(marker), 'cleanup must be registered before creating database files');
+  const nextLevel = join(temporary, 'mysql-data', 'drone_twin_demo');
+  await mkdir(nextLevel, { recursive: true });
+  const data = join(nextLevel, 'orders.ibd');
+  await writeFile(data, 'temporary orders');
+  assert.ok(launcher.kill());
+  for (let attempt = 0; attempt < 50 && existsSync(temporary); attempt++) await sleep(100);
+  assert.equal(existsSync(temporary), false, 'temporary database and its session directory should be removed');
+  assert.equal(await readFile(sentinel, 'utf8'), 'existing database');
 });

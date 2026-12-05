@@ -1,4 +1,7 @@
-﻿param([switch]$NoBrowser)
+﻿param(
+  [ValidateSet('Normal', 'Temporary')][string]$Mode,
+  [switch]$NoBrowser
+)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -8,6 +11,59 @@ $Tools = @((Join-Path $Root 'tools'), (Join-Path (Split-Path -Parent $Root) 'too
 $job = $null
 $lock = $null
 $exitCode = 0
+
+function Select-StartupMode {
+  if ([Console]::IsInputRedirected) { return 'Normal' }
+  Write-Host '1. 正常启动（保留已有数据库）'
+  Write-Host '2. 临时演示（关闭窗口后删除本次数据库）'
+  $choice = Read-Host '请选择，直接回车为正常启动'
+  if ($choice -eq '2') { return 'Temporary' }
+  if ($choice -eq '' -or $choice -eq '1') { return 'Normal' }
+  throw '请选择 1 或 2。'
+}
+
+function Start-TemporaryDemoSession {
+  $id = [Guid]::NewGuid().ToString('N')
+  $owner = Get-Process -Id $PID
+  $started = $owner.StartTime.ToUniversalTime().Ticks
+  $owner.Dispose()
+  $script = Join-Path $PSScriptRoot 'temporary-demo.ps1'
+  $watcher = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-SessionId', $id, '-OwnerProcessId', $PID, '-OwnerStarted', $started
+  )
+  $directory = Join-Path $Runtime "temporary-demos\$id"
+  $marker = Join-Path $directory 'launcher-session.json'
+  for ($attempt = 0; $attempt -lt 50; $attempt++) {
+    if ($watcher.HasExited) { throw '无法准备关窗后的临时库清理。请查看 .runtime/temp-demo-cleanup.log。' }
+    if (Test-Path -LiteralPath $marker -PathType Leaf) {
+      $env:DRONE_TWIN_TEMP_SESSION = $id
+      return $directory
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  throw '等待临时库清理程序就绪超时。'
+}
+
+function Set-TemporaryDatabaseEnvironment {
+  $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+  $listener.Start()
+  try { $env:DB_PORT = [string]$listener.LocalEndpoint.Port }
+  finally { $listener.Stop() }
+  $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+  $bytes = [byte[]]::new(24)
+  try { $random.GetBytes($bytes) }
+  finally { $random.Dispose() }
+  $env:DB_PASSWORD = [BitConverter]::ToString($bytes).Replace('-', '')
+  $env:DB_HOST = '127.0.0.1'
+  $env:DB_NAME = 'drone_twin_demo'
+  $env:DB_USER = 'drone_demo'
+  $env:NODE_ENV = 'development'
+  $env:REDIS_ENABLED = 'false'
+  $env:SEED_ADMIN_ACCOUNTS = 'true'
+  $env:DEMO_MINIAPP_ENABLED = 'true'
+  $env:COOKIE_SECURE = 'false'
+  $env:TRUST_PROXY = 'false'
+}
 
 function Get-LauncherFileHash([string]$Path) {
   if (-not [IO.Path]::IsPathRooted($Path)) { $Path = Join-Path $Root $Path }
@@ -141,9 +197,14 @@ function Test-Application([string]$BaseUrl) {
 
 Push-Location -LiteralPath $Root
 try {
+  if (-not $Mode) { $Mode = Select-StartupMode }
+  $temporary = $Mode -eq 'Temporary'
+  $env:DRONE_TWIN_TEMP_SESSION = $null
   New-Item -ItemType Directory -Path $Runtime -Force | Out-Null
   try { $lock = [IO.File]::Open((Join-Path $Runtime 'launcher.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
   catch [IO.IOException] { throw '本项目的启动窗口已经打开。' }
+  try { & (Join-Path $PSScriptRoot 'temporary-demo.ps1') -Sweep }
+  catch { Write-Warning "无法清理上次的临时演示目录：$($_.Exception.Message)" }
   Add-Type -Path (Join-Path $PSScriptRoot 'windows-job.cs')
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $job = [LauncherJob]::new()
@@ -170,6 +231,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw '前端构建失败，请查看上方 npm 输出。' }
   }
 
+  $dbRuntime = $Runtime
+  if ($temporary) {
+    $dbRuntime = Start-TemporaryDemoSession
+    Set-TemporaryDatabaseEnvironment
+    Write-Host '临时演示模式，关闭窗口后将清理本次数据库。' -ForegroundColor Cyan
+  }
   $config = Read-Config
   $baseUrl = 'http://127.0.0.1:' + $config.appPort
   if (Has-LoopbackPort $config.appPort) { throw "端口 $($config.appPort) 已有监听，请使用已有的启动窗口或在 .env 调整 PORT。" }
@@ -179,17 +246,17 @@ try {
   $dbProcess = $null
   $dbListener = $null
   $seedOwnedDatabase = $false
-  $bootstrap = Join-Path $Runtime 'mysql-bootstrap.sql'
-  $managedData = Join-Path $Runtime 'mysql-data'
+  $bootstrap = Join-Path $dbRuntime 'mysql-bootstrap.sql'
+  $managedData = Join-Path $dbRuntime 'mysql-data'
   if ($config.localMySql -and -not (Has-LoopbackPort $config.dbPort)) {
     Ensure-MySqlRuntime
     $env:DB_HOST = '127.0.0.1'
-    $legacy = if ($config.hasDbConfig -and -not (Test-Path -LiteralPath $managedData) -and
-        -not (Test-Path -LiteralPath (Join-Path $Runtime 'mysql-managed.json'))) { Find-MySql -RequireLegacyData }
+    $legacy = if (-not $temporary -and $config.hasDbConfig -and -not (Test-Path -LiteralPath $managedData) -and
+        -not (Test-Path -LiteralPath (Join-Path $dbRuntime 'mysql-managed.json'))) { Find-MySql -RequireLegacyData }
     $homePath = if ($legacy) { $legacy } else { Find-MySql }
     $mysqld = Join-Path $homePath 'bin\mysqld.exe'
     $data = if ($legacy) { Join-Path $legacy 'data' } else { $managedData }
-    $tmp = Join-Path $Runtime 'mysql-tmp'
+    $tmp = Join-Path $dbRuntime 'mysql-tmp'
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     $defaults = if ($legacy -and (Test-Path -LiteralPath (Join-Path $legacy 'my.ini'))) { "--defaults-file=$(Join-Path $legacy 'my.ini')" } else { '--no-defaults' }
     $options = @($defaults, "--basedir=$homePath", "--datadir=$data", "--port=$($config.dbPort)", '--bind-address=127.0.0.1', "--tmpdir=$tmp", '--console')
@@ -203,8 +270,8 @@ try {
         & $Node 'scripts/launcher-db.js' prepare
         if ($LASTEXITCODE -ne 0) { throw '创建本地数据库配置失败，请查看上方提示。' }
         $config = Read-Config
-        $stage = Join-Path $Runtime ('mysql-init-' + [Guid]::NewGuid().ToString('N'))
-        $initLog = Join-Path $Runtime 'mysql-init.log'
+        $stage = Join-Path $dbRuntime ('mysql-init-' + [Guid]::NewGuid().ToString('N'))
+        $initLog = Join-Path $dbRuntime 'mysql-init.log'
         $initial = $job.Start($mysqld, @('--no-defaults', "--basedir=$homePath", "--datadir=$stage", '--initialize-insecure', '--console'), $Root, $initLog)
         if (-not $initial.WaitForExit(180000)) { throw "MySQL 初始化超时，日志：$initLog" }
         if ($initial.ExitCode -ne 0) { throw "MySQL 初始化失败（$($initial.ExitCode)），日志：$initLog" }
@@ -216,18 +283,19 @@ try {
         $seedOwnedDatabase = $config.demoData
       }
     }
-    $dbLog = Join-Path $Runtime 'mysql.log'
+    $dbLog = Join-Path $dbRuntime 'mysql.log'
     Write-Host "正在启动本地 MySQL（$($config.dbPort)）…" -ForegroundColor Cyan
     $dbProcess = $job.Start($mysqld, $options, $Root, $dbLog)
     $dbListener = Wait-OwnedPort $dbProcess $config.dbPort 'MySQL' $dbLog
   }
+  if ($temporary -and -not $dbListener) { throw '临时 MySQL 端口已被占用，请重新启动临时演示。' }
 
   & $Node 'scripts/launcher-db.js' probe
   if ($LASTEXITCODE -ne 0) { throw '无法使用当前数据库配置连接 MySQL。请检查 .env 的地址、库名、账户和密码。' }
   if ($dbProcess -and -not $legacy -and (Test-Path -LiteralPath $bootstrap)) {
     if ($seedOwnedDatabase) {
       Write-Host '正在初始化新建数据库的演示数据…' -ForegroundColor Cyan
-      $seedLog = Join-Path $Runtime 'mysql-seed.log'
+      $seedLog = Join-Path $dbRuntime 'mysql-seed.log'
       $seed = $job.Start($Node, @('scripts/launcher-db.js', 'seed'), $Root, $seedLog)
       if (-not $seed.WaitForExit(120000)) { throw "演示数据初始化超时，日志：$seedLog" }
       if ($seed.ExitCode -ne 0) { throw "演示数据初始化失败（$($seed.ExitCode)），日志：$seedLog" }
@@ -235,13 +303,13 @@ try {
     Remove-Item -LiteralPath $bootstrap
   }
 
-  $appLog = Join-Path $Runtime 'app.log'
+  $appLog = Join-Path $dbRuntime 'app.log'
   Write-Host "正在启动大屏（$baseUrl）…" -ForegroundColor Cyan
   $app = $job.Start($Node, @('server/index.js'), $Root, $appLog)
   $null = Wait-OwnedPort $app $config.appPort '大屏应用' $appLog
   Test-Application $baseUrl
   Write-Host "大屏已就绪：$baseUrl/" -ForegroundColor Green
-  Write-Host "关闭本窗口或按 Ctrl+C，会停止本次启动的服务。运行日志：$Runtime"
+  Write-Host "关闭本窗口或按 Ctrl+C，会停止本次启动的服务。运行日志：$dbRuntime"
   if (-not $NoBrowser) { Start-Process "$baseUrl/" }
   while (-not $app.HasExited -and (-not $dbListener -or $job.OwnsRunningProcess($dbListener))) { Start-Sleep -Seconds 1 }
   if ($dbListener -and -not $job.OwnsRunningProcess($dbListener)) { throw "MySQL 已退出，日志：$dbLog" }

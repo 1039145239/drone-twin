@@ -8,7 +8,9 @@ const { seedDemoFixtures } = require('./init-test-db');
 const project = resolve(__dirname, '..');
 const mysql = require(require.resolve('mysql2/promise', { paths: [resolve(project, 'server')] }));
 const envPath = resolve(project, '.env');
-const runtime = resolve(project, '.runtime');
+const sessionId = process.env.DRONE_TWIN_TEMP_SESSION;
+if (sessionId && !/^[0-9a-f]{32}$/.test(sessionId)) throw new Error('Invalid temporary demo identifier.');
+const runtime = sessionId ? resolve(project, '.runtime', 'temporary-demos', sessionId) : resolve(project, '.runtime');
 const setupSql = resolve(runtime, 'mysql-bootstrap.sql');
 const ownerFile = resolve(runtime, 'mysql-managed.json');
 loadDotEnvFallback(envPath);
@@ -31,6 +33,10 @@ function prepare() {
     throw new Error('Automatic MySQL setup requires a local IPv4 connection.');
   }
   const { user, database } = connectionOptions;
+  if (sessionId && (!existsSync(resolve(runtime, 'launcher-session.json')) || database !== 'drone_twin_demo' ||
+      user !== 'drone_demo' || !process.env.DB_PASSWORD)) {
+    throw new Error('Refusing to prepare a temporary database outside its launcher session.');
+  }
   if (!/^[\w-]{1,32}$/.test(user) || user.toLowerCase() === 'root' || !/^[\w-]{1,64}$/.test(database) ||
       ['mysql', 'sys', 'information_schema', 'performance_schema'].includes(database.toLowerCase())) {
     throw new Error('Use a dedicated MySQL user and database with letters, numbers, underscores or hyphens.');
@@ -48,7 +54,7 @@ function prepare() {
 
   const owner = old || { user, port: connectionOptions.port, database, rootPassword: randomBytes(24).toString('hex'), generatedPassword: password };
   if (!old) writeFileSync(ownerFile, JSON.stringify(owner), { flag: 'wx', mode: 0o600 });
-  if (!existsSync(envPath)) {
+  if (!sessionId && !existsSync(envPath)) {
     const template = readFileSync(resolve(project, '.env.example'), 'utf8');
     const values = { DB_HOST: '127.0.0.1', DB_PORT: connectionOptions.port, DB_USER: user, DB_PASSWORD: password, DB_NAME: database, PORT: config.port };
     const env = template.replace(/^(DB_HOST|DB_PORT|DB_USER|DB_PASSWORD|DB_NAME|PORT)=.*$/gm, (_, key) => `${key}=${values[key]}`);
