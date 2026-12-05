@@ -217,6 +217,7 @@ async function updatePendingControl(order, changes) {
     );
     if (!updated.affectedRows) throw dispatchConflict('订单状态已变化，请刷新');
     Object.assign(order, { confirmStatus, hold, dispatchMode });
+    state.automaticMatchFailures.delete(order);
   } finally {
     delete order._updatingControl;
   }
@@ -247,6 +248,7 @@ function markQueuedSorties(ids, mode) {
   for (const member of state.orders) {
     if (member.status === 'pending' && ids.includes(member.id)) {
       Object.assign(member, { confirmStatus: 'confirmed', hold: false, aborted: false, reason: null, dispatchMode: mode ?? member.dispatchMode });
+      state.automaticMatchFailures.delete(member);
     }
   }
 }
@@ -380,6 +382,7 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
   }
 
   order.hold = false;
+  state.automaticMatchFailures.delete(order);
   order.confirmStatus = 'confirmed';
   order.dispatchMode = mode;
   order.assignedDrone = d.id;
@@ -632,7 +635,10 @@ async function tryDispatch() {
   if (!pending.length) return;
 
   for (const order of pending) {
-    if (checkBooking(order, now, 0)) continue;
+    if (checkBooking(order, now, 0)) {
+      state.automaticMatchFailures.delete(order);
+      continue;
+    }
     await autoSplitIfOverweight(order);
     if (order.status !== 'pending' || order.hold || order._assigning || order._updatingControl || order._splitting) continue;
     const t0 = Date.now();
@@ -640,7 +646,15 @@ async function tryDispatch() {
     const cands = scoreCandidates(order, { mode });
     const elapsed = Date.now() - t0;
     const best = cands.find((c) => !c.reject);
-    if (!best) continue;
+    if (!best) {
+      const operationalCandidate = cands.find(({ gates }) => gates.radius.ok && gates.payload.ok && gates.battery.ok && gates.schedule.ok);
+      const firstReason = cands[0]?.reject;
+      const sameReason = firstReason && cands.every(({ reject }) => reject === firstReason);
+      const reason = operationalCandidate?.reject || (sameReason ? firstReason : '暂无机体同时通过五项约束');
+      state.automaticMatchFailures.set(order, { mode, reason });
+      continue;
+    }
+    state.automaticMatchFailures.delete(order);
 
     try {
       await assign(state.drones.get(best.drone), order, elapsed, mode, { allowHeld: false });

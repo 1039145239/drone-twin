@@ -16,6 +16,7 @@ const GATE_DEFS: Array<[string, string]> = [
 
 const EMPTY_ORDERS: OrderItem[] = [];
 const DEMO_ORDER_SOURCE = 'c_demo';
+const MATCH_FAILED_PREFIX = '撮合失败 · ';
 
 export function RoleCView() {
   const role = useTwinSelector((s) => s.role);
@@ -476,10 +477,12 @@ export function RoleCView() {
                     : st === 'assigned'
                       ? '已派单'
                       : '待撮合');
-            const isUnconfirmed =
-              st === 'pending' && (mem.confirmStatus === 'unconfirmed' || o.confirmStatus === 'unconfirmed');
+            const isUnconfirmed = st === 'pending' && (mem.confirmStatus ?? o.confirmStatus) === 'unconfirmed';
+            const matchFailure = st === 'pending' && !isUnconfirmed && chainTxt.startsWith(MATCH_FAILED_PREFIX)
+              ? chainTxt.slice(MATCH_FAILED_PREFIX.length)
+              : null;
             const stCls =
-              st === 'delivered' ? 'ok' : isUnconfirmed || st === 'awaiting_b' || st === 'land_transfer' ? 'warn' : 'info';
+              matchFailure ? 'bad' : st === 'delivered' ? 'ok' : isUnconfirmed || st === 'awaiting_b' || st === 'land_transfer' ? 'warn' : 'info';
 
             const groupSibs = ex.splitGroupId
               ? merged.filter((m) => m.extra?.splitGroupId === ex.splitGroupId)
@@ -503,12 +506,13 @@ export function RoleCView() {
                   <span className={`badge ${srcCls}`}>{src}</span>
                   <b>{o.id}</b>
                   <span className={`badge ${stCls}`} style={{ marginLeft: 'auto' }}>
-                    {isUnconfirmed ? '待人工确认' : chainTxt}
+                    {matchFailure ? '撮合失败' : isUnconfirmed ? '待人工确认' : chainTxt}
                   </span>
                 </div>
                 <div className="muted" style={{ fontSize: 10, marginTop: 3 }}>
                   {receiver}{!isDemo && ` (${phone})`} · {cargo} {scaleTxt}
                 </div>
+                {matchFailure && <div className="bad small">{matchFailure}</div>}
                 <div style={{ fontSize: 10.5, color: '#cfe6ff', marginTop: 2 }}>
                   起运: {fromTxt} → 目的: {plotTxt}
                 </div>

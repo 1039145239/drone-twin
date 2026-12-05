@@ -30,6 +30,7 @@ const state = {
   profiles: new Map(),
   reviewingDrones: new Set(),
   orders: [],
+  automaticMatchFailures: new WeakMap(),
   events: [],
   alerts: [],
   routes: [],
@@ -60,6 +61,15 @@ function setTimeScale(scale) {
 
 function dispatchConflict(message) {
   return new AppError(message, 409);
+}
+
+function pendingDispatchStage(order) {
+  const failure = state.automaticMatchFailures.get(order);
+  const mode = order.dispatchMode || state.defaultDispatchMode;
+  if (!order.hold && !state.weatherMeltdown.active && failure?.mode === mode) {
+    return `撮合失败 · ${failure.reason}`;
+  }
+  return !order.hold && order.dispatchMode === 'confirm_b' ? '待派给 B 岗' : '待撮合';
 }
 
 // ---- 事件：内存 + 落库（回放要用） ----
@@ -112,6 +122,7 @@ module.exports = {
   pick,
   setTimeScale,
   dispatchConflict,
+  pendingDispatchStage,
   logEvent,
   pushAlert,
 };

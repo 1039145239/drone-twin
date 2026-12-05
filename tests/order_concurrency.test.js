@@ -6,6 +6,8 @@ const { lockOrderGroups } = require('../server/order_fulfillment');
 const { settleOrdersBatch } = require('../server/d_service');
 const { refundCancelledMiniappOrder } = require('../server/miniapp_payments');
 const sim = require('../server/sim');
+const { pendingDispatchStage } = require('../server/sim/state');
+const { tryDispatch } = require('../server/sim/dispatch_engine');
 
 after(() => pool.end());
 
@@ -189,4 +191,30 @@ test('business override requires a computed loss and rejects healthy margins or 
   assert.equal(unknown.businessOverrideEligible, false);
   await assert.rejects(sim.dispatchManual(order.id, droneId, 'auto', { businessOverride: true }), { statusCode: 409, message: /缺少整单报价或架次分摊/ });
   assert.equal((await query('SELECT id FROM task WHERE order_id=?', [order.id])).length, 0);
+});
+
+test('automatic matching reports a failed attempt and retries when the order meets the gates', async (t) => {
+  const { order, droneId } = await dispatchFixture(t, { extra: { amount: 0 } });
+  const lastDispatch = sim.state.lastDispatch;
+  t.after(() => { sim.state.lastDispatch = lastDispatch; });
+  async function attempt() {
+    sim.state.lastDispatch = 0;
+    await tryDispatch();
+  }
+
+  await attempt();
+  assert.equal(pendingDispatchStage(order), '待撮合');
+  await sim.releaseOrderHold(order.id, 'auto');
+  await attempt();
+  assert.equal(pendingDispatchStage(order), '撮合失败 · 综合毛利不达标');
+  assert.equal(order.status, 'pending');
+  assert.equal(order.hold, false);
+  assert.equal((await query('SELECT id FROM task WHERE order_id=?', [order.id])).length, 0);
+
+  order.extra = { ...order.extra, amount: 999999 };
+  await query('UPDATE delivery_order SET extra=? WHERE id=?', [JSON.stringify(order.extra), order.id]);
+  await attempt();
+  assert.equal(order.status, 'assigned');
+  assert.equal(order.assignedDrone, droneId);
+  assert.equal(sim.state.automaticMatchFailures.has(order), false);
 });

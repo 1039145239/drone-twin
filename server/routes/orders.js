@@ -1,5 +1,6 @@
 const { query } = require('../db');
 const sim = require('../sim');
+const { pendingDispatchStage } = require('../sim/state');
 const { normalizeBooking } = require('../dispatch_policy');
 const { readReport } = require('../lib/report_cache');
 const { parseOrderExtra } = require('../order_fulfillment');
@@ -111,8 +112,7 @@ const getRoutes = {
       else if (effStatus === 'assigned') chainStage = mem?.bConfirmed ? 'B已接单' : '已派单（备飞）';
       else if (effStatus === 'cancelled') chainStage = '已取消';
       else if (effStatus === 'pending' && confirmStatus !== 'unconfirmed') {
-        const queuedForB = !(mem?.hold ?? Boolean(r.dispatch_hold)) && (mem?.dispatchMode ?? r.dispatch_mode) === 'confirm_b';
-        chainStage = queuedForB ? '待派给 B 岗' : '待撮合';
+        chainStage = pendingDispatchStage(mem ?? { hold: Boolean(r.dispatch_hold), dispatchMode: r.dispatch_mode });
       }
 
       out.push({

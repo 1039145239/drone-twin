@@ -15,6 +15,7 @@ const {
   REFRESH_MS,
   pushAlert,
   dispatchConflict,
+  pendingDispatchStage,
 } = require('./state');
 const { haversine, polygonMetrics, serializeZoneRow } = require('./pathfinding');
 const { readDispatchCostModel, preflightChecks, tryDispatch, maybeNewOrder } = require('./dispatch_engine');
@@ -574,7 +575,7 @@ function snapshot() {
     else if (o.status === 'assigned') chainStage = o.bConfirmed ? 'B已接单' : '已派单（备飞）';
     else if (o.status === 'cancelled') chainStage = '已取消';
     else if (o.status === 'pending' && o.confirmStatus !== 'unconfirmed') {
-      chainStage = !o.hold && o.dispatchMode === 'confirm_b' ? '待派给 B 岗' : '待撮合';
+      chainStage = pendingDispatchStage(o);
     }
     return {
       ...o,
