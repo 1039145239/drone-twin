@@ -1,4 +1,4 @@
-const { query, transaction } = require('../db');
+const { query, transaction, orderTransaction } = require('../db');
 const { checkProfileCompleteness } = require('../analytics');
 const { logger } = require('../lib/logger');
 const { AppError } = require('../lib/errors');
@@ -22,6 +22,56 @@ const { readDispatchCostModel, preflightChecks, tryDispatch, maybeNewOrder } = r
 const { step, checkOperationalTimers, detectConflicts, drainPendingRecoveries } = require('./physics_loop');
 
 const log = logger.child({ module: 'simulation' });
+let dispatchControlWrite = Promise.resolve();
+
+async function saveDispatchControl(changes) {
+  const activateAutomaticFlight = (changes.autoConfirmOrders === true || changes.defaultDispatchMode === 'auto')
+    && (changes.autoConfirmOrders ?? state.autoConfirmOrders)
+    && (changes.defaultDispatchMode ?? state.defaultDispatchMode) === 'auto';
+  const orders = activateAutomaticFlight ? state.orders.filter((order) =>
+    order.extra?.source === 'miniapp' && order.status === 'pending' && order.confirmStatus === 'confirmed'
+    && (order.hold || order.dispatchMode !== 'auto') && !order.aborted
+    && !order._assigning && !order._updatingControl && !order._splitting) : [];
+
+  for (const order of orders) order._updatingControl = true;
+  try {
+    const updated = await orderTransaction(async (tx) => {
+      await tx(
+        'INSERT INTO config (`key`, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value=JSON_MERGE_PATCH(value, VALUES(value))',
+        [DISPATCH_CONFIG_KEY, JSON.stringify(changes)]
+      );
+      if (!orders.length) return [];
+      await Promise.all(orders.map((order) => order._insertPromise));
+      const rows = await tx(`SELECT o.id, o.dispatch_hold,
+        EXISTS (SELECT 1 FROM task t WHERE t.order_id=o.id) AS has_task,
+        (COALESCE(o.extra->>'$.paymentRequired', 'false') <> 'true' OR EXISTS (
+          SELECT 1 FROM miniapp_payment p WHERE p.order_id=SUBSTRING_INDEX(o.id, '-', 1) AND p.status='succeeded'
+        )) AS may_release
+        FROM delivery_order o FORCE INDEX (PRIMARY)
+        WHERE o.id IN (${orders.map(() => '?').join(',')}) AND o.status='pending' AND o.confirm_status='confirmed'
+          AND o.extra->>'$.source'='miniapp'
+        ORDER BY o.id FOR UPDATE`, orders.map((order) => order.id));
+
+      // Held orders that already flew stay pending explicit recovery.
+      const eligible = rows.filter((row) => !row.dispatch_hold || !row.has_task);
+      for (const row of eligible) {
+        await tx("UPDATE delivery_order SET dispatch_mode='auto', dispatch_hold=IF(?,0,dispatch_hold) WHERE id=?",
+          [row.may_release, row.id]);
+      }
+      return eligible;
+    });
+    Object.assign(state, changes);
+    const byId = new Map(orders.map((order) => [order.id, order]));
+    for (const row of updated) {
+      const order = byId.get(row.id);
+      order.dispatchMode = 'auto';
+      if (row.may_release) order.hold = false;
+      state.automaticMatchFailures.delete(order);
+    }
+  } finally {
+    for (const order of orders) delete order._updatingControl;
+  }
+}
 
 async function setConfirmMode(autoConfirm, defaultDispatchMode) {
   const changes = {};
@@ -34,11 +84,9 @@ async function setConfirmMode(autoConfirm, defaultDispatchMode) {
     changes.defaultDispatchMode = defaultDispatchMode;
   }
   if (Object.keys(changes).length) {
-    await query(
-      'INSERT INTO config (`key`, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value=JSON_MERGE_PATCH(value, VALUES(value))',
-      [DISPATCH_CONFIG_KEY, JSON.stringify(changes)]
-    );
-    Object.assign(state, changes);
+    const write = dispatchControlWrite.then(() => saveDispatchControl(changes));
+    dispatchControlWrite = write.catch(() => {});
+    await write;
   }
   return {
     ok: true,

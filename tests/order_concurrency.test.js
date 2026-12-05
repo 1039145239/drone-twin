@@ -218,3 +218,46 @@ test('automatic matching reports a failed attempt and retries when the order mee
   assert.equal(order.assignedDrone, droneId);
   assert.equal(sim.state.automaticMatchFailures.has(order), false);
 });
+
+test('switching to automatic flight queues confirmed miniapp orders and preserves order gates', async (t) => {
+  const configKey = 'dispatch.confirmation';
+  const [previous] = await query('SELECT value FROM config WHERE `key`=?', [configKey]);
+  const { orders, autoConfirmOrders, defaultDispatchMode } = sim.state;
+  t.after(async () => {
+    Object.assign(sim.state, { orders, autoConfirmOrders, defaultDispatchMode });
+    if (previous) {
+      const value = typeof previous.value === 'string' ? previous.value : JSON.stringify(previous.value);
+      await query('UPDATE config SET value=? WHERE `key`=?', [value, configKey]);
+    } else {
+      await query('DELETE FROM config WHERE `key`=?', [configKey]);
+    }
+  });
+  const miniapp = { source: 'miniapp', amount: 0 };
+  const confirmed = await insertOrder(t, { extra: miniapp });
+  const queued = await insertOrder(t, { extra: miniapp });
+  const unconfirmed = await insertOrder(t, { extra: miniapp });
+  const unpaid = await insertOrder(t, { extra: { ...miniapp, paymentRequired: true } });
+  const demo = await insertOrder(t, { extra: { source: 'c_demo' } });
+  const recovery = await insertOrder(t, { extra: miniapp });
+  const assigned = await insertOrder(t, { status: 'assigned', extra: miniapp });
+  const fixtures = [confirmed, queued, unconfirmed, unpaid, demo, recovery, assigned];
+  for (const order of fixtures) order.dispatchMode = 'confirm_b';
+  await query(`UPDATE delivery_order SET dispatch_mode='confirm_b' WHERE id IN (${fixtures.map(() => '?').join(',')})`,
+    fixtures.map(({ id }) => id));
+  queued.hold = false;
+  await query('UPDATE delivery_order SET dispatch_hold=0 WHERE id=?', [queued.id]);
+  unconfirmed.confirmStatus = 'unconfirmed';
+  await query("UPDATE delivery_order SET confirm_status='unconfirmed' WHERE id=?", [unconfirmed.id]);
+  await query("INSERT INTO task (id, order_id, drone_id, status) VALUES (?, ?, 'D01', 'aborted')", [fixtureId('T'), recovery.id]);
+
+  Object.assign(sim.state, { orders: fixtures, autoConfirmOrders: true, defaultDispatchMode: 'confirm_b' });
+  await sim.setConfirmMode(undefined, 'auto');
+
+  const expected = [['auto', false], ['auto', false], ['confirm_b', true], ['auto', true],
+    ['confirm_b', true], ['confirm_b', true], ['confirm_b', true]];
+  assert.deepEqual(fixtures.map((order) => [order.dispatchMode, order.hold]), expected);
+  const stored = await query(`SELECT id, dispatch_mode, dispatch_hold FROM delivery_order
+    WHERE id IN (${fixtures.map(() => '?').join(',')})`, fixtures.map(({ id }) => id));
+  const byId = new Map(stored.map((row) => [row.id, [row.dispatch_mode, Boolean(row.dispatch_hold)]]));
+  assert.deepEqual(fixtures.map(({ id }) => byId.get(id)), expected);
+});

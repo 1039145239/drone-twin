@@ -227,29 +227,21 @@ export function RoleCView() {
     }
   }
 
-  async function handleSwitchAutoConfirm(val: boolean) {
-    await fetch('/api/orders/confirm-mode', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ autoConfirm: val }),
-    });
-    await refreshOrdersAndSnap();
-  }
-
-  async function handleSwitchDispatchMode(m: 'auto' | 'confirm_b') {
-    if (m === cDispatchMode || dispatchControlsBusy) return;
+  async function changeDispatchControl(changes: { autoConfirm?: boolean; defaultDispatchMode?: 'auto' | 'confirm_b' }) {
+    if (dispatchControlsBusy) return;
     setSwitchingDispatchMode(true);
     try {
       const res = await fetch('/api/orders/confirm-mode', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ defaultDispatchMode: m }),
+        body: JSON.stringify(changes),
       });
       const result = await res.json();
       if (!res.ok || !result.ok) throw new Error(result.error || '派单模式切换失败');
-      setUserPickedMode(true);
+      if (changes.defaultDispatchMode) setUserPickedMode(true);
       setCDispatchMode(result.defaultDispatchMode);
       setCDispatchNotice('');
+      await refreshOrdersAndSnap();
     } catch (err) {
       window.alert(err instanceof Error ? err.message : '派单模式切换失败');
     } finally {
@@ -310,7 +302,8 @@ export function RoleCView() {
                 key={String(val)}
                 type="button"
                 className={autoConfirm === val ? 'on' : ''}
-                onClick={() => handleSwitchAutoConfirm(val)}
+                disabled={dispatchControlsBusy}
+                onClick={() => void changeDispatchControl({ autoConfirm: val })}
               >
                 {lbl}
               </button>
@@ -327,7 +320,7 @@ export function RoleCView() {
                 type="button"
                 className={cDispatchMode === m ? 'on' : ''}
                 disabled={dispatchControlsBusy}
-                onClick={() => handleSwitchDispatchMode(m)}
+                onClick={() => void changeDispatchControl({ defaultDispatchMode: m })}
               >
                 {lbl}
               </button>
@@ -571,7 +564,7 @@ export function RoleCView() {
                         >
                           五约束亮灯撮合
                         </button>
-                        {!dispatchToB && (
+                        {!dispatchToB && (mem.hold ?? o.hold) && (
                           <button
                             type="button"
                             className="cmd tiny"
@@ -581,7 +574,7 @@ export function RoleCView() {
                               void releaseOrder(o.id);
                             }}
                           >
-                            进入自动派单
+                            放行入队
                           </button>
                         )}
                       </>
