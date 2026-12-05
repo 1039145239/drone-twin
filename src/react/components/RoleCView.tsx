@@ -34,6 +34,7 @@ export function RoleCView() {
   const [matchPurpose, setMatchPurpose] = useState<MatchPurpose>('manual');
   const [verifiedMatch, setVerifiedMatch] = useState<string | null>(null);
   const [businessDispatching, setBusinessDispatching] = useState(false);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [gateAnimStep, setGateAnimStep] = useState(5);
   const [creatingDemoOrder, setCreatingDemoOrder] = useState(false);
   const [demoOrderNotice, setDemoOrderNotice] = useState('');
@@ -107,7 +108,7 @@ export function RoleCView() {
   const matchKey = `${matchOrderId}:${matchDispatchMode}`;
 
   useEffect(() => {
-    if (role !== 'C' || !authenticated || !matchOrderId || businessDispatching) return;
+    if (role !== 'C' || !authenticated || !matchOrderId || businessDispatching || cancellingOrderId) return;
     const controller = new AbortController();
     const url = '/api/orders/score?' + new URLSearchParams({ orderId: matchOrderId, mode: matchDispatchMode });
     let inFlight = false;
@@ -143,7 +144,7 @@ export function RoleCView() {
       window.removeEventListener('twin:refresh-open-match', refresh);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [role, authenticated, matchOrderId, matchDispatchMode, matchKey, businessDispatching]);
+  }, [role, authenticated, matchOrderId, matchDispatchMode, matchKey, businessDispatching, cancellingOrderId]);
 
   // Clear open match if order cancelled or no longer pending
   const memOrders = snap?.orders ?? EMPTY_ORDERS;
@@ -159,7 +160,7 @@ export function RoleCView() {
   if (role !== 'C' || !leftEl || !rightEl) return null;
 
   const dispatchToB = cDispatchMode === 'confirm_b';
-  const dispatchControlsBusy = switchingDispatchMode || businessDispatching;
+  const dispatchControlsBusy = switchingDispatchMode || businessDispatching || cancellingOrderId !== null;
 
   async function openOrderMatch(url: string, options: RequestInit, purpose: MatchPurpose = 'manual') {
     try {
@@ -203,6 +204,29 @@ export function RoleCView() {
 
   function releaseOrder(orderId: string) {
     return sendDispatchAction('/api/orders/release', orderId, { mode: cDispatchMode });
+  }
+
+  async function cancelPendingOrder(orderId: string, isGroup: boolean) {
+    const confirmText = isGroup ? `确认取消订单 ${orderId} 所属的整笔合运订单？` : `确认取消订单 ${orderId}？`;
+    if (dispatchControlsBusy || !window.confirm(confirmText)) return;
+    setCancellingOrderId(orderId);
+    try {
+      const res = await fetch('/api/orders/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || '取消订单失败');
+      setPending((current) => current?.order.id === orderId ? null : current);
+      const refund = data.refundStatus === 'succeeded' ? `，已模拟退款 ¥${Number(data.refundAmount).toFixed(2)}` : '';
+      setCDispatchNotice(`订单 ${orderId} 已取消${refund}`);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : '取消订单失败');
+    } finally {
+      await refreshOrdersAndSnap();
+      setCancellingOrderId(null);
+    }
   }
 
   function confirmForAutomaticMatching(orderId: string, needsPayment: boolean) {
@@ -492,6 +516,7 @@ export function RoleCView() {
             const needsPayment = ex.paymentRequired === true && (mem.paymentStatus ?? o.paymentStatus) !== 'succeeded';
             const canRelease = !needsPayment && (mem.hold ?? o.hold) && (!dispatchToB || !manualMatching);
             const canOpenOverride = !manualMatching && (matchFailure === MARGIN_FAILED || matchFailure === GROUP_MARGIN_FAILED);
+            const canCancel = isUnconfirmed || Boolean(matchFailure);
             const stCls =
               matchFailure ? 'bad' : st === 'delivered' ? 'ok' : isUnconfirmed || st === 'awaiting_b' || st === 'land_transfer' ? 'warn' : 'info';
 
@@ -549,7 +574,7 @@ export function RoleCView() {
                   </div>
                 )}
 
-                {st === 'pending' && (isUnconfirmed || manualMatching || canRelease || canOpenOverride) && (
+                {st === 'pending' && (canCancel || manualMatching || canRelease || canOpenOverride) && (
                   <div style={{ display: 'flex', gap: 5, marginTop: 5, flexWrap: 'wrap' }}>
                     {isUnconfirmed ? (
                       <button
@@ -632,6 +657,19 @@ export function RoleCView() {
                         }}
                       >
                         直接派给 B 岗
+                      </button>
+                    )}
+                    {canCancel && (
+                      <button
+                        type="button"
+                        className="cmd tiny warn"
+                        disabled={dispatchControlsBusy}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          void cancelPendingOrder(o.id, Boolean(ex.splitGroupId));
+                        }}
+                      >
+                        {cancellingOrderId === o.id ? '取消中…' : '取消订单'}
                       </button>
                     )}
                   </div>

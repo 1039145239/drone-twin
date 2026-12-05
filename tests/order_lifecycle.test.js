@@ -213,6 +213,42 @@ describe('Order Pricing, Dispatch Scoring & Settlement Lifecycle', () => {
     assert.equal(fin.receivedAmount, 0);
   });
 
+  it('lets C cancel a paid pending order and records the operator and simulated refund once', async () => {
+    const token = await loginMiniapp('18000006521', '123456');
+    miniappTokens.push(token);
+    const headers = { Authorization: `Bearer ${token}` };
+    const created = await apiFetch('/api/miniapp/order', { method: 'POST', headers, body: {
+      fromPort: 'P04', toPort: 'P05', serviceType: 'lift', weightKg: 15, payMode: 'wechat', schedule: '明天 10:00-12:00',
+    } });
+    assert.equal(created.status, 200);
+    const orderId = created.data.order.id;
+    cleanupOrderIds.push(orderId);
+    cleanupAuditTargets.push(orderId);
+    const payment = await apiFetch('/api/miniapp/order/pay', { method: 'POST', headers, body: { orderId } });
+    assert.equal(payment.status, 200);
+    const paid = await apiFetch('/api/miniapp/payment/confirm', {
+      method: 'POST', headers, body: { paymentId: payment.data.paymentId },
+    });
+    assert.equal(paid.status, 200);
+
+    const cancel = (Cookie) => apiFetch('/api/orders/cancel', { method: 'POST', headers: { Cookie }, body: { orderId } });
+    const aCookie = await loginAdmin('role_a', 'demo123');
+    const cCookie = await loginAdmin('role_c', 'demo123');
+    adminCookies.push(aCookie, cCookie);
+    assert.equal((await cancel(aCookie)).status, 403);
+    const result = await cancel(cCookie);
+    assert.equal(result.status, 200);
+    assert.equal(result.data.cancelledCount, 1);
+    assert.equal(result.data.refundStatus, 'succeeded');
+    assert.equal(result.data.refundAmount, paid.data.amount);
+    assert.deepEqual((await cancel(cCookie)).data, result.data);
+
+    const [stored] = await query('SELECT status FROM delivery_order WHERE id=?', [orderId]);
+    assert.equal(stored.status, 'cancelled');
+    const audit = await query("SELECT actor, meta->>'$.operatorId' AS operatorId FROM audit_log WHERE target_id=? AND action_type='order_cancel'", [orderId]);
+    assert.deepEqual(audit, [{ actor: 'C岗调度', operatorId: 'ADM-ROLE-C' }]);
+  });
+
   it('settles a delivered order via D-role /api/settle and updates billing state consistently', async () => {
     const dCookie = await loginAdmin('role_d', 'demo123');
     adminCookies.push(dCookie);

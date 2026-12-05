@@ -98,6 +98,7 @@ const postSchemas = {
   }),
   '/api/orders/dispatch': z.object({ ...dispatch, businessOverride: z.boolean().optional() }),
   '/api/orders/release': z.object({ ...orderId, mode }),
+  '/api/orders/cancel': z.object(orderId),
   '/api/orders/redispatch': z.object(orderId),
   '/api/orders/split-demo': z.object({ from_port: optionalText, to_port: optionalText, totalKg: optionalNumber }),
   '/api/conflict/resolve': z.object({ a: id, b: id, action: z.enum(['descend', 'avoid', 'hold']).optional() }),

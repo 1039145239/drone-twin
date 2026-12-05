@@ -100,8 +100,15 @@ async function confirmMiniappPayment(query, paymentId) {
 }
 
 // 整单取消和本地退款共用一套锁，原收款流水保留，退款单独记账。
-async function refundCancelledMiniappOrder(tx, members, alreadyCancelled) {
+async function refundCancelledMiniappOrder(tx, members, alreadyCancelled, { operatorId } = {}) {
   const main = members.find((member) => Number(member.extra.splitIdx) === 1) ?? members[0];
+  if (!alreadyCancelled && (operatorId || main.extra.source === 'miniapp')) {
+    await writeAuditLog({
+      query: tx, required: true, actor: operatorId ? 'C岗调度' : FARMER, actionType: 'order_cancel', targetId: main.id,
+      summary: operatorId ? 'C岗取消整单' : '小程序取消整单',
+      meta: { orderIds: members.map((member) => member.id), ...(operatorId ? { operatorId } : {}) },
+    });
+  }
   if (main.extra.source !== 'miniapp') return { refundId: null, refundStatus: 'none', refundAmount: 0 };
   const [prior] = await tx('SELECT id, amount, status FROM miniapp_refund WHERE order_id=?', [main.id]);
   if (prior) return { refundId: prior.id, refundStatus: prior.status, refundAmount: Number(prior.amount) };
@@ -112,12 +119,6 @@ async function refundCancelledMiniappOrder(tx, members, alreadyCancelled) {
   }
   const receipts = await ledgerReceipts(tx, members);
   const amount = Number((sumReceipts(receipts) + (payment?.status === 'succeeded' ? Number(payment.amount) : 0)).toFixed(2));
-  if (!alreadyCancelled) {
-    await writeAuditLog({
-      query: tx, required: true, actor: FARMER, actionType: 'order_cancel', targetId: main.id,
-      summary: '小程序取消整单', meta: { orderIds: members.map((member) => member.id) },
-    });
-  }
   if (amount <= 0) return { refundId: null, refundStatus: 'none', refundAmount: 0 };
 
   const id = 'REF-' + randomUUID();

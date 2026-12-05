@@ -4,6 +4,7 @@ const { pendingDispatchStage } = require('../sim/state');
 const { normalizeBooking } = require('../dispatch_policy');
 const { readReport } = require('../lib/report_cache');
 const { parseOrderExtra } = require('../order_fulfillment');
+const { refundCancelledMiniappOrder } = require('../miniapp_payments');
 const { calcCostModel, getFullAnalytics } = require('../analytics');
 const {
   writeAuditLog,
@@ -288,6 +289,9 @@ const postRoutes = {
   },
 
   '/api/orders/release': async ({ orderId, mode }) => sim.releaseOrderHold(orderId, mode),
+  '/api/orders/cancel': async ({ orderId }, req) =>
+    sim.cancelOrder(orderId, (tx, members, alreadyCancelled) =>
+      refundCancelledMiniappOrder(tx, members, alreadyCancelled, { operatorId: req.userId })),
 
   '/api/orders/split-demo': async (body) => sim.createSplitOrder(body || {}),
 
