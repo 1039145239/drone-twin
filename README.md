@@ -116,7 +116,7 @@ GRANT ALL PRIVILEGES ON drone_twin.* TO 'drone'@'localhost';
 FLUSH PRIVILEGES;
 ```
 
-> 注：[server/db.js](file:///c:/npm/drone-twin/server/db.js) 已配置 `allowPublicKeyRetrieval: true`，兼容 MySQL 8 默认的 `caching_sha2_password` 插件。
+> 注：[server/db.js](server/db.js) 已配置 `allowPublicKeyRetrieval: true`，兼容 MySQL 8 默认的 `caching_sha2_password` 插件。
 
 2. **初始化或升级数据库**。先安装服务端依赖并设置 `.env` 或 `DB_*` 环境变量，再执行：
 
@@ -176,7 +176,7 @@ node server/test-db.js
 
 ### 步骤 3：启动本地前后端服务
 
-> 请遵守 [AGENTS.md](file:///c:/npm/drone-twin/AGENTS.md) 规范：日常部署仅启动本地 MySQL（`3306`）与单端口统一服务（`5180`），**不要默认启动内网穿透或公网隧道**。
+> 请遵守 [AGENTS.md](AGENTS.md) 规范：日常部署仅启动本地 MySQL（`3306`）与单端口统一服务（`5180`），**不要默认启动内网穿透或公网隧道**。
 
 #### 方式 A：命令行启动（通用 Windows / Linux）
 
@@ -200,7 +200,7 @@ npm run dev
 ```
 
 #### 方式 B：Windows 一键脚本
-- 仓库提供 [启动数据库.bat](file:///c:/npm/drone-twin/启动数据库.bat)、[启动大屏.bat](file:///c:/npm/drone-twin/启动大屏.bat) 与 [scripts/start-all.ps1](file:///c:/npm/drone-twin/scripts/start-all.ps1)（已支持按 `$PSScriptRoot` 自动探测本地工具目录）。
+- 仓库提供 [启动数据库.bat](启动数据库.bat)、[启动大屏.bat](启动大屏.bat) 与 [scripts/start-all.ps1](scripts/start-all.ps1)（已支持按 `$PSScriptRoot` 自动探测本地工具目录）。
 
 #### 方式 C：生产环境进程守护与 Nginx 反向代理（Linux 推荐）
 
@@ -244,8 +244,8 @@ server {
 
 ### 步骤 4：微信小程序前端部署（可选）
 
-1. 使用微信开发者工具导入 [miniprogram/](file:///c:/npm/drone-twin/miniprogram/project.config.json) 目录。
-2. 在 [miniprogram/app.js](file:///c:/npm/drone-twin/miniprogram/app.js) 与 [miniprogram/utils/api.js](file:///c:/npm/drone-twin/miniprogram/utils/api.js) 中核对接口地址 `apiBase`：
+1. 使用微信开发者工具导入 [miniprogram/](miniprogram/) 目录。
+2. 在 [miniprogram/app.js](miniprogram/app.js) 与 [miniprogram/utils/api.js](miniprogram/utils/api.js) 中核对接口地址 `apiBase`：
    - 本地开发联调：`http://127.0.0.1:5180/api`（需在开发者工具「详情 → 本地设置」勾选 *不校验合法域名*）。
    - 线上真机预览：配置为已备案 HTTPS 域名 `https://your-domain.example.com/api`，并在微信小程序后台配置 `request` 合法域名。
 
@@ -340,7 +340,7 @@ node server/index.js
 
 #### 使用 0.5.0 部署压缩包
 
-将 `drone-twin-v0.5.0-deploy.zip` 解压到独立目录。包内包含源码、锁文件、数据库迁移、离线资源和生产构建 `dist/`。按 `.env.example` 创建 `.env` 并配置目标数据库，然后在解压后的 `drone-twin` 目录安装服务端依赖并启动应用。
+从 [GitHub 下载 0.5.0 部署包](https://github.com/1039145239/drone-twin/releases/download/v0.5.0/drone-twin-v0.5.0-deploy.zip)，解压到独立目录。包内包含源码、锁文件、数据库迁移、离线资源和生产构建 `dist/`。按 `.env.example` 创建 `.env` 并配置目标数据库，然后在解压后的 `drone-twin` 目录安装服务端依赖并启动应用。
 
 ```powershell
 npm.cmd ci --prefix server
@@ -364,4 +364,4 @@ Nginx 默认发布 `127.0.0.1:5180`，可用 `COMPOSE_HTTP_PORT` 更换端口。
 - **页面提示 `API 未启动` 或请求失败**：检查统一单端口服务 `server/index.js`（`5180`）及 MySQL `3306` 是否在线。
 - **修改 React/TS 代码后页面未变化**：生产服务默认托管 `dist/`，修改前端后请重新运行 `npm run build`（或调试时运行 `npm run dev`）。
 - **三维底图未显示**：检查 `public/tiles2/`、`public/vendor/three/` 是否完整存在，并确认使用支持 WebGL2 的浏览器访问。
-- **详细业务与岗位操作**：请参阅 [docs/系统标准操作规程-SOP.md](file:///c:/npm/drone-twin/docs/系统标准操作规程-SOP.md) 与 [docs/架构重构实施文档.md](file:///c:/npm/drone-twin/docs/架构重构实施文档.md)。
+- **详细业务与岗位操作**：请参阅 [docs/系统标准操作规程-SOP.md](docs/系统标准操作规程-SOP.md) 与 [docs/架构重构实施文档.md](docs/架构重构实施文档.md)。
