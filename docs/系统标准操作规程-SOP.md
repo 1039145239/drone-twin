@@ -12,7 +12,7 @@
 | **后台四岗调度控制台** | `http://127.0.0.1:5180/` | 超级管理员、A/B/C/D 岗运营与调度人员 | 后台账号体系（`admin_user` / `HttpOnly Cookie`） |
 | **实时结构化数据表** | 主界面右下角 `实时数据`（`/debug.html`） | **仅限超级管理员** | 后台超管会话校验 |
 | **农户与飞手端（H5）** | `http://127.0.0.1:5180/miniapp` | 农业合作社、农户、加盟飞手 | 小程序独立账号体系（`miniapp_user` / `Bearer Token`） |
-| **微信小程序源码** | [miniprogram/](file:///c:/npm/drone-twin/miniprogram/app.js) | 微信开发者工具真机/模拟器调试 | 同上（对接 `/api/miniapp/*`） |
+| **微信小程序源码** | [miniprogram/](../miniprogram/) | 微信开发者工具真机/模拟器调试 | 同上（对接 `/api/miniapp/*`） |
 
 ---
 
