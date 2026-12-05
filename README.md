@@ -200,7 +200,11 @@ npm run dev
 ```
 
 #### 方式 B：Windows 一键脚本
-- 仓库提供 [启动数据库.bat](启动数据库.bat)、[启动大屏.bat](启动大屏.bat) 与 [scripts/start-all.ps1](scripts/start-all.ps1)（已支持按 `$PSScriptRoot` 自动探测本地工具目录）。
+- 当前源码中的 [启动大屏.bat](启动大屏.bat) 可直接双击。首次运行需要联网。脚本查找可用的 Node.js 和 MySQL，缺少便携环境时从官方地址下载并校验 SHA-256，然后自动安装服务端依赖。源码缺少 `dist/` 时会自动构建前端。
+- 本机需要补装 MySQL 所依赖的 Microsoft Visual C++ x64 运行库时，脚本会校验安装包签名并打开 Windows 授权窗口。
+- 如果创建新的项目本地 MySQL，脚本将运行环境、数据库和日志保存在 `.runtime/`。项目缺少 `.env` 时会生成带随机数据库密码的本地配置。演示模式会为新建库初始化点位、机队和配置。已有数据库使用当前 `.env` 的参数验证连接。
+- 应用通过端口归属、数据库连通性及网页检查后会打开浏览器。保留启动窗口即可继续使用，关闭窗口或按 `Ctrl+C` 会停止本次启动的服务。此前已在运行的数据库保持运行。失败时查看 `.runtime/app.log` 或 `.runtime/mysql*.log`。
+- Windows 入口适用于 Windows 10/11 x64 的本地部署。设置 `REDIS_ENABLED=true` 时，请按后文使用已有 Compose 配置启动 Redis。[启动数据库.bat](启动数据库.bat)也可单独启动已准备的本地数据库。
 
 #### 方式 C：生产环境进程守护与 Nginx 反向代理（Linux 推荐）
 

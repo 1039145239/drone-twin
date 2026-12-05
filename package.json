@@ -12,7 +12,7 @@
     "db:migrate": "node scripts/migrate-db.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
     "typecheck": "tsc --noEmit",
-    "check": "node -e \"const fs=require('node:fs'),cp=require('node:child_process'),p=require('node:path');const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.name==='node_modules'||e.name==='.git'||e.name==='dist'?[]:e.isDirectory()?walk(p.join(d,e.name)):(/\\.(js|mjs|cjs)$/.test(e.name)?[p.join(d,e.name)]:[]));const files=walk('.');for(const f of files)cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});console.log('Syntax OK:',files.length,'files');\" && npx tsc --noEmit"
+    "check": "node -e \"const fs=require('node:fs'),cp=require('node:child_process'),p=require('node:path');const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>['node_modules','.git','dist','.runtime'].includes(e.name)?[]:e.isDirectory()?walk(p.join(d,e.name)):(/\\.(js|mjs|cjs)$/.test(e.name)?[p.join(d,e.name)]:[]));const files=walk('.');for(const f of files)cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});console.log('Syntax OK:',files.length,'files');\" && npx tsc --noEmit"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",

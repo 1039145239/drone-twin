@@ -6,6 +6,28 @@ const { loadDotEnvFallback } = require('../server/lib/env');
 
 const fixtures = ['seed_v2.sql', 'config.sql'];
 
+async function seedDemoFixtures(connection) {
+  await connection.beginTransaction();
+  try {
+    for (const fixture of fixtures) {
+      const sql = await readFile(resolve(__dirname, '../db', fixture), 'utf8');
+      // Migrations already created these tables. Keep fixture writes transactional.
+      const statements = sql
+        .replace(/^(?:USE drone_twin|DELETE FROM \w+);[ \t]*\r?$/gim, '')
+        .replace(/^CREATE TABLE IF NOT EXISTS (?:config|capacity_snapshot) \([\s\S]*?;\r?$/gim, '');
+      try {
+        await connection.query(statements);
+      } catch (error) {
+        throw new Error(`${fixture}: ${error.message}`, { cause: error });
+      }
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  }
+}
+
 async function initializeTestDatabase() {
   loadDotEnvFallback();
   const { DB_HOST = '127.0.0.1', DB_PORT = '3306', DB_NAME, DB_USER, DB_PASSWORD } = process.env;
@@ -36,26 +58,18 @@ async function initializeTestDatabase() {
     }
 
     await applyMigrations(connection, { onApplied: (filename) => console.log(`Applied ${filename}`) });
-    for (const fixture of fixtures) {
-      const sql = await readFile(resolve(__dirname, '../db', fixture), 'utf8');
-      // Import into the database selected by the connection and omit the demo reset statements.
-      const statements = sql.replace(
-        /^(?:USE drone_twin|DELETE FROM \w+);[ \t]*\r?$/gim,
-        ''
-      );
-      try {
-        await connection.query(statements);
-      } catch (error) {
-        throw new Error(`${fixture}: ${error.message}`, { cause: error });
-      }
-    }
+    await seedDemoFixtures(connection);
     console.log(`Initialized empty MySQL test database ${DB_NAME} with ${fixtures.join(', ')}`);
   } finally {
     await connection.end();
   }
 }
 
-initializeTestDatabase().catch((error) => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  initializeTestDatabase().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { seedDemoFixtures };
