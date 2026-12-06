@@ -1651,7 +1651,6 @@
   body.scene-preload .board-a,
   body.scene-preload .board-d,
   body.scene-preload .quick-dock,
-  body.scene-preload .c-drawer-trigger-dock,
   body.scene-preload .c-drone-float {
     opacity: 0;
   }
@@ -1684,8 +1683,7 @@
     animation: roleSlideLeft 0.54s cubic-bezier(0.22, 1, 0.36, 1) 0.2s both;
   }
 
-  body.scene-entering .panel-right:not(.panel-right-hidden),
-  body.scene-entering .c-drawer-trigger-dock {
+  body.scene-entering .panel-right:not(.panel-right-hidden) {
     animation: roleSlideRight 0.54s cubic-bezier(0.22, 1, 0.36, 1) 0.22s both;
   }
 
@@ -2161,98 +2159,28 @@
     top: -14px;
     z-index: 6;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr)) 26px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
     margin: -14px -16px 2px;
-    padding: 10px 10px 9px 12px;
+    padding: 10px 12px 9px;
     background: linear-gradient(180deg, rgba(7, 17, 30, 0.97) 0%, rgba(8, 19, 34, 0.92) 100%);
     border-bottom: 1px solid rgba(56, 189, 248, 0.22);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
   }
 
-  .c-drawer-close {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 26px;
-    padding: 0;
-    border-radius: 8px;
-    border: 1px solid rgba(100, 162, 208, 0.2);
-    background: rgba(14, 30, 48, 0.65);
-    color: #96b4ce;
-    cursor: pointer;
-    transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s ease;
-  }
-  .c-drawer-close:hover {
-    color: #fff;
-    border-color: rgba(40, 215, 255, 0.55);
-    background: rgba(24, 52, 82, 0.85);
-  }
-  .c-drawer-close:active { transform: scale(0.92); }
-
-  /* C 岗方案二：右侧轻量调度抽屉触发胶囊 + 独立单机悬浮卡 */
+  /* C 岗方案二：独立单机悬浮卡（与右侧常态调度台解耦） */
   @keyframes cFloatIn {
     0% { opacity: 0; transform: translateX(18px) scale(0.97); }
     100% { opacity: 1; transform: translateX(0) scale(1); }
   }
 
-  .c-drawer-trigger-dock {
-    position: absolute;
-    top: 136px;
-    right: 24px;
-    z-index: 15;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    pointer-events: auto;
-    animation: cFloatIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-
-  .c-trigger-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 13px;
-    border-radius: 999px;
-    border: 1px solid rgba(56, 189, 248, 0.36);
-    background: linear-gradient(180deg, rgba(10, 24, 42, 0.88) 0%, rgba(6, 15, 28, 0.92) 100%);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    color: #dff3ff;
-    font-family: inherit;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.03em;
-    box-shadow: inset 0 1px 0 rgba(180, 240, 255, 0.16), 0 10px 26px rgba(0, 0, 0, 0.42);
-    cursor: pointer;
-    transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .c-trigger-pill:hover {
-    color: #fff;
-    border-color: rgba(40, 215, 255, 0.78);
-    background: linear-gradient(180deg, rgba(16, 40, 68, 0.94) 0%, rgba(10, 24, 44, 0.95) 100%);
-    box-shadow: inset 0 1px 0 rgba(180, 244, 255, 0.28), 0 10px 28px rgba(40, 215, 255, 0.22);
-    transform: translateY(-1px);
-  }
-  .c-trigger-pill:active { transform: scale(0.96); }
-  .c-trigger-pill.urgent {
-    border-color: rgba(255, 92, 110, 0.65);
-    background: linear-gradient(180deg, rgba(120, 22, 38, 0.88) 0%, rgba(64, 14, 26, 0.92) 100%);
-    color: #ffe2e6;
-    box-shadow: inset 0 1px 0 rgba(255, 180, 190, 0.2), 0 10px 24px rgba(255, 77, 94, 0.25);
-  }
-  .c-trigger-pill.urgent:hover {
-    border-color: rgba(255, 130, 144, 0.9);
-    box-shadow: 0 10px 26px rgba(255, 77, 94, 0.36);
-  }
-
   .c-drone-float {
     position: absolute;
-    top: 184px;
-    right: 24px;
+    top: 136px;
+    right: calc(clamp(248px, 22vw, 310px) + 36px);
     width: clamp(248px, 22vw, 304px);
-    max-height: calc(100vh - 308px);
+    max-height: calc(100vh - 260px);
     overflow-y: auto;
     overflow-x: hidden;
     padding: 12px 14px;
@@ -2265,11 +2193,7 @@
     pointer-events: auto;
     z-index: 14;
     animation: cFloatIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
-    transition: right 0.34s cubic-bezier(0.22, 1, 0.36, 1), top 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .c-drone-float.with-drawer {
-    top: 136px;
-    right: calc(clamp(248px, 22vw, 310px) + 36px);
+    transition: opacity 0.26s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .c-drone-float .sel-box {
     margin-bottom: 0;
@@ -2280,24 +2204,13 @@
   }
 
   @media (max-width: 1400px) {
-    .c-drawer-trigger-dock {
-      top: 130px;
-      right: 24px;
-    }
-    .c-trigger-pill {
-      padding: 7px 11px;
-      font-size: 11.5px;
-    }
     .c-drone-float {
-      top: 174px;
-      width: clamp(224px, 22vw, 276px);
-      max-height: calc(100vh - 288px);
-      padding: 10px 12px;
-      font-size: 11px;
-    }
-    .c-drone-float.with-drawer {
       top: 130px;
       right: calc(clamp(220px, 22vw, 276px) + 34px);
+      width: clamp(224px, 22vw, 276px);
+      max-height: calc(100vh - 242px);
+      padding: 10px 12px;
+      font-size: 11px;
     }
   }
 

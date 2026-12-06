@@ -124,7 +124,6 @@ export function RoleCView() {
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
 
   const [activeTab, setActiveTab] = useState<RoleCTab>('dispatch');
-  const [drawerOpen, setDrawerOpen] = useState(true);
   const [cDispatchMode, setCDispatchMode] = useState<'auto' | 'confirm_b'>('auto');
   const [switchingDispatchMode, setSwitchingDispatchMode] = useState(false);
   const [userPickedMode, setUserPickedMode] = useState(false);
@@ -156,16 +155,6 @@ export function RoleCView() {
   const rightEl = typeof document !== 'undefined' ? document.getElementById('react-panel-right') : null;
   const bottomEl = typeof document !== 'undefined' ? document.getElementById('react-panel-bottom') : null;
   const consoleEl = typeof document !== 'undefined' ? document.getElementById('console') : null;
-
-  useEffect(() => {
-    if (role !== 'C') return;
-    const panel = rightEl?.closest('#panel-right') as HTMLElement | null;
-    if (!panel) return;
-    panel.classList.toggle('panel-right-hidden', !drawerOpen);
-    return () => {
-      panel.classList.remove('panel-right-hidden');
-    };
-  }, [role, rightEl, drawerOpen]);
 
   // Refresh orders when switching back to Role C
   useEffect(() => {
@@ -320,7 +309,6 @@ export function RoleCView() {
       setVerifiedMatch(null);
       setPending(data as OrderMatchPending);
       setActiveTab('dispatch');
-      setDrawerOpen(true);
     } catch (e) {
       await showAlert(e instanceof Error ? e.message : '撮合请求失败', { title: '撮合请求失败', tone: 'bad' });
     }
@@ -522,41 +510,8 @@ export function RoleCView() {
   return (
     <>
       {createPortal(<FleetPool />, leftEl)}
-      {consoleEl && !drawerOpen && createPortal(
-        <div className="c-drawer-trigger-dock" role="toolbar" aria-label="调度工作台快捷入口">
-          {urgentAlertCount > 0 && (
-            <button
-              type="button"
-              className="c-trigger-pill urgent"
-              onClick={() => {
-                setActiveTab('alerts');
-                setDrawerOpen(true);
-              }}
-              title={urgentParts.join(' · ')}
-            >
-              <span className="c-urgent-dot" />
-              <span>{isMelt ? '熔断告警' : '实时告警'}</span>
-              <em className="c-tab-pill tone-bad">{urgentAlertCount}</em>
-            </button>
-          )}
-          <button
-            type="button"
-            className="c-trigger-pill primary"
-            onClick={() => {
-              setActiveTab('dispatch');
-              setDrawerOpen(true);
-            }}
-            title="展开调度派单、实时告警与应急演练抽屉"
-          >
-            <TabIcon tab="dispatch" />
-            <span>调度台</span>
-            {pendingOrderCount > 0 && <em className="c-tab-pill tone-info">{pendingOrderCount}</em>}
-          </button>
-        </div>,
-        consoleEl
-      )}
       {consoleEl && hasSelectedDrone && createPortal(
-        <div className={`c-drone-float${drawerOpen ? ' with-drawer' : ''}`}>
+        <div className="c-drone-float">
           <DroneCard role="C" />
         </div>,
         consoleEl
@@ -589,17 +544,6 @@ export function RoleCView() {
                 {badgeTxt && <em className={`c-tab-pill tone-${tone}`}>{badgeTxt}</em>}
               </button>
             ))}
-            <button
-              type="button"
-              className="c-drawer-close"
-              title="收起调度工作台"
-              aria-label="收起调度工作台"
-              onClick={() => setDrawerOpen(false)}
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M9 18l6-6-6-6" />
-              </svg>
-            </button>
           </div>
 
           {activeTab !== 'alerts' && urgentAlertCount > 0 && (
