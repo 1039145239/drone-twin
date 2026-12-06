@@ -220,16 +220,22 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
     };
   });
 
-  // 预测按全年作业架次折算，按一单一架次估算；历史指标按实际执飞机体成本与实际发生日期归集。
+  // 同单量对照：实际指标按实际执飞机体档案参考成本归集，“老李”对照按同期已送达架次 × 老李单次成本测算；同时保留原有 pred* 字段兼容。
   const dailyPlan = baseModel.trips / 365;
   const comparePeriod = (label, days, from, to, period) => {
     const periodCost = costInRange(orders, from, to);
+    const liCost = Number((period.deliveredSorties * baseModel.perTripCost).toFixed(2));
+    const liProfit = Number((period.settledRevenue - liCost).toFixed(2));
     return {
       label,
       predOrders: Number((dailyPlan * days).toFixed(2)),
       actualOrders: period.orders,
+      deliveredSorties: period.deliveredSorties,
       predProfit: Number((dailyPlan * days * baseModel.margin).toFixed(2)),
+      actualCost: period.undatedSorties ? null : periodCost,
+      liCost: period.undatedSorties ? null : liCost,
       actualProfit: period.undatedSorties ? null : Number((period.settledRevenue - periodCost).toFixed(2)),
+      liProfit: period.undatedSorties ? null : liProfit,
       actualRevenue: period.settledRevenue,
       undatedSorties: period.undatedSorties,
     };

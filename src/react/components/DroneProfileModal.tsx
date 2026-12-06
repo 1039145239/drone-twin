@@ -161,6 +161,7 @@ export function DroneProfileModal() {
   function handleModelChange(nextModel: string) {
     const prior = deviceModels.find((item) => item.name === draft.model);
     const next = deviceModels.find((item) => item.name === nextModel);
+    const priorDefaultCost = prior?.unitCost ?? defaultUnitCostForModel(draft.model, Number(draft.maxPayloadKg));
     setDraft((prev) => ({
       ...prev,
       model: nextModel,
@@ -169,7 +170,7 @@ export function DroneProfileModal() {
           ? String(next.payload)
           : prev.maxPayloadKg,
       unitCost:
-        next && (!prev.unitCost || Number(prev.unitCost) === prior?.unitCost)
+        next && (!prev.unitCost || Number(prev.unitCost) === priorDefaultCost)
           ? String(next.unitCost)
           : prev.unitCost,
     }));
@@ -266,6 +267,7 @@ export function DroneProfileModal() {
       }
       twinStore.closeProfileModal();
       window.dispatchEvent(new CustomEvent('twin:a-refresh'));
+      window.dispatchEvent(new CustomEvent('twin:refresh-open-match'));
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败');
     } finally {
@@ -455,7 +457,10 @@ export function DroneProfileModal() {
               />
             </label>
             <label>
-              {profileNumbers.unitCost.label} (元) *
+              {profileNumbers.unitCost.label} (元) *{' '}
+              <span className="muted" style={{ fontWeight: 400, fontSize: 11 }}>
+                （该机型默认 ¥{defaultUnitCostForModel(draft.model, Number(draft.maxPayloadKg))}，供 C 岗撮合与盈利核算）
+              </span>
               <input
                 type="number"
                 min={profileNumbers.unitCost.min}

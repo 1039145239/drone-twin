@@ -414,7 +414,9 @@ export function RoleCView() {
                             );
                           })}
                         </div>
-                        {c.reject || `${c.dist_m}m · ${c.battery}% · 成本¥${c.unit_cost}/利¥${c.est_margin}${c.is_aged ? ' [老年机降权]' : ''}`}
+                        {c.reject
+                          ? `${(c.model || '').replace(/^DJI\s+/i, '')} · ${c.reject}`
+                          : `${(c.model || '').replace(/^DJI\s+/i, '')} · ${c.dist_m}m · ${c.battery}% · 成本¥${c.unit_cost}/利¥${c.est_margin}${c.is_aged ? ' [老年机降权]' : ''}`}
                       </div>
                       <b className="m-score">{c.reject ? '—' : c.score.toFixed(3)}</b>
                       <div className="match-actions">

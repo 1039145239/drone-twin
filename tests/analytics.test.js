@@ -73,6 +73,14 @@ describe('Monthly Analytics & Village Drilldown Consistency', () => {
     assert.ok(Array.isArray(an.villageStats) && an.villageStats.length === villages.length);
     assert.ok(Array.isArray(an.compare?.daily) && an.compare.daily.length === 7);
     assert.ok(Array.isArray(an.compare?.weekly) && an.compare.weekly.length === 4);
+    for (const pt of [...an.compare.daily, ...an.compare.weekly]) {
+      assert.ok(Number.isFinite(pt.deliveredSorties));
+      if (!pt.undatedSorties) {
+        assert.ok(Number.isFinite(pt.actualCost));
+        assert.ok(Number.isFinite(pt.liCost));
+        assert.ok(Number.isFinite(pt.liProfit));
+      }
+    }
 
     // Monthly summary must match summarizeOrderMonth exactly
     assert.equal(an.monthlySummary.orders, expectedMonth.orders);

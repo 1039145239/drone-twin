@@ -180,21 +180,45 @@ export function CompareChartSvg({
   h = 130,
 }: {
   series: AnalyticsComparePoint[];
-  mode?: 'orders' | 'profit';
+  mode?: 'orders' | 'profit' | 'cost_vs_li' | 'profit_vs_li';
   w?: number;
   h?: number;
 }) {
   if (!series.length) return <div className="muted small">暂无对比数据</div>;
-  const isProfit = mode === 'profit';
-  const title = isProfit ? '毛利（元）' : '订单量（单）';
-  const padL = isProfit ? 45 : 30;
+  const isLiCompare = mode === 'cost_vs_li' || mode === 'profit_vs_li';
+  const isCurrency = mode !== 'orders';
+  const title =
+    mode === 'cost_vs_li'
+      ? '单期飞行成本（元）'
+      : mode === 'profit_vs_li'
+        ? '同单量盈利（元）'
+        : mode === 'profit'
+          ? '毛利（元）'
+          : '订单量（单）';
+  const yellowLabel = isLiCompare ? '老李' : '预测';
+  const blueLabel = isLiCompare ? '平台' : '实际';
+  const padL = isCurrency ? 45 : 30;
   const padR = 16;
   const padT = 12;
   const padB = 24;
   const cw = w - padL - padR;
   const ch = h - padT - padB;
-  const predVals = series.map((s) => (isProfit ? s.predProfit : s.predOrders));
-  const actVals = series.map((s) => (isProfit ? s.actualProfit : s.actualOrders));
+  const predVals = series.map((s) =>
+    mode === 'cost_vs_li'
+      ? (s.liCost ?? NaN)
+      : mode === 'profit_vs_li'
+        ? (s.liProfit ?? NaN)
+        : mode === 'profit'
+          ? s.predProfit
+          : s.predOrders
+  );
+  const actVals = series.map((s) =>
+    mode === 'cost_vs_li'
+      ? (s.actualCost ?? NaN)
+      : mode === 'profit_vs_li' || mode === 'profit'
+        ? (s.actualProfit ?? NaN)
+        : s.actualOrders
+  );
   const values = [...predVals, ...actVals].filter(Number.isFinite);
   const low = Math.min(0, ...values);
   const high = Math.max(0, ...values);
@@ -209,7 +233,7 @@ export function CompareChartSvg({
 
   const formatValue = (value: number) => {
     if (!Number.isFinite(value)) return '待归期';
-    return isProfit
+    return isCurrency
       ? `${value < 0 ? '−' : ''}¥${fmt(Math.abs(value), 2)}`
       : `${fmt(value, Number.isInteger(value) ? 0 : 2)} 单`;
   };
@@ -228,7 +252,7 @@ export function CompareChartSvg({
       <div className="small">
         <b>{title}</b>
       </div>
-      <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`${title}预测与实际趋势`}>
+      <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`${title}${yellowLabel}与${blueLabel}趋势`}>
         {Array.from({ length: lastTick - firstTick + 1 }, (_, i) => {
           const tick = (firstTick + i) * step;
           const y = yAt(tick).toFixed(1);
@@ -246,14 +270,14 @@ export function CompareChartSvg({
         {predVals.map((v, i) =>
           Number.isFinite(v) ? (
             <circle key={`p-${i}`} cx={xAt(i).toFixed(1)} cy={yAt(v).toFixed(1)} r="3" fill="#ffb020">
-              <title>{`${series[i].label} · 预测 ${formatValue(v)}`}</title>
+              <title>{`${series[i].label} · ${yellowLabel} ${formatValue(v)}`}</title>
             </circle>
           ) : null
         )}
         {actVals.map((v, i) =>
           Number.isFinite(v) ? (
             <circle key={`a-${i}`} cx={xAt(i).toFixed(1)} cy={yAt(v).toFixed(1)} r="3" fill="#28d7ff">
-              <title>{`${series[i].label} · 实际 ${formatValue(v)}`}</title>
+              <title>{`${series[i].label} · ${blueLabel} ${formatValue(v)}`}</title>
             </circle>
           ) : null
         )}
@@ -264,8 +288,8 @@ export function CompareChartSvg({
         ))}
       </svg>
       <div className="muted small">
-        {series.at(-1)?.label} · <span style={{ color: '#ffb020' }}>预测 {formatValue(predVals.at(-1) ?? NaN)}</span> ·{' '}
-        <span style={{ color: '#28d7ff' }}>实际 {formatValue(actVals.at(-1) ?? NaN)}</span>
+        {series.at(-1)?.label} · <span style={{ color: '#ffb020' }}>{yellowLabel} {formatValue(predVals.at(-1) ?? NaN)}</span> ·{' '}
+        <span style={{ color: '#28d7ff' }}>{blueLabel} {formatValue(actVals.at(-1) ?? NaN)}</span>
       </div>
     </>
   );

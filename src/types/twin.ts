@@ -264,8 +264,12 @@ export interface AnalyticsComparePoint {
   label: string;
   predOrders: number;
   actualOrders: number;
+  deliveredSorties?: number;
   predProfit: number;
-  actualProfit: number;
+  actualCost?: number | null;
+  liCost?: number | null;
+  actualProfit: number | null;
+  liProfit?: number | null;
   undatedSorties?: boolean;
 }
 
@@ -484,7 +488,7 @@ export interface MatchGateResult {
 
 export interface MatchCandidate {
   drone: string;
-  businessOverrideEligible?: boolean;
+  model?: string;
   reject?: string;
   is_aged?: boolean;
   dist_m?: number;

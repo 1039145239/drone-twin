@@ -213,7 +213,6 @@ export function RoleAView() {
         }
         return;
       }
-      window.dispatchEvent(new CustomEvent('twin:refresh-open-match'));
       if (rev !== revisionRef.current) return;
       const [cost, report, sensitivity] = await Promise.allSettled([
         loadCost(), analyticsRefresh.refresh(), refreshSensitivity(),
@@ -312,10 +311,10 @@ export function RoleAView() {
       <div className="a-head">
         <div>
           <h2 style={{ margin: 0, fontSize: 17, color: '#fff' }}>
-            A 岗 · 物流与经营数据分析台 <span className="badge info">同源成本引擎</span>
+            A 岗 · 物流与经营数据分析台 <span className="badge info">档案成本核算</span>
           </h2>
           <div className="muted small" style={{ marginTop: 2 }}>
-            双源建档审核 · 6卡运行监控 · 四联设备健康画像 · 月度盈利与敏感性弹性验证
+            双源建档审核 · 6卡运行监控 · 四联设备健康画像 · 平台真实盈利与“老李”样本对照
           </div>
         </div>
         <div className="a-nav">
@@ -581,7 +580,7 @@ export function RoleAView() {
                           <td>
                             {d.model}
                             <div className="muted" style={{ fontSize: 10 }}>
-                              {d.maxPayloadKg}kg · {d.radiusKm}km
+                              {d.maxPayloadKg}kg · {d.radiusKm}km · 参考成本 ¥{d.unitCost ?? '--'}
                             </div>
                           </td>
                           <td>
@@ -1004,7 +1003,7 @@ export function RoleAView() {
             <div className="a-grid-2">
               <div className="a-card" id="a-cost-compare">
                 <div className="panel-head">
-                  <h3 className="panel-title">盈亏预测 vs 实际数据对比</h3>
+                  <h3 className="panel-title">平台实际 vs “老李”同单量对照</h3>
                   <div style={{ display: 'flex', gap: 4 }}>
                     <button
                       type="button"
@@ -1023,32 +1022,30 @@ export function RoleAView() {
                   </div>
                 </div>
                 <div className="muted small" style={{ marginBottom: 4 }}>
-                  黄虚线为预测，蓝实线为实际。预测按年作业架次折算，按一单一架次估算。
+                  蓝实线为平台按执飞机体档案参考成本的实际数据；黄虚线为同等履约架次按“老李”单次成本（¥{fmt(analytics?.perTripCost || 0, 2)}）测算对照。
                 </div>
-                {analytics && analytics.revenueTrip < analytics.perTripCost && (
-                  <div className="bad small">
-                    按当前成本模型，每架次预计亏损 ¥{fmt(analytics.perTripCost - analytics.revenueTrip, 2)}。
-                  </div>
-                )}
                 {cmp.some((period) => period.undatedSorties) && (
-                  <div className="muted small">部分架次成本待归期，对应期间的实际毛利留空。</div>
+                  <div className="muted small">部分架次成本待归期，对应期间的实际成本与毛利留空。</div>
                 )}
                 <div className="a-grid-2" style={{ gap: 8 }}>
                   <div>
-                    <CompareChartSvg series={cmp} mode="orders" w={240} h={130} />
+                    <CompareChartSvg series={cmp} mode="cost_vs_li" w={240} h={130} />
                   </div>
                   <div>
-                    <CompareChartSvg series={cmp} mode="profit" w={240} h={130} />
+                    <CompareChartSvg series={cmp} mode="profit_vs_li" w={240} h={130} />
                   </div>
                 </div>
               </div>
 
               <div className="a-card">
                 <div className="panel-head">
-                  <h3 className="panel-title">敏感性试算（仅预览）</h3>
+                  <h3 className="panel-title">“老李”单机敏感性试算（仅预览）</h3>
                   <span className="badge info" id="a-sens-cost">
                     {sm ? `${fmt(sm.trips)} 架次/年 · 保本 ${sm.breakeven} 架次 · 试算 ¥${fmt(sm.perTripCost, 2)}/架次` : '暂无试算结果'}
                   </span>
+                </div>
+                <div className="muted small" style={{ marginBottom: 6 }}>
+                  仅用于试算“老李”个体单机样本的保本与收益弹性，不影响平台真实盈利与 C 岗派单。
                 </div>
                 <div className="a-slider-row">
                   <span>电池价格波动</span>
