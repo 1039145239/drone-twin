@@ -281,23 +281,65 @@ function makeRotorBlurTexture() {
   return tex;
 }
 
-function makeGlowTexture() {
+function makeReticleTexture() {
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0, 'rgba(255,255,255,1)');
-  g.addColorStop(0.25, 'rgba(160,235,255,0.75)');
-  g.addColorStop(0.6, 'rgba(40,160,220,0.18)');
+  const cx = size / 2;
+  const cy = size / 2;
+
+  // 柔和微弱中心点（不再是刺眼的纯白大光球）
+  const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, size * 0.42);
+  g.addColorStop(0, 'rgba(255,255,255,0.68)');
+  g.addColorStop(0.22, 'rgba(255,255,255,0.22)');
+  g.addColorStop(0.55, 'rgba(255,255,255,0.04)');
   g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
+
+  // 纤细精密外定位环（远景识别无人机位置，简洁通透）
+  ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.34, 0, Math.PI * 2);
+  ctx.stroke();
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+const DRONE_HALO_VERT = /* glsl */ `
+  attribute vec3 color;
+  varying vec3 vColor;
+  varying float vDistFade;
+
+  void main() {
+    vColor = color;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    float dist = max(1.0, -mvPos.z);
+    // 近景 (<200m) 完全隐藏，展示干净真实的 3D 机身；中远景平滑显现纤细状态标环
+    vDistFade = smoothstep(170.0, 420.0, dist);
+    gl_PointSize = clamp(24.0 * (420.0 / dist), 11.0, 26.0);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const DRONE_HALO_FRAG = /* glsl */ `
+  uniform sampler2D uMap;
+  varying vec3 vColor;
+  varying float vDistFade;
+
+  void main() {
+    if (vDistFade < 0.01) discard;
+    vec4 tex = texture2D(uMap, gl_PointCoord);
+    float alpha = tex.a * vDistFade * 0.72;
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(vColor * tex.rgb, alpha);
+  }
+`;
 
 function targetRpmForStatus(status) {
   switch (status) {
@@ -364,19 +406,19 @@ export function createFleet(scene, max = 64) {
   blurMesh.frustumCulled = false;
   blurMesh.count = 0;
 
+  const reticleTex = makeReticleTexture();
   const haloGeo = new THREE.BufferGeometry();
   haloGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(max * 3), 3));
   haloGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(max * 3), 3));
   const halos = new THREE.Points(
     haloGeo,
-    new THREE.PointsMaterial({
-      size: 82,
-      map: makeGlowTexture(),
+    new THREE.ShaderMaterial({
+      uniforms: { uMap: { value: reticleTex } },
+      vertexShader: DRONE_HALO_VERT,
+      fragmentShader: DRONE_HALO_FRAG,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      sizeAttenuation: true,
-      vertexColors: true,
     })
   );
   halos.frustumCulled = false;
@@ -406,11 +448,11 @@ export function createFleet(scene, max = 64) {
   const dests = new THREE.Points(
     destGeo,
     new THREE.PointsMaterial({
-      size: 120,
-      map: makeGlowTexture(),
+      size: 40,
+      map: reticleTex,
       color: 0xffc247,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.65,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       sizeAttenuation: true,
@@ -712,7 +754,7 @@ export function createFleet(scene, max = 64) {
         blurMesh.setMatrixAt(i * 4 + r, mBlur);
       }
 
-      haloGeo.attributes.position.setXYZ(i, pos.x, pos.y + 2.4 * s, pos.z);
+      haloGeo.attributes.position.setXYZ(i, pos.x, pos.y + 0.35 * s, pos.z);
       const col = COLOR[b.status] || COLOR.idle;
       haloGeo.attributes.color.setXYZ(i, col.r, col.g, col.b);
 
