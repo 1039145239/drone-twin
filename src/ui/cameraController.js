@@ -15,13 +15,57 @@ export function createCameraController({
 }) {
   let camTween = null;
   let selectedId = null;
+  const selRingUniforms = {
+    uTime: { value: 0 },
+    uOpacity: { value: 0.72 },
+  };
   const selRing = new THREE.Mesh(
-    new THREE.RingGeometry(7, 11, 36),
-    new THREE.MeshBasicMaterial({ color: 0x25d0ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+    new THREE.PlaneGeometry(18, 18),
+    new THREE.ShaderMaterial({
+      uniforms: selRingUniforms,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+
+          float ang = atan(p.y, p.x) + uTime * 0.55;
+          // 4 段纤细精密航空锁定括弧 + 极淡外光晕（绝不遮挡机身和旋翼）
+          float arcSeg = smoothstep(0.18, 0.34, cos(ang * 4.0));
+          float ringR = 0.74;
+          float fineLine = (1.0 - smoothstep(0.012, 0.036, abs(r - ringR))) * (0.18 + 0.82 * arcSeg);
+          float softHalo = exp(-pow((r - ringR) / 0.085, 2.0)) * 0.22 * (0.35 + 0.65 * arcSeg);
+          float innerTick = (1.0 - smoothstep(0.010, 0.028, abs(r - 0.52))) * smoothstep(0.62, 0.78, cos((ang - uTime * 0.85) * 4.0)) * 0.45;
+          float fade = 1.0 - smoothstep(0.88, 1.0, r);
+
+          float a = (fineLine * 0.92 + softHalo + innerTick) * fade * uOpacity;
+          if (a < 0.01) discard;
+          vec3 col = mix(vec3(0.16, 0.84, 1.0), vec3(0.72, 0.97, 1.0), fineLine * 0.65);
+          gl_FragColor = vec4(col, a);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
   );
   selRing.rotation.x = -Math.PI / 2;
   selRing.visible = false;
-  selRing.renderOrder = 5;
+  selRing.renderOrder = 4;
   scene.add(selRing);
 
   let followId = null;
@@ -239,10 +283,17 @@ export function createCameraController({
   function updateFrame(placed, dt, latestZoneByDrone) {
     const terrain = getTerrain();
     if (placed && terrain) {
-      if (selectedId) {
+      if (selectedId && !(followId === selectedId && followMode === 'fpv')) {
         const t = placed.find((p) => p.id === selectedId);
         if (t) {
-          selRing.position.set(t.x, terrain.sampleHeight(t.x, t.z) + 2, t.z);
+          selRingUniforms.uTime.value = performance.now() * 0.001;
+          const gy = terrain.sampleHeight(t.x, t.z);
+          selRing.position.set(t.x, gy + 0.35, t.z);
+          const camDist = camera.position.distanceTo(t.pos);
+          // 近景时贴地纤细框住起落架，远景平滑放大方便全局辨识
+          const ringScale = Math.max(0.88, Math.min(2.1, camDist / 160));
+          selRing.scale.setScalar(ringScale);
+          selRingUniforms.uOpacity.value = camDist < 85 ? 0.42 : 0.76;
           selRing.visible = true;
         } else {
           selRing.visible = false;
