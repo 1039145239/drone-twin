@@ -29,6 +29,12 @@ export function createCameraController({
   let chaseHeading = null;
   const _chaseTarget = new THREE.Vector3();
   const _chaseBack = new THREE.Vector3();
+  const _lastFollowPos = new THREE.Vector3();
+  let hasLastFollowPos = false;
+  const _tmpOffset = new THREE.Vector3();
+  const _tmpSph = new THREE.Spherical();
+  const DEFAULT_MIN_DISTANCE = 80;
+  const DEFAULT_MAX_POLAR = Math.PI * 0.4;
   const cockpit = document.getElementById('cockpit');
   const fpvReticle = document.getElementById('fpv-reticle');
   const focusBtn = document.getElementById('focus-btn');
@@ -38,7 +44,7 @@ export function createCameraController({
   }
   focusBtn?.addEventListener('click', toggleFocus);
 
-  function animateCameraTo(toPos, toTarget, dur = 1100) {
+  function animateCameraTo(toPos, toTarget, dur = 1100, easing = 'easeInOut') {
     camTween = {
       fromPos: camera.position.clone(),
       toPos: toPos.clone(),
@@ -46,7 +52,23 @@ export function createCameraController({
       toTarget: toTarget.clone(),
       start: performance.now(),
       dur,
+      easing,
     };
+  }
+
+  // 防止退出跟随或过渡期间 OrbitControls 立刻把 minDistance/maxPolarAngle 卡死导致镜头单帧跳变缩小
+  function syncFreeControlLimits() {
+    if (followId) return;
+    _tmpOffset.copy(camera.position).sub(controls.target);
+    const curDist = _tmpOffset.length();
+    if (curDist > 1e-3) {
+      _tmpSph.setFromVector3(_tmpOffset);
+      controls.minDistance = Math.min(DEFAULT_MIN_DISTANCE, Math.max(5, curDist - 0.5));
+      controls.maxPolarAngle = Math.max(DEFAULT_MAX_POLAR, Math.min(Math.PI * 0.88, _tmpSph.phi + 0.01));
+    } else {
+      controls.minDistance = DEFAULT_MIN_DISTANCE;
+      controls.maxPolarAngle = DEFAULT_MAX_POLAR;
+    }
   }
 
   function getPanoramaView() {
@@ -63,21 +85,44 @@ export function createCameraController({
     };
   }
 
-  function exitFollow(notify = true) {
+  function exitFollow(notify = true, { smooth = true } = {}) {
     const wasFollowing = !!followId;
+    const prevMode = followMode;
     followId = null;
     chaseHeading = null;
-    controls.minDistance = 80;
-    controls.maxPolarAngle = Math.PI * 0.4;
     cockpit?.classList.remove('on');
     fpvReticle?.classList.remove('on');
+    syncFreeControlLimits();
+
+    if (wasFollowing && smooth) {
+      const terrain = getTerrain();
+      const pivot = prevMode === 'fpv' && hasLastFollowPos
+        ? _lastFollowPos.clone()
+        : controls.target.clone();
+      _tmpOffset.copy(camera.position).sub(pivot);
+      if (_tmpOffset.lengthSq() < 1) {
+        _tmpOffset.set(0, 24, 64);
+      }
+      _tmpSph.setFromVector3(_tmpOffset);
+      const targetRadius = Math.max(_tmpSph.radius, 145);
+      const targetPhi = Math.min(Math.max(_tmpSph.phi, Math.PI * 0.22), Math.PI * 0.35);
+      const toPos = pivot.clone().add(
+        new THREE.Vector3().setFromSphericalCoords(targetRadius, targetPhi, _tmpSph.theta)
+      );
+      if (terrain) {
+        const groundY = terrain.sampleHeight(toPos.x, toPos.z);
+        toPos.y = Math.max(toPos.y, groundY + 20);
+      }
+      animateCameraTo(toPos, pivot, 720, 'easeOut');
+    }
+
     if (notify && wasFollowing) {
       window.dispatchEvent(new CustomEvent('twin:follow-changed', { detail: { id: null, mode: null } }));
     }
   }
 
   function flyToPanorama(dur = 1250) {
-    exitFollow();
+    exitFollow(true, { smooth: false });
     const view = getPanoramaView();
     animateCameraTo(view.pos, view.target, dur);
   }
@@ -160,7 +205,7 @@ export function createCameraController({
   controls.addEventListener('start', () => {
     camTween = null;
     if (followId && followMode === 'chase') {
-      exitFollow();
+      exitFollow(true, { smooth: false });
     }
   });
 
@@ -208,6 +253,8 @@ export function createCameraController({
       if (followId) {
         const t = placed.find((x) => x.id === followId);
         if (t) {
+          _lastFollowPos.copy(t.pos);
+          hasLastFollowPos = true;
           if (followMode === 'fpv') {
             const h = THREE.MathUtils.degToRad(t.heading || 0);
             const fx = Math.sin(h);
@@ -255,11 +302,15 @@ export function createCameraController({
 
     if (camTween) {
       const k = Math.min(1, (performance.now() - camTween.start) / camTween.dur);
-      const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+      const e = camTween.easing === 'easeOut'
+        ? 1 - Math.pow(1 - k, 3)
+        : k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
       camera.position.lerpVectors(camTween.fromPos, camTween.toPos, e);
       controls.target.lerpVectors(camTween.fromTarget, camTween.toTarget, e);
       if (k >= 1) camTween = null;
     }
+
+    syncFreeControlLimits();
   }
 
   return {
