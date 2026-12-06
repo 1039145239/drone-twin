@@ -849,318 +849,231 @@ export function RoleAView() {
 
         {tab === 'profit' && (
           <>
-            <div className="a-grid-2" style={{ marginBottom: 12 }}>
-              <div className="a-card" id="a-monthly-result">
+            <div className="a-profit-grid">
+              {/* 左上：平台整体经营看板 */}
+              <div className="a-profit-card" id="a-monthly-result">
                 <div className="panel-head">
-                  <h3 className="panel-title">平台整体经营看板</h3>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                    <h3 className="panel-title" style={{ margin: 0 }}>平台整体经营看板</h3>
+                    {pas && (
+                      <span className="muted" style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}>
+                        {pas.year}年 · {pas.fleetCount}架机 · 0架次起步
+                      </span>
+                    )}
+                  </div>
+                  {modelCosts.length > 0 && (
+                    <button
+                      type="button"
+                      className="cmd tiny"
+                      onClick={() => {
+                        setEditingModelCost({ ...modelCosts[0] });
+                        setModelCostMsg('');
+                      }}
+                    >
+                      ⚙ 机型成本表
+                    </button>
+                  )}
                 </div>
-                <div
-                  style={{
-                    fontSize: 28,
-                    fontWeight: 700,
-                    color: (pas?.totalProfit ?? ms.profit ?? 0) >= 0 ? '#2be08a' : '#ff5a6b',
-                    margin: '6px 0 8px',
-                  }}
-                >
-                  {pas
-                    ? `${pas.totalProfit < 0 ? '−' : ''}¥${fmt(Math.abs(pas.totalProfit), 2)}`
-                    : ms.profit == null
-                      ? '成本待归期'
-                      : `${ms.profit < 0 ? '−' : ''}¥${fmt(Math.abs(ms.profit), 2)}`}
+
+                <div className="a-profit-hero">
+                  <div className="a-profit-total">
+                    <div className="muted" style={{ fontSize: 10 }}>平台整体毛利（本年累计）</div>
+                    <div
+                      className="a-profit-total-val"
+                      style={{
+                        color: (pas?.totalProfit ?? ms.profit ?? 0) >= 0 ? '#2be08a' : '#ff5a6b',
+                        marginTop: 2,
+                      }}
+                    >
+                      {pas
+                        ? `${pas.totalProfit < 0 ? '−' : ''}¥${fmt(Math.abs(pas.totalProfit), 2)}`
+                        : ms.profit == null
+                          ? '成本待归期'
+                          : `${ms.profit < 0 ? '−' : ''}¥${fmt(Math.abs(ms.profit), 2)}`}
+                    </div>
+                    <div className="muted" style={{ fontSize: 9.5, marginTop: 2 }}>
+                      全部营收 − 全部单机成本
+                    </div>
+                  </div>
+                  <div className="a-profit-kpis">
+                    <div className="a-mini-kpi">
+                      <span>平台总营收</span>
+                      <b style={{ color: '#2be08a' }}>¥{fmt(pas?.totalRevenue ?? ms.settledRevenue, 2)}</b>
+                      <small>应收 ¥{fmt(pas?.totalReceivable ?? ms.receivable, 0)}</small>
+                    </div>
+                    <div className="a-mini-kpi">
+                      <span>平台总成本</span>
+                      <b style={{ color: '#ffd27a' }}>¥{fmt(pas?.totalCost ?? ms.flightCost, 0)}</b>
+                      <small>固定 {fmt((pas?.totalFixedCost ?? 0) / 10000, 2)}万 · 电池 ¥{fmt(pas?.totalBatteryCost ?? 0, 0)}</small>
+                    </div>
+                    <div className="a-mini-kpi">
+                      <span>平台总架次</span>
+                      <b style={{ color: '#6ee7ff' }}>{fmt(pas?.totalSorties ?? 0)} 架次</b>
+                      <small>{pas?.avgUnitCost != null ? `均单 ¥${fmt(pas.avgUnitCost, 1)}` : '0架次待摊薄'}</small>
+                    </div>
+                    <div className="a-mini-kpi">
+                      <span>当月全额毛利</span>
+                      <b style={{ color: (ms.profit ?? 0) >= 0 ? '#2be08a' : '#ff7b88' }}>
+                        {ms.profit == null ? '待归期' : `${ms.profit < 0 ? '−' : ''}¥${fmt(Math.abs(ms.profit), 0)}`}
+                      </b>
+                      <small>收 ¥{fmt(ms.settledRevenue, 0)} · 耗 {fmt(ms.flightCost / 10000, 2)}万</small>
+                    </div>
+                  </div>
                 </div>
-                <div className="muted small" style={{ marginBottom: 8 }}>
-                  {pas
-                    ? `${pas.year} 年全队 ${pas.fleetCount} 架机动态累计毛利（平台总营收 − 平台总成本，严格 0 架次起步）`
-                    : '按全部单机动态成本与营收汇总'}
-                </div>
-                <div className="kv">
-                  <span className="k">平台总营收（本年已履约实收 / 已送达应收）</span>
-                  <b className="v">
-                    ¥{fmt(pas?.totalRevenue ?? ms.settledRevenue, 2)} / ¥{fmt(pas?.totalReceivable ?? ms.receivable, 2)}
-                  </b>
-                </div>
-                <div className="kv">
-                  <span className="k">平台总成本（折旧+保险+运维+本年电池损耗）</span>
-                  <b className="v">¥{fmt(pas?.totalCost ?? ms.flightCost, 2)}</b>
-                </div>
-                <div className="kv">
-                  <span className="k">其中：全队年固定成本 / 本年电池损耗</span>
-                  <b className="v">
-                    ¥{fmt(pas?.totalFixedCost ?? 0, 2)} / ¥{fmt(pas?.totalBatteryCost ?? 0, 2)}
-                  </b>
-                </div>
-                <div className="kv">
-                  <span className="k">平台总架次 / 均单动态成本</span>
-                  <b className="v" style={{ color: '#6ee7ff' }}>
-                    {fmt(pas?.totalSorties ?? 0)} 架次 /{' '}
-                    {pas?.avgUnitCost != null ? `¥${fmt(pas.avgUnitCost, 2)}/架次` : '0 架次待摊薄'}
-                  </b>
-                </div>
-                <div className="kv">
-                  <span className="k">当月全额分摊（月实收 / 月总成本 / 月毛利）</span>
-                  <b className={`v ${(ms.profit ?? 0) >= 0 ? 'ok' : 'bad'}`}>
-                    ¥{fmt(ms.settledRevenue, 2)} / ¥{fmt(ms.flightCost, 2)} /{' '}
-                    {ms.profit == null ? '待归期' : `${ms.profit < 0 ? '−' : ''}¥${fmt(Math.abs(ms.profit), 2)}`}
-                  </b>
-                </div>
-                {ms.undatedSorties ? (
-                  <div className="muted small">{ms.undatedSorties} 个已送达架次缺实际到达时间，成本待归期。</div>
-                ) : null}
 
                 {modelCosts.length > 0 && (
-                  <div
-                    style={{
-                      marginTop: 10,
-                      padding: '8px 10px',
-                      borderRadius: 8,
-                      background: 'rgba(16, 40, 62, 0.72)',
-                      border: '1px solid rgba(40, 215, 255, 0.24)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                      <b style={{ fontSize: 11.5, color: '#8be9ff' }}>机型成本基准表（供 C 岗第⑤项单机动态核算）</b>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, flex: 1, justifyContent: 'flex-end' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: 11, fontWeight: 600, color: '#8be9ff' }}>
+                        机型成本基准（供 C 岗第⑤项单机动态核算）
+                      </span>
                       <span className="muted" style={{ fontSize: 10 }}>
-                        独立存储 · drone_model_cost
+                        {modelCostMsg || '独立表 drone_model_cost'}
                       </span>
                     </div>
-                    <table className="wb-table" style={{ fontSize: 11, margin: 0 }}>
-                      <thead>
-                        <tr>
-                          <th>机型</th>
-                          <th>购机/年折旧</th>
-                          <th>保险+运维</th>
-                          <th>单次电池</th>
-                          <th>年固定总计</th>
-                          <th />
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {modelCosts.map((m) => (
-                          <tr key={m.model}>
-                            <td>
-                              <b>{m.model}</b>
-                            </td>
-                            <td>
-                              ¥{fmt(m.purchase_price)} / ¥{fmt(m.depreciation)}
-                            </td>
-                            <td>
-                              ¥{fmt(m.insurance_year + m.pilot_year)}
-                            </td>
-                            <td>
-                              ¥{fmt(m.perTripBattery, 2)}
-                            </td>
-                            <td>
-                              <b style={{ color: '#ffd27a' }}>¥{fmt(m.annualFixed)}</b>
-                            </td>
-                            <td>
-                              <button
-                                type="button"
-                                className="cmd tiny"
-                                onClick={() => {
-                                  setEditingModelCost({ ...m });
-                                  setModelCostMsg('');
-                                }}
-                              >
-                                调整
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    {editingModelCost && (
-                      <div
-                        style={{
-                          marginTop: 8,
-                          paddingTop: 8,
-                          borderTop: '1px solid rgba(110, 180, 230, 0.2)',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                          <b style={{ fontSize: 11.5, color: '#fff' }}>编辑机型成本参数 · {editingModelCost.model}</b>
-                          <div style={{ display: 'flex', gap: 6 }}>
+                    <div className="a-model-strip">
+                      {modelCosts.map((m) => (
+                        <div key={m.model} className="a-model-tile">
+                          <div className="a-model-tile-head">
+                            <b>{m.model.replace(/^DJI\s+/i, '')}</b>
                             <button
                               type="button"
                               className="cmd tiny"
-                              disabled={modelCostSaving}
-                              onClick={() => void handleSaveModelCost()}
+                              style={{ padding: '1px 7px', fontSize: 10 }}
+                              onClick={() => {
+                                setEditingModelCost({ ...m });
+                                setModelCostMsg('');
+                              }}
                             >
-                              {modelCostSaving ? '保存中…' : '保存参数'}
-                            </button>
-                            <button
-                              type="button"
-                              className="cmd tiny warn"
-                              onClick={() => setEditingModelCost(null)}
-                            >
-                              取消
+                              调整
                             </button>
                           </div>
+                          <div className="a-model-tile-metrics">
+                            <span className="muted" style={{ fontSize: 10 }}>年固定</span>
+                            <b style={{ color: '#ffd27a' }}>¥{fmt(m.annualFixed)}</b>
+                          </div>
+                          <div className="a-model-tile-metrics">
+                            <span className="muted" style={{ fontSize: 10 }}>单次电池</span>
+                            <b style={{ color: '#6ee7ff' }}>¥{fmt(m.perTripBattery, 2)}</b>
+                          </div>
+                          <div className="a-model-tile-sub">
+                            购机 {fmt(m.purchase_price / 10000, 1)}万 · 折旧{m.amort_years}年 · {m.battery_count}电
+                          </div>
                         </div>
-                        <div className="a-form-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)', margin: 0, gap: 6 }}>
-                          {(
-                            [
-                              ['purchase_price', '购机价(元)', 0, 100],
-                              ['battery_price', '电池单价(元)', 0, 50],
-                              ['battery_cycles', '循环次数', 1, 1],
-                              ['insurance_year', '保险(元/年)', 0, 50],
-                              ['pilot_year', '运维(元/年)', 0, 100],
-                              ['amort_years', '折旧年限', 1, 1],
-                              ['battery_count', '配套电池(块)', 1, 1],
-                            ] as Array<[keyof ModelCostItem, string, number, number]>
-                          ).map(([key, lbl, min, step]) => (
-                            <label key={key}>
-                              {lbl}
-                              <input
-                                type="number"
-                                min={min}
-                                step={step}
-                                value={Number(editingModelCost[key] ?? 0)}
-                                onChange={(e) => {
-                                  const v = e.target.valueAsNumber;
-                                  if (Number.isFinite(v)) {
-                                    setEditingModelCost((prev) => (prev ? { ...prev, [key]: v } : prev));
-                                  }
-                                }}
-                              />
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                    {modelCostMsg && (
-                      <div className="muted small" style={{ marginTop: 6 }}>
-                        {modelCostMsg}
-                      </div>
-                    )}
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
 
-              <div className="a-card" id="a-base-cost-result">
+              {/* 右上：农户单机基准参考（未加入平台，独自运营） */}
+              <div className="a-profit-card" id="a-base-cost-result">
                 <div className="panel-head">
-                  <div>
-                    <h3 className="panel-title">
-                      农户单机基准参考（未加入平台，独自运营） · 年总成本（¥{fmt(analytics?.fixedTotal || 0, 2)}）
+                  <div style={{ minWidth: 0 }}>
+                    <h3 className="panel-title" style={{ margin: 0, fontSize: 13 }}>
+                      农户单机基准参考（未加入平台，独自运营）
                     </h3>
-                    <div className="muted small">
-                      农户独自运营的单机基准样本（不参与 C 岗撮合，仅用于对照平台单机接入后的降本效果）
-                    </div>
                   </div>
                   <button type="button" className="cmd tiny" id="a-cost-reset" onClick={handleResetCost}>
                     还原基线
                   </button>
                 </div>
-                <div className="chart-row" style={{ marginBottom: 8 }}>
-                  <div>
-                    <DonutSvg parts={analytics?.costBreakdown || [{ value: 1, color: '#28d7ff' }]} size={96} unit="元" />
-                  </div>
-                  <div className="legend-mini">
+
+                <div className="a-farmer-top">
+                  <DonutSvg parts={analytics?.costBreakdown || [{ value: 1, color: '#28d7ff' }]} size={76} unit="元" />
+                  <div className="a-farmer-legend">
                     {(analytics?.costBreakdown || []).map((c) => (
                       <div key={c.label} className="legend-row">
                         <i style={{ background: c.color }} />
                         <span>{c.label}</span>
-                        <b>¥{fmt(c.value, 2)}</b>
+                        <b>¥{fmt(c.value, 0)}</b>
                       </div>
                     ))}
                   </div>
-                </div>
-                {analytics && (
-                  <div className="kv" style={{ marginBottom: 8 }}>
-                    <span className="k">
-                      单次电池 ¥{fmt(analytics.perTripBattery, 2)} · ¥{fmt(analytics.fixedTotal, 2)} ÷ {fmt(analytics.trips)} 架次
-                    </span>
-                    <b className="v" style={{ color: '#ffd27a' }}>
-                      ¥{fmt(analytics.perTripCost, 2)}/架次（建议定价 ¥{(analytics.suggestedPriceRange || [0, 0]).join('~')}）
-                    </b>
+                  <div className="a-farmer-callout">
+                    <span className="muted" style={{ fontSize: 10 }}>单次基准成本</span>
+                    <b>¥{fmt(analytics?.perTripCost || 0, 2)}</b>
+                    <small>
+                      {fmt(analytics?.trips || 0)}架次/年 · 电池¥{fmt(analytics?.perTripBattery || 0, 0)}
+                    </small>
+                    <small style={{ color: '#6ee7ff' }}>
+                      建议 ¥{(analytics?.suggestedPriceRange || [0, 0]).join('~')}
+                    </small>
                   </div>
-                )}
+                </div>
+
+                <div className="a-compact-form">
+                  {(
+                    [
+                      ['purchase_price', '购机价(元)', 0, 0.01, 68000],
+                      ['battery_price', '电池单价(元)', 0, 0.01, 5700],
+                      ['battery_cycles', '电池循环(次)', 1, 1, 300],
+                      ['annual_trips', '年作业架次', 1, 1, 42],
+                      ['insurance_year', '保险分摊(元/年)', 0, 0.01, 1200],
+                      ['pilot_year', '飞手运维(元/年)', 0, 0.01, 20000],
+                      ['revenue_trip', '单次收入(元)', 0, 0.01, 260],
+                      ['amort_years', '折旧年限(年)', 1, 1, 5, 127],
+                      ['battery_count', '配套电池(块)', 1, 1, 4, 127],
+                    ] as Array<[keyof CostParam, string, number, number, number, number?]>
+                  ).map(([field, label, min, step, fallback, max]) => (
+                    <label key={field}>
+                      {label}
+                      <input
+                        type="number"
+                        min={min}
+                        max={max}
+                        step={step}
+                        required
+                        value={draftParam[field] ?? fallback}
+                        onChange={(e) => {
+                          if (e.target.validity.valid && Number.isFinite(e.target.valueAsNumber)) {
+                            scheduleCostSave(field, e.target.valueAsNumber);
+                          }
+                        }}
+                      />
+                    </label>
+                  ))}
+                </div>
 
                 <div
-                  style={{
-                    borderTop: '1px solid rgba(110, 180, 230, 0.16)',
-                    paddingTop: 8,
-                    marginTop: 4,
-                  }}
+                  role="group"
+                  aria-label="切换折旧年限"
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}
                 >
-                  <div className="a-form-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', margin: 0, gap: 6 }}>
-                    {(
-                      [
-                        ['purchase_price', '购机价(元)', 0, 0.01, 68000],
-                        ['battery_price', '电池单价(元)', 0, 0.01, 5700],
-                        ['battery_cycles', '电池循环(次)', 1, 1, 300],
-                        ['annual_trips', '年作业架次', 1, 1, 180],
-                        ['insurance_year', '保险分摊(元/年)', 0, 0.01, 1200],
-                        ['pilot_year', '飞手运维(元/年)', 0, 0.01, 20000],
-                        ['revenue_trip', '单次收入(元)', 0, 0.01, 260],
-                        ['amort_years', '折旧年限(年)', 1, 1, 5, 127],
-                        ['battery_count', '配套电池(块)', 1, 1, 4, 127],
-                      ] as Array<[keyof CostParam, string, number, number, number, number?]>
-                    ).map(([field, label, min, step, fallback, max]) => (
-                      <label key={field}>
-                        {label}
-                        <input
-                          type="number"
-                          min={min}
-                          max={max}
-                          step={step}
-                          required
-                          value={draftParam[field] ?? fallback}
-                          onChange={(e) => {
-                            if (e.target.validity.valid && Number.isFinite(e.target.valueAsNumber)) {
-                              scheduleCostSave(field, e.target.valueAsNumber);
-                            }
-                          }}
-                        />
-                      </label>
-                    ))}
+                  <div className="subtabs pill-wrap" style={{ gap: 4 }}>
+                    <span className="muted" style={{ fontSize: 10.5, alignSelf: 'center', marginRight: 2 }}>折旧：</span>
+                    {AMORT_YEAR_PRESETS.map((years) => {
+                      const selected = (draftParam.amort_years ?? 5) === years;
+                      return (
+                        <button
+                          key={years}
+                          type="button"
+                          className={`subtab ${selected ? 'on' : ''}`}
+                          style={{ padding: '2px 8px', fontSize: 10.5 }}
+                          aria-pressed={selected}
+                          onClick={() => scheduleCostSave('amort_years', years, true)}
+                        >
+                          {years}年
+                        </button>
+                      );
+                    })}
                   </div>
-                  <div
-                    role="group"
-                    aria-label="切换折旧年限"
-                    style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}
-                  >
-                    <div className="subtabs pill-wrap">
-                      <span className="muted small" style={{ alignSelf: 'center', marginRight: 4 }}>折旧年限：</span>
-                      {AMORT_YEAR_PRESETS.map((years) => {
-                        const selected = (draftParam.amort_years ?? 5) === years;
-                        return (
-                          <button
-                            key={years}
-                            type="button"
-                            className={`subtab ${selected ? 'on' : ''}`}
-                            aria-pressed={selected}
-                            onClick={() => scheduleCostSave('amort_years', years, true)}
-                          >
-                            {years}年
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="muted small" id="a-cost-status" role="status">
-                      {costStatus}
-                    </div>
+                  <div className="muted" style={{ fontSize: 10 }} id="a-cost-status" role="status">
+                    {costStatus}
                   </div>
                 </div>
               </div>
-            </div>
 
-            <div className="a-grid-2">
-              <div className="a-card" id="a-cost-compare">
-                <div className="panel-head" style={{ gap: 8, flexWrap: 'wrap' }}>
-                  <h3 className="panel-title">运力池单机 vs 农户单机基准对照</h3>
+              {/* 左下：运力池单机 vs 农户单机基准对照 */}
+              <div className="a-profit-card" id="a-cost-compare">
+                <div className="panel-head">
+                  <h3 className="panel-title" style={{ margin: 0 }}>运力池单机 vs 农户单机基准对照</h3>
                   {droneEconomics.length > 0 && (
                     <select
                       aria-label="选择对比单机"
+                      className="a-compare-select"
                       value={pickedCompareDrone?.droneId || ''}
                       onChange={(e) => setCompareDroneId(e.target.value)}
-                      style={{
-                        background: 'rgba(13, 30, 48, 0.9)',
-                        color: '#eaf6ff',
-                        border: '1px solid rgba(80, 175, 235, 0.38)',
-                        borderRadius: 6,
-                        padding: '3px 8px',
-                        fontSize: 11.5,
-                      }}
                     >
                       {droneEconomics.map((d) => (
                         <option key={d.droneId} value={d.droneId}>
@@ -1172,16 +1085,20 @@ export function RoleAView() {
                 </div>
                 {pickedCompareDrone ? (
                   <>
-                    <div className="muted small" style={{ marginBottom: 6 }}>
-                      对比 <b>{pickedCompareDrone.droneId}</b>（{pickedCompareDrone.model}）接入平台后架次增长带来的规模降本效果：
-                      当前本年 <b>{pickedCompareDrone.yearSorties} 架次</b>，年度总成本 ¥{fmt(pickedCompareDrone.annualTotalCost, 2)}，
-                      营收 ¥{fmt(pickedCompareDrone.yearRevenue, 2)}，毛利{' '}
-                      <b style={{ color: pickedCompareDrone.yearProfit >= 0 ? '#2be08a' : '#ff7b88' }}>
-                        {pickedCompareDrone.yearProfit < 0 ? '−' : ''}¥{fmt(Math.abs(pickedCompareDrone.yearProfit), 2)}
-                      </b>
-                      ；下一单动态成本 ¥{fmt(pickedCompareDrone.nextSortieCost, 2)}/次。
+                    <div className="a-compare-bar">
+                      <span>
+                        <b style={{ color: '#eaf6ff' }}>{pickedCompareDrone.droneId}</b>（{pickedCompareDrone.model}）· 本年{' '}
+                        <b style={{ color: '#6ee7ff' }}>{pickedCompareDrone.yearSorties} 架次</b>
+                      </span>
+                      <span>
+                        年成本 ¥{fmt(pickedCompareDrone.annualTotalCost, 0)} · 下1单{' '}
+                        <b style={{ color: '#ffd27a' }}>¥{fmt(pickedCompareDrone.nextSortieCost, 2)}</b> · 毛利{' '}
+                        <b style={{ color: pickedCompareDrone.yearProfit >= 0 ? '#2be08a' : '#ff7b88' }}>
+                          {pickedCompareDrone.yearProfit < 0 ? '−' : ''}¥{fmt(Math.abs(pickedCompareDrone.yearProfit), 0)}
+                        </b>
+                      </span>
                     </div>
-                    <div className="a-grid-2" style={{ gap: 8 }}>
+                    <div className="a-compare-charts">
                       <div>
                         <DroneScaleCompareSvg
                           drone={pickedCompareDrone}
@@ -1190,8 +1107,8 @@ export function RoleAView() {
                           farmerAnnualTotal={analytics?.fixedTotal || 37992}
                           revenuePerTrip={analytics?.revenueTrip || 260}
                           mode="unit_cost"
-                          w={240}
-                          h={136}
+                          w={250}
+                          h={126}
                         />
                       </div>
                       <div>
@@ -1202,8 +1119,8 @@ export function RoleAView() {
                           farmerAnnualTotal={analytics?.fixedTotal || 37992}
                           revenuePerTrip={analytics?.revenueTrip || 260}
                           mode="profit"
-                          w={240}
-                          h={136}
+                          w={250}
+                          h={126}
                         />
                       </div>
                     </div>
@@ -1213,72 +1130,206 @@ export function RoleAView() {
                 )}
               </div>
 
-              <div className="a-card">
+              {/* 右下：农户单机基准敏感性试算（左右分栏更紧凑） */}
+              <div className="a-profit-card">
                 <div className="panel-head">
-                  <h3 className="panel-title">农户单机基准敏感性试算（仅预览）</h3>
-                  <span className="badge info" id="a-sens-cost">
-                    {sm ? `${fmt(sm.trips)} 架次/年 · 保本 ${sm.breakeven} 架次 · 试算 ¥${fmt(sm.perTripCost, 2)}/架次` : '暂无试算结果'}
+                  <h3 className="panel-title" style={{ margin: 0 }}>农户单机基准敏感性试算（仅预览）</h3>
+                  <span className="badge info" id="a-sens-cost" style={{ fontSize: 10.5 }}>
+                    {sm ? `${fmt(sm.trips)}架次/年 · 保本${sm.breakeven}次 · ¥${fmt(sm.perTripCost, 2)}/次` : '暂无试算结果'}
                   </span>
                 </div>
-                <div className="muted small" style={{ marginBottom: 6 }}>
-                  仅用于试算农户独自运营单机的保本与收益弹性，不影响平台真实盈利与 C 岗派单。
-                </div>
-                <div className="a-slider-row">
-                  <span>电池价格波动</span>
-                  <input
-                    type="range"
-                    id="sl-bat"
-                    min={-30}
-                    max={30}
-                    step={5}
-                    value={sens.batteryDeltaPct}
-                    onChange={(e) => {
-                      const next = { ...sens, batteryDeltaPct: Number(e.target.value) };
-                      changeSensitivity(next);
-                    }}
-                  />
-                  <b id="sl-bat-v">
-                    {sens.batteryDeltaPct > 0 ? '+' : ''}
-                    {sens.batteryDeltaPct}%
-                  </b>
-                </div>
-                <div className="a-slider-row">
-                  <span>日均作业架次</span>
-                  <input
-                    type="range"
-                    id="sl-trips"
-                    min={1}
-                    max={12}
-                    step={1}
-                    value={sens.dailySorties}
-                    onChange={(e) => {
-                      const next = { ...sens, dailySorties: Number(e.target.value) };
-                      changeSensitivity(next);
-                    }}
-                  />
-                  <b id="sl-trips-v">{sens.dailySorties} 架次/日</b>
-                </div>
-                <div className="a-slider-row">
-                  <span>单票/单次定价</span>
-                  <input
-                    type="range"
-                    id="sl-price"
-                    min={120}
-                    max={480}
-                    step={10}
-                    value={sens.unitPrice}
-                    onChange={(e) => {
-                      const next = { ...sens, unitPrice: Number(e.target.value) };
-                      changeSensitivity(next);
-                    }}
-                  />
-                  <b id="sl-price-v">¥{sens.unitPrice}</b>
-                </div>
-                <div id="a-sens-chart">
-                  <SensitivitySvg points={elast} w={420} h={125} />
+                <div className="a-sens-split">
+                  <div className="a-sens-controls">
+                    <div className="a-slider-compact">
+                      <div className="a-slider-compact-head">
+                        <span>电池价格波动</span>
+                        <b id="sl-bat-v">
+                          {sens.batteryDeltaPct > 0 ? '+' : ''}
+                          {sens.batteryDeltaPct}%
+                        </b>
+                      </div>
+                      <input
+                        type="range"
+                        id="sl-bat"
+                        min={-30}
+                        max={30}
+                        step={5}
+                        value={sens.batteryDeltaPct}
+                        onChange={(e) => {
+                          const next = { ...sens, batteryDeltaPct: Number(e.target.value) };
+                          changeSensitivity(next);
+                        }}
+                      />
+                    </div>
+                    <div className="a-slider-compact">
+                      <div className="a-slider-compact-head">
+                        <span>日均作业架次</span>
+                        <b id="sl-trips-v">{sens.dailySorties} 架次/日</b>
+                      </div>
+                      <input
+                        type="range"
+                        id="sl-trips"
+                        min={1}
+                        max={12}
+                        step={1}
+                        value={sens.dailySorties}
+                        onChange={(e) => {
+                          const next = { ...sens, dailySorties: Number(e.target.value) };
+                          changeSensitivity(next);
+                        }}
+                      />
+                    </div>
+                    <div className="a-slider-compact">
+                      <div className="a-slider-compact-head">
+                        <span>单票/单次定价</span>
+                        <b id="sl-price-v">¥{sens.unitPrice}</b>
+                      </div>
+                      <input
+                        type="range"
+                        id="sl-price"
+                        min={120}
+                        max={480}
+                        step={10}
+                        value={sens.unitPrice}
+                        onChange={(e) => {
+                          const next = { ...sens, unitPrice: Number(e.target.value) };
+                          changeSensitivity(next);
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div id="a-sens-chart">
+                    <SensitivitySvg points={elast} w={320} h={148} />
+                  </div>
                 </div>
               </div>
             </div>
+
+            {editingModelCost && typeof document !== 'undefined' && createPortal(
+              <div
+                className="wb-modal open"
+                id="model-cost-modal"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setEditingModelCost(null);
+                }}
+              >
+                <div className="wb-box" style={{ maxWidth: 640 }}>
+                  <div className="wb-head">
+                    <div>
+                      <h3 style={{ margin: 0, color: '#fff', fontSize: 15 }}>
+                        机型基础成本参数配置（独立表 drone_model_cost）
+                      </h3>
+                      <div className="muted small" style={{ marginTop: 2 }}>
+                        保存后立即联动平台整体经营看板与 C 岗五约束第⑤项单机动态成本
+                      </div>
+                    </div>
+                    <button type="button" className="cmd tiny warn" onClick={() => setEditingModelCost(null)}>
+                      关闭 ✕
+                    </button>
+                  </div>
+
+                  <div className="subtabs pill-wrap" style={{ marginBottom: 10 }}>
+                    {modelCosts.map((m) => (
+                      <button
+                        key={m.model}
+                        type="button"
+                        className={`subtab ${editingModelCost.model === m.model ? 'on' : ''}`}
+                        onClick={() => {
+                          setEditingModelCost({ ...m });
+                          setModelCostMsg('');
+                        }}
+                      >
+                        {m.model}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="a-profit-kpis" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginBottom: 10 }}>
+                    <div className="a-mini-kpi">
+                      <span>设备年折旧</span>
+                      <b style={{ color: '#28d7ff' }}>
+                        ¥{fmt(editingModelCost.purchase_price / Math.max(1, editingModelCost.amort_years || 5), 2)}
+                      </b>
+                    </div>
+                    <div className="a-mini-kpi">
+                      <span>单次电池分摊</span>
+                      <b style={{ color: '#6ee7ff' }}>
+                        ¥
+                        {fmt(
+                          (editingModelCost.battery_price / Math.max(1, editingModelCost.battery_cycles || 300)) *
+                            Math.max(1, editingModelCost.battery_count || 2),
+                          2
+                        )}
+                      </b>
+                    </div>
+                    <div className="a-mini-kpi">
+                      <span>单机年固定成本</span>
+                      <b style={{ color: '#ffd27a' }}>
+                        ¥
+                        {fmt(
+                          editingModelCost.purchase_price / Math.max(1, editingModelCost.amort_years || 5) +
+                            editingModelCost.insurance_year +
+                            editingModelCost.pilot_year,
+                          2
+                        )}
+                      </b>
+                    </div>
+                  </div>
+
+                  <div className="a-form-grid" style={{ margin: '0 0 12px' }}>
+                    {(
+                      [
+                        ['purchase_price', '购机价(元)', 0, 100],
+                        ['battery_price', '电池单价(元)', 0, 50],
+                        ['battery_cycles', '电池循环(次)', 1, 1],
+                        ['insurance_year', '保险分摊(元/年)', 0, 50],
+                        ['pilot_year', '飞手运维(元/年)', 0, 100],
+                        ['amort_years', '折旧年限(年)', 1, 1],
+                        ['battery_count', '配套电池(块)', 1, 1],
+                      ] as Array<[keyof ModelCostItem, string, number, number]>
+                    ).map(([key, lbl, min, step]) => (
+                      <label key={key}>
+                        {lbl}
+                        <input
+                          type="number"
+                          min={min}
+                          step={step}
+                          value={Number(editingModelCost[key] ?? 0)}
+                          onChange={(e) => {
+                            const v = e.target.valueAsNumber;
+                            if (Number.isFinite(v)) {
+                              setEditingModelCost((prev) => (prev ? { ...prev, [key]: v } : prev));
+                            }
+                          }}
+                        />
+                      </label>
+                    ))}
+                  </div>
+
+                  {modelCostMsg && (
+                    <div className="muted small" style={{ marginBottom: 8 }}>
+                      {modelCostMsg}
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <button type="button" className="cmd tiny" onClick={() => setEditingModelCost(null)}>
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      className="ctrl small go"
+                      style={{ padding: '6px 18px' }}
+                      disabled={modelCostSaving}
+                      onClick={() => void handleSaveModelCost()}
+                    >
+                      {modelCostSaving ? '保存中…' : `保存 ${editingModelCost.model} 参数`}
+                    </button>
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )}
           </>
         )}
       </div>
