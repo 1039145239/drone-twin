@@ -4,6 +4,7 @@ import { buildGuidanceProfile } from '../geo/guidanceProfile.mjs';
 import {
   computePolylineArcLengths,
   computeRouteDashMetrics,
+  smoothRouteCurvePoints,
 } from '../geo/manualRouteGeometry.mjs';
 import {
   ROUTE_PALETTES,
@@ -13,8 +14,8 @@ import {
 } from './routeVisualKit.js';
 import { ROUTE_RADIUS } from './routes.js';
 
-const CORE_RADIUS = ROUTE_RADIUS * 1.12;
-const HALO_RADIUS = CORE_RADIUS * 1.92;
+const CORE_RADIUS = ROUTE_RADIUS * 0.92;
+const HALO_RADIUS = CORE_RADIUS * 1.98;
 
 export function createManualFlightRoutes(scene, vertiports, terrain) {
   const ports = new Map();
@@ -70,7 +71,15 @@ export function createManualFlightRoutes(scene, vertiports, terrain) {
     const end = waypoints.at(-1);
     const endGroundY = terrain.sampleHeight(end.x, end.z);
     const profile = buildGuidanceProfile(waypoints, pos.y, endGroundY + 2, terrain.sampleHeight);
-    const { points, distances, totalLength, horizontalLength } = computePolylineArcLengths(profile);
+    const smoothed = smoothRouteCurvePoints(profile, terrain.sampleHeight, {
+      sampleStepM: 5.5,
+      controlStepM: 22,
+      cornerFilletPasses: waypoints.length > 2 ? 2 : 1,
+      elevationPasses: 68,
+      minClearance: 20,
+      lateralArcM: 0,
+    });
+    const { points, distances, totalLength, horizontalLength } = computePolylineArcLengths(smoothed);
 
     const guide = { key: target.key, start, zoneKey, path: plan.path, length: totalLength, blocked: false };
     if (totalLength <= 0.001 || points.length < 2) return guide;

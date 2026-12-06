@@ -165,3 +165,32 @@ test('polyline progress projection maps autonomous flight positions onto cumulat
   assert.ok(Math.abs(projectPointOntoPolylineDistance({ x: 102, z: 60 }, points, distances) - 160) < 1e-6);
   assert.ok(Math.abs(projectPointOntoPolylineDistance({ x: 100, z: 140 }, points, distances) - totalLength) < 1e-6);
 });
+
+test('smoothRouteCurvePoints softens sharp detour bends while preserving endpoints and terrain clearance', async () => {
+  const { buildGuidanceProfile } = await import('../src/geo/guidanceProfile.mjs');
+  const { smoothRouteCurvePoints } = await import('../src/geo/manualRouteGeometry.mjs');
+
+  const waypoints = [{ x: 0, z: 0 }, { x: 140, z: 100 }, { x: 320, z: 100 }];
+  const groundAt = (x) => (x > 160 && x < 220 ? 85 : 0);
+  const raw = buildGuidanceProfile(waypoints, 30, 8, groundAt);
+  const smooth = smoothRouteCurvePoints(raw, groundAt, { lateralArcM: 0 });
+
+  assert.ok(smooth.length >= 40);
+  assert.deepEqual([smooth[0].x, smooth[0].y, smooth[0].z], [0, 30, 0]);
+  assert.deepEqual([smooth.at(-1).x, smooth.at(-1).y, smooth.at(-1).z], [320, 8, 100]);
+  assert.ok(smooth.slice(1, -1).every((p) => p.y >= groundAt(p.x) + 3));
+
+  // Verify consecutive segment turn angles stay gentle (no abrupt V-kink)
+  let maxTurnCos = 1;
+  for (let i = 1; i < smooth.length - 1; i++) {
+    const a = smooth[i - 1], b = smooth[i], c = smooth[i + 1];
+    const v1x = b.x - a.x, v1y = b.y - a.y, v1z = b.z - a.z;
+    const v2x = c.x - b.x, v2y = c.y - b.y, v2z = c.z - b.z;
+    const l1 = Math.hypot(v1x, v1y, v1z), l2 = Math.hypot(v2x, v2y, v2z);
+    if (l1 > 1e-4 && l2 > 1e-4) {
+      const cosA = (v1x * v2x + v1y * v2y + v1z * v2z) / (l1 * l2);
+      if (cosA < maxTurnCos) maxTurnCos = cosA;
+    }
+  }
+  assert.ok(maxTurnCos > 0.96, `expected gentle curvature without sharp kinks, got min cos=${maxTurnCos}`);
+});

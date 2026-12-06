@@ -3,6 +3,7 @@ import { buildClearanceProfile } from '../geo/routeProfile.js';
 import {
   computePolylineArcLengths,
   computeParallelTransportFrames,
+  smoothRouteCurvePoints,
 } from '../geo/manualRouteGeometry.mjs';
 import {
   buildCorridorTubeGeometry,
@@ -12,15 +13,28 @@ import {
 export const ROUTE_RADIUS = 1.4;
 export const ROUTE_RADIAL_SEGMENTS = 6;
 
-/** 航线：密集采样地形并提前抬升越过山脊，保证不被山体遮挡 */
+/** 航线：密集采样地形并做宽核高程与向心三次样条平滑，保证越山圆润无僵硬折角 */
 function buildCurveAndSamples(a, b, groundAt) {
   const prof = buildClearanceProfile(a.x, a.z, b.x, b.z, 40, groundAt, 98);
-  const pts = [];
+  const rawPts = [];
   for (let i = 0; i <= prof.steps; i++) {
-    pts.push(new THREE.Vector3(prof.xs[i], prof.ys[i], prof.zs[i]));
+    rawPts.push({ x: prof.xs[i], y: prof.ys[i], z: prof.zs[i] });
   }
-  const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
-  const sampled = curve.getPoints(96).map((v) => ({ x: v.x, y: v.y, z: v.z }));
+  const sampled = smoothRouteCurvePoints(rawPts, groundAt, {
+    sampleStepM: 7.5,
+    maxSamples: 190,
+    controlStepM: 28,
+    cornerFilletPasses: 1,
+    elevationPasses: 72,
+    minClearance: 24,
+    lateralArcM: 0,
+  });
+  const curve = new THREE.CatmullRomCurve3(
+    sampled.map((p) => new THREE.Vector3(p.x, p.y, p.z)),
+    false,
+    'centripetal',
+    0.5
+  );
   return { curve, sampled };
 }
 
@@ -101,7 +115,7 @@ export function createNetwork(scene, vertiports, groundAt) {
     const { curve, sampled } = buildCurveAndSamples(vertiports[i], vertiports[j], groundAt);
     const { points, distances } = computePolylineArcLengths(sampled);
     const frames = computeParallelTransportFrames(points);
-    const geo = buildCorridorTubeGeometry(points, distances, frames, ROUTE_RADIUS * 0.86, 10);
+    const geo = buildCorridorTubeGeometry(points, distances, frames, ROUTE_RADIUS * 0.74, 12);
 
     const mesh = new THREE.Mesh(geo, sharedBackboneMat);
     mesh.renderOrder = 2;

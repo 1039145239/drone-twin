@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import { segmentHitsNoFlyZones } from '../../shared/nofly_path.mjs';
 import { buildClearanceProfile } from '../geo/routeProfile.js';
 import { buildGuidanceProfile } from '../geo/guidanceProfile.mjs';
 import {
   computePolylineArcLengths,
   computeRouteDashMetrics,
   projectPointOntoPolylineDistance,
+  smoothRouteCurvePoints,
 } from '../geo/manualRouteGeometry.mjs';
 import {
   ROUTE_PALETTES,
@@ -15,8 +17,8 @@ import {
 import { ROUTE_RADIUS } from './routes.js';
 
 const AUTO_LEG_SEGS = 64;
-const AUTO_CORE_RADIUS = ROUTE_RADIUS * 0.96;
-const AUTO_HALO_RADIUS = AUTO_CORE_RADIUS * 1.88;
+const AUTO_CORE_RADIUS = ROUTE_RADIUS * 0.80;
+const AUTO_HALO_RADIUS = AUTO_CORE_RADIUS * 1.95;
 
 const ACTIVE_AUTO_STATUSES = new Set(['enroute', 'returning', 'loading', 'takeoff', 'awaiting_b']);
 
@@ -48,6 +50,7 @@ export function createAutoFlightRoutes(scene, terrain) {
   const sharedTime = { value: 0 };
   const routeEntries = new Map();
   const latestSpecs = new Map();
+  let activeZones = [];
 
   function removeEntry(id, entry) {
     if (!entry) return;
@@ -60,6 +63,9 @@ export function createAutoFlightRoutes(scene, terrain) {
   }
 
   function setSnapshot(snap) {
+    if (Array.isArray(snap?.noflyZones)) {
+      activeZones = snap.noflyZones.filter((z) => z.active);
+    }
     latestSpecs.clear();
     for (const d of snap?.drones ?? []) {
       if (!ACTIVE_AUTO_STATUSES.has(d.status)) continue;
@@ -109,7 +115,37 @@ export function createAutoFlightRoutes(scene, terrain) {
         )
       : buildStraightProfilePoints(startPt, endPt, terrain.sampleHeight, spec.alt);
 
-    const { points, distances, totalLength, horizontalLength } = computePolylineArcLengths(profile);
+    // 与后端 pathfinding.js 一致的柔和侧向弧度（无绕飞且距离 > 140m 且弧顶不触禁飞区）
+    let lateralArcM = 0;
+    if (!spec.hasDetour) {
+      const horizLen = Math.hypot(endPt.x - startPt.x, endPt.z - startPt.z);
+      if (horizLen > 140) {
+        const candidateArc = Math.min(16, horizLen * 0.03);
+        const rx = -(endPt.z - startPt.z) / horizLen;
+        const rz = (endPt.x - startPt.x) / horizLen;
+        const midGeo = terrain.unproject(
+          (startPt.x + endPt.x) * 0.5 + rx * candidateArc,
+          (startPt.z + endPt.z) * 0.5 + rz * candidateArc
+        );
+        const [fromLon, fromLat] = spec.rawPath[0];
+        const [toLon, toLat] = spec.rawPath[1];
+        const hitsNfz =
+          segmentHitsNoFlyZones(activeZones, Number(fromLat), Number(fromLon), midGeo.lat, midGeo.lon) ||
+          segmentHitsNoFlyZones(activeZones, midGeo.lat, midGeo.lon, Number(toLat), Number(toLon));
+        if (!hitsNfz) lateralArcM = candidateArc;
+      }
+    }
+
+    const smoothed = smoothRouteCurvePoints(profile, terrain.sampleHeight, {
+      sampleStepM: 5.5,
+      controlStepM: 24,
+      cornerFilletPasses: spec.hasDetour ? 2 : 1,
+      elevationPasses: 72,
+      minClearance: 22,
+      lateralArcM,
+    });
+
+    const { points, distances, totalLength, horizontalLength } = computePolylineArcLengths(smoothed);
     if (totalLength <= 0.001 || points.length < 2) {
       return { key: spec.key, points: [], distances: [], totalLength: 0, group: null, materials: null };
     }

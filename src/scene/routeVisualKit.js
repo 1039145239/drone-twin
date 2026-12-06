@@ -5,7 +5,7 @@ import {
   findDetourCornerPoints,
 } from '../geo/manualRouteGeometry.mjs';
 
-export const TUBE_RADIAL_SEGMENTS = 12;
+export const TUBE_RADIAL_SEGMENTS = 16;
 
 export const ROUTE_PALETTES = {
   manual: {
@@ -340,30 +340,33 @@ const coreTubeFragment = /* glsl */ `
 
   void main() {
     float phase = fract(vDist / max(uDashPeriod, 1.0));
-    float aa = clamp(fwidth(vDist / max(uDashPeriod, 1.0)) * 1.4, 0.018, 0.12);
-    float headEdge = smoothstep(0.0, 0.055 + aa, phase);
-    float tailEdge = 1.0 - smoothstep(0.56 - aa, 0.625 + aa, phase);
-    float dash = headEdge * tailEdge;
+    float aa = clamp(fwidth(vDist / max(uDashPeriod, 1.0)) * 1.4, 0.02, 0.12);
+    // 羽化流线虚线：尾端柔缓渐隐、前端饱满收束，呈现顺滑流动光丝而非生硬短管
+    float tailFade = smoothstep(0.0, 0.24 + aa, phase);
+    float headFade = 1.0 - smoothstep(0.50 - aa, 0.66 + aa, phase);
+    float dash = tailFade * headFade;
+    float tipBoost = smoothstep(0.28, 0.52, phase) * headFade;
 
-    float aheadMask = uSplitDist < 0.0 ? 1.0 : smoothstep(uSplitDist - 10.0, uSplitDist + 8.0, vDist);
+    float aheadMask = uSplitDist < 0.0 ? 1.0 : smoothstep(uSplitDist - 12.0, uSplitDist + 10.0, vDist);
 
     // 沿飞行方向前进的彗星式流光波（亮头 + 柔拖尾）
     float flow = fract((vDist - uTime * uWaveSpeed) / max(uWavePeriod, 1.0));
-    float trail = smoothstep(0.42, 0.86, flow) * (1.0 - smoothstep(0.86, 0.985, flow));
-    float head = smoothstep(0.76, 0.90, flow) * (1.0 - smoothstep(0.90, 0.985, flow));
+    float trail = smoothstep(0.36, 0.84, flow) * (1.0 - smoothstep(0.84, 0.985, flow));
+    float head = smoothstep(0.72, 0.89, flow) * (1.0 - smoothstep(0.89, 0.985, flow));
 
-    // 柱面中心亮芯 + 深色对比边缘
+    // 柔和柱面光晕：外缘自然羽化 + 中心柔亮光芯，减少生硬塑料管感
     float facing = abs(dot(normalize(vNormalWorld), normalize(vViewDir)));
-    float coreMask = smoothstep(0.20, 0.80, facing);
+    float rimSoft = smoothstep(0.08, 0.42, facing);
+    float coreMask = smoothstep(0.22, 0.84, facing);
     vec3 plannedBody = mix(uEdgeColor, uColor, coreMask);
-    vec3 plannedCore = mix(plannedBody, mix(uColor, uHighlightColor, 0.62), pow(facing, 2.3) * 0.44);
-    vec3 plannedColor = mix(plannedCore, uHighlightColor, clamp(trail * 0.56 + head * 0.90, 0.0, 1.0));
+    vec3 plannedCore = mix(plannedBody, mix(uColor, uHighlightColor, 0.65), pow(facing, 2.2) * 0.48 + tipBoost * 0.16);
+    vec3 plannedColor = mix(plannedCore, uHighlightColor, clamp(trail * 0.56 + head * 0.88, 0.0, 1.0));
 
-    // 自动驾驶已飞段：连续柔和尾迹，渐隐回起点，突出前方待飞虚线
+    // 自动驾驶已飞段：连续柔和光带尾迹，渐隐回起点，突出前方待飞虚线
     vec3 flownBody = mix(uEdgeColor * 0.85, uFlownColor, coreMask * 0.88);
     float flownProgress = uSplitDist > 1.0 ? clamp(vDist / uSplitDist, 0.0, 1.0) : 1.0;
-    float flownAlpha = (1.0 - aheadMask) * mix(0.24, 0.66, flownProgress);
-    float plannedAlpha = aheadMask * dash * clamp(0.86 + trail * 0.10 + head * 0.14, 0.0, 1.0);
+    float flownAlpha = (1.0 - aheadMask) * mix(0.22, 0.62, flownProgress) * rimSoft;
+    float plannedAlpha = aheadMask * dash * rimSoft * clamp(0.84 + trail * 0.10 + head * 0.14, 0.0, 1.0);
 
     float alpha = (flownAlpha + plannedAlpha) * uOpacityScale;
     if (alpha < 0.015) discard;
@@ -393,17 +396,17 @@ const haloTubeFragment = /* glsl */ `
     if (aheadMask < 0.01) discard;
 
     float phase = fract(vDist / max(uDashPeriod, 1.0));
-    float dash = smoothstep(0.0, 0.09, phase) * (1.0 - smoothstep(0.54, 0.67, phase));
+    float dash = smoothstep(0.0, 0.24, phase) * (1.0 - smoothstep(0.48, 0.70, phase));
     if (dash < 0.01) discard;
 
     float flow = fract((vDist - uTime * uWaveSpeed) / max(uWavePeriod, 1.0));
-    float pulse = smoothstep(0.45, 0.88, flow) * (1.0 - smoothstep(0.88, 0.99, flow));
+    float pulse = smoothstep(0.42, 0.86, flow) * (1.0 - smoothstep(0.86, 0.99, flow));
 
     float facing = abs(dot(normalize(vNormalWorld), normalize(vViewDir)));
-    float softGlow = pow(facing, 2.1);
+    float softGlow = pow(facing, 2.2);
     float nearCalm = mix(0.32, 1.0, smoothstep(55.0, 210.0, vCamDist));
     vec3 color = mix(uColor, uHighlightColor, pulse * 0.68);
-    float alpha = aheadMask * dash * softGlow * nearCalm * (0.18 + pulse * 0.34) * uOpacityScale;
+    float alpha = aheadMask * dash * softGlow * nearCalm * (0.20 + pulse * 0.34) * uOpacityScale;
     gl_FragColor = vec4(color, alpha);
     #include <colorspace_fragment>
   }
@@ -490,15 +493,15 @@ const groundTrackFragment = /* glsl */ `
 
   void main() {
     float phase = fract(vDist / max(uDashPeriod, 1.0));
-    float dash = smoothstep(0.0, 0.08, phase) * (1.0 - smoothstep(0.55, 0.65, phase));
+    float dash = smoothstep(0.0, 0.22, phase) * (1.0 - smoothstep(0.50, 0.68, phase));
     if (dash < 0.01) discard;
 
-    float aheadMask = uSplitDist < 0.0 ? 1.0 : mix(0.28, 1.0, smoothstep(uSplitDist - 12.0, uSplitDist + 10.0, vDist));
-    float edgeFade = 1.0 - smoothstep(0.55, 1.0, abs(vAcross));
+    float aheadMask = uSplitDist < 0.0 ? 1.0 : mix(0.26, 1.0, smoothstep(uSplitDist - 12.0, uSplitDist + 10.0, vDist));
+    float edgeFade = 1.0 - smoothstep(0.35, 1.0, abs(vAcross));
     float flow = fract((vDist - uTime * uWaveSpeed) / max(uWavePeriod, 1.0));
-    float pulse = smoothstep(0.48, 0.88, flow) * (1.0 - smoothstep(0.88, 0.99, flow));
+    float pulse = smoothstep(0.42, 0.86, flow) * (1.0 - smoothstep(0.86, 0.99, flow));
     vec3 color = mix(uColor * 0.74, uHighlightColor, pulse * 0.58);
-    float alpha = dash * edgeFade * aheadMask * (0.34 + pulse * 0.24) * uOpacityScale;
+    float alpha = dash * edgeFade * aheadMask * (0.32 + pulse * 0.24) * uOpacityScale;
     gl_FragColor = vec4(color, alpha);
     #include <colorspace_fragment>
   }
@@ -640,11 +643,12 @@ const backboneTubeFragment = /* glsl */ `
 
   void main() {
     float flow = fract((vDist - uTime * uWaveSpeed) / max(uWavePeriod, 1.0));
-    float pulse = smoothstep(0.55, 0.86, flow) * (1.0 - smoothstep(0.86, 0.99, flow));
+    float pulse = smoothstep(0.50, 0.85, flow) * (1.0 - smoothstep(0.85, 0.99, flow));
     float facing = abs(dot(normalize(vNormalWorld), normalize(vViewDir)));
+    float rimSoft = smoothstep(0.08, 0.44, facing);
     vec3 bodyCol = mix(uEdgeColor, uColor, smoothstep(0.18, 0.82, facing));
     vec3 color = mix(bodyCol, uHighlightColor, pulse * 0.62 + pow(facing, 2.8) * 0.16);
-    float alpha = (0.14 + pulse * 0.42) * uOpacity;
+    float alpha = (0.14 + pulse * 0.42) * rimSoft * uOpacity;
     gl_FragColor = vec4(color, alpha);
     #include <colorspace_fragment>
   }

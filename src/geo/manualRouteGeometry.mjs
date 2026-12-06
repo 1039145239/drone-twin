@@ -214,7 +214,7 @@ export function findDetourCornerPoints(profilePoints, distances, waypoints) {
         bestIdx = i;
       }
     }
-    if (bestIdx !== -1 && bestDistSq <= 4) {
+    if (bestIdx !== -1 && bestDistSq <= 400) {
       corners.push({
         pos: profilePoints[bestIdx],
         distance: distances[bestIdx] ?? 0,
@@ -246,4 +246,203 @@ export function projectPointOntoPolylineDistance(pos, points, distances) {
     }
   }
   return bestArc;
+}
+
+function evalCatmullRomCentripetal(p0, p1, p2, p3, u) {
+  const distPow = (a, b) => Math.max(1e-4, Math.pow(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z), 0.5));
+  const t0 = 0;
+  const t1 = t0 + distPow(p0, p1);
+  const t2 = t1 + distPow(p1, p2);
+  const t3 = t2 + distPow(p2, p3);
+  const t = t1 + (t2 - t1) * u;
+
+  const lerp3 = (a, b, ta, tb) => {
+    const f = (t - ta) / Math.max(1e-6, tb - ta);
+    return {
+      x: a.x + (b.x - a.x) * f,
+      y: a.y + (b.y - a.y) * f,
+      z: a.z + (b.z - a.z) * f,
+    };
+  };
+
+  const a1 = lerp3(p0, p1, t0, t1);
+  const a2 = lerp3(p1, p2, t1, t2);
+  const a3 = lerp3(p2, p3, t2, t3);
+  const b1 = lerp3(a1, a2, t0, t2);
+  const b2 = lerp3(a2, a3, t1, t3);
+  return lerp3(b1, b2, t1, t2);
+}
+
+function resamplePolylineUniform(points, distances, totalLength, count) {
+  const out = [];
+  const lastIdx = points.length - 1;
+  let seg = 0;
+  for (let i = 0; i <= count; i++) {
+    const targetDist = (i / count) * totalLength;
+    while (seg < lastIdx - 1 && distances[seg + 1] < targetDist) seg++;
+    const d0 = distances[seg];
+    const d1 = distances[seg + 1];
+    const alpha = Math.max(0, Math.min(1, (targetDist - d0) / Math.max(1e-6, d1 - d0)));
+    const a = points[seg];
+    const b = points[seg + 1];
+    out.push({
+      x: a.x + (b.x - a.x) * alpha,
+      y: a.y + (b.y - a.y) * alpha,
+      z: a.z + (b.z - a.z) * alpha,
+    });
+  }
+  out[0] = { ...points[0] };
+  out[out.length - 1] = { ...points[lastIdx] };
+  return out;
+}
+
+/**
+ * 将原始三维折线平滑为 C1 连续的航空弧线：
+ * 1. 严格固定起终点；
+ * 2. 对绕飞折角做受控圆角（Chaikin 切角，最大内缩受步长约束，不侵入禁飞区安全裕度）；
+ * 3. 在满足地形净空的前提下做宽核高程滤波，消除起降膝角与山脊折点；
+ * 4. 以向心 Catmull-Rom 三次样条高密度重采样，确保远景与近距 FPV 均顺滑无生硬折段。
+ */
+export function smoothRouteCurvePoints(
+  rawPoints,
+  groundAt = null,
+  {
+    sampleStepM = 5.5,
+    minSamples = 32,
+    maxSamples = 260,
+    controlStepM = 24,
+    cornerFilletPasses = 2,
+    elevationPasses = 64,
+    minClearance = 18,
+    lateralArcM = 0,
+  } = {}
+) {
+  const base = computePolylineArcLengths(rawPoints);
+  if (base.points.length < 2 || base.totalLength <= 1e-3) return base.points;
+
+  const startFixed = { ...base.points[0] };
+  const endFixed = { ...base.points[base.points.length - 1] };
+
+  // 纯垂直起降段不做水平弯折，仅做平滑细分
+  if (base.horizontalLength < 2.0) {
+    const steps = Math.max(8, Math.min(32, Math.ceil(base.totalLength / 4)));
+    const vert = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      vert.push({
+        x: startFixed.x + (endFixed.x - startFixed.x) * t,
+        y: startFixed.y + (endFixed.y - startFixed.y) * t,
+        z: startFixed.z + (endFixed.z - startFixed.z) * t,
+      });
+    }
+    return vert;
+  }
+
+  // 1) 构建适当间距的控制折线（避免过密控制点抑制圆角，又限制最大内缩距离）
+  const ctrlCount = Math.max(6, Math.min(84, Math.round(base.totalLength / controlStepM)));
+  let ctrl = resamplePolylineUniform(base.points, base.distances, base.totalLength, ctrlCount);
+
+  // 2) 可选柔和侧向自然飞行弧度（与后端直飞弧线一致，消除笔直僵硬感）
+  if (Math.abs(lateralArcM) > 0.1) {
+    const dx = endFixed.x - startFixed.x;
+    const dz = endFixed.z - startFixed.z;
+    const hLen = Math.hypot(dx, dz) || 1;
+    const rx = -dz / hLen;
+    const rz = dx / hLen;
+    const last = ctrl.length - 1;
+    for (let i = 1; i < last; i++) {
+      const t = i / last;
+      const shift = Math.sin(Math.PI * t) * lateralArcM;
+      ctrl[i].x += rx * shift;
+      ctrl[i].z += rz * shift;
+    }
+  }
+
+  // 3) 端点固定的受控 Chaikin 圆角，将绕飞 V 形折角转为顺滑压弯弧线
+  for (let pass = 0; pass < cornerFilletPasses; pass++) {
+    if (ctrl.length < 3) break;
+    const next = [startFixed];
+    for (let i = 0; i < ctrl.length - 1; i++) {
+      const a = ctrl[i];
+      const b = ctrl[i + 1];
+      if (i > 0) {
+        next.push({
+          x: a.x * 0.75 + b.x * 0.25,
+          y: a.y * 0.75 + b.y * 0.25,
+          z: a.z * 0.75 + b.z * 0.25,
+        });
+      }
+      if (i < ctrl.length - 2) {
+        next.push({
+          x: a.x * 0.25 + b.x * 0.75,
+          y: a.y * 0.25 + b.y * 0.75,
+          z: a.z * 0.25 + b.z * 0.75,
+        });
+      }
+    }
+    next.push(endFixed);
+    ctrl = next;
+  }
+
+  // 4) 宽核高程平滑（严格保证不穿模且起终点高度精准衔接）
+  const ctrlLast = ctrl.length - 1;
+  const floors = new Float64Array(ctrl.length);
+  for (let i = 1; i < ctrlLast; i++) {
+    const t = i / ctrlLast;
+    const edgeRamp = Math.sin(Math.PI * t);
+    const ground = typeof groundAt === 'function' ? groundAt(ctrl[i].x, ctrl[i].z) : -Infinity;
+    floors[i] = Number.isFinite(ground) ? ground + Math.max(4, minClearance * Math.min(1, edgeRamp * 2.2)) : -Infinity;
+    if (ctrl[i].y < floors[i]) ctrl[i].y = floors[i];
+  }
+  for (let pass = 0; pass < elevationPasses; pass++) {
+    const ys = ctrl.map((p) => p.y);
+    for (let i = 1; i < ctrlLast; i++) {
+      const smoothed = (ys[i - 1] + 2 * ys[i] + ys[i + 1]) * 0.25;
+      ctrl[i].y = Math.max(floors[i], smoothed);
+    }
+  }
+  ctrl[0] = startFixed;
+  ctrl[ctrlLast] = endFixed;
+
+  // 5) 向心 Catmull-Rom 三次样条高密度重采样（端点采用线性外推幽灵控制点，消除起终点切线突变）
+  const dense = [];
+  const ctrlArc = computePolylineArcLengths(ctrl);
+  const segCount = ctrlArc.points.length - 1;
+  const targetSamples = Math.max(minSamples, Math.min(maxSamples, Math.round(ctrlArc.totalLength / sampleStepM)));
+  const cPts = ctrlArc.points;
+
+  for (let s = 0; s < segCount; s++) {
+    const p1 = cPts[s];
+    const p2 = cPts[s + 1];
+    const p0 = s > 0
+      ? cPts[s - 1]
+      : { x: 2 * p1.x - p2.x, y: 2 * p1.y - p2.y, z: 2 * p1.z - p2.z };
+    const p3 = s < segCount - 1
+      ? cPts[s + 2]
+      : { x: 2 * p2.x - p1.x, y: 2 * p2.y - p1.y, z: 2 * p2.z - p1.z };
+    const segLen = ctrlArc.distances[s + 1] - ctrlArc.distances[s];
+    const subSteps = Math.max(1, Math.round((segLen / Math.max(1e-4, ctrlArc.totalLength)) * targetSamples));
+    for (let k = 0; k < subSteps; k++) {
+      dense.push(evalCatmullRomCentripetal(p0, p1, p2, p3, k / subSteps));
+    }
+  }
+  dense.push(endFixed);
+  dense[0] = startFixed;
+
+  // 6) 细采样点轻度防穿模与收口平滑，消除悬崖地形边缘折角
+  if (typeof groundAt === 'function' && dense.length > 3) {
+    const dLast = dense.length - 1;
+    const dFloors = new Float64Array(dense.length);
+    for (let i = 1; i < dLast; i++) {
+      dFloors[i] = groundAt(dense[i].x, dense[i].z) + 3.0;
+      if (dense[i].y < dFloors[i]) dense[i].y = dFloors[i];
+    }
+    for (let pass = 0; pass < 12; pass++) {
+      const ys = dense.map((p) => p.y);
+      for (let i = 1; i < dLast; i++) {
+        dense[i].y = Math.max(dFloors[i], (ys[i - 1] + 2 * ys[i] + ys[i + 1]) * 0.25);
+      }
+    }
+  }
+  return dense;
 }
