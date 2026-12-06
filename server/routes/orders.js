@@ -2,10 +2,11 @@ const { query } = require('../db');
 const sim = require('../sim');
 const { pendingDispatchStage } = require('../sim/state');
 const { normalizeBooking } = require('../dispatch_policy');
-const { readReport } = require('../lib/report_cache');
+const { readReport, invalidateReports } = require('../lib/report_cache');
 const { parseOrderExtra } = require('../order_fulfillment');
 const { refundCancelledMiniappOrder } = require('../miniapp_payments');
 const { calcCostModel, getFullAnalytics } = require('../analytics');
+const { loadModelCostMap, calcDroneDynamicCost, resolveModelCostParam } = require('../model_costs');
 const {
   writeAuditLog,
   getD1Overview,
@@ -157,6 +158,20 @@ const getRoutes = {
   '/api/a/analytics': async (overrides) => {
     return readReport('a-analytics', overrides, () => getFullAnalytics({ query, simState: sim.state, overrides }));
   },
+
+  '/api/a/model-costs': async () => {
+    const map = await loadModelCostMap(query);
+    const models = [...map.values()].map((row) => {
+      const calc = calcDroneDynamicCost(row, 0);
+      return {
+        ...row,
+        depreciation: calc.depreciation,
+        perTripBattery: calc.perTripBattery,
+        annualFixed: calc.annualFixed,
+      };
+    });
+    return { models };
+  },
 };
 
 const postRoutes = {
@@ -267,11 +282,72 @@ const postRoutes = {
     return scored;
   },
 
-  // 人工确认派单（支持 mode: 'auto' 自动飞行 | 'confirm_b' B岗确认）
-  '/api/orders/dispatch': async (body) => {
-    const orderId = body.orderId;
-    const r = await sim.dispatchManual(orderId, body.droneId || null, body.mode || 'auto');
+  '/api/a/model-costs': async (body) => {
+    const map = await loadModelCostMap(query);
+    const current = resolveModelCostParam(body.model, map);
+    const modelName = map.has(body.model) ? body.model : current.model;
+    const next = {
+      model: modelName,
+      purchase_price: body.purchase_price != null ? Number(body.purchase_price) : current.purchase_price,
+      battery_price: body.battery_price != null ? Number(body.battery_price) : current.battery_price,
+      battery_cycles: body.battery_cycles != null ? Number(body.battery_cycles) : current.battery_cycles,
+      insurance_year: body.insurance_year != null ? Number(body.insurance_year) : current.insurance_year,
+      pilot_year: body.pilot_year != null ? Number(body.pilot_year) : current.pilot_year,
+      amort_years: body.amort_years != null ? Number(body.amort_years) : current.amort_years,
+      battery_count: body.battery_count != null ? Number(body.battery_count) : current.battery_count,
+    };
+    await query(
+      `INSERT INTO drone_model_cost
+       (model, purchase_price, battery_price, battery_cycles, insurance_year, pilot_year, amort_years, battery_count)
+       VALUES (?,?,?,?,?,?,?,?)
+       ON DUPLICATE KEY UPDATE
+         purchase_price=VALUES(purchase_price),
+         battery_price=VALUES(battery_price),
+         battery_cycles=VALUES(battery_cycles),
+         insurance_year=VALUES(insurance_year),
+         pilot_year=VALUES(pilot_year),
+         amort_years=VALUES(amort_years),
+         battery_count=VALUES(battery_count)`,
+      [
+        next.model, next.purchase_price, next.battery_price, next.battery_cycles,
+        next.insurance_year, next.pilot_year, next.amort_years, next.battery_count,
+      ]
+    );
+    await sim.refreshDispatchCostModel();
+    await invalidateReports();
     await writeAuditLog({
+      query,
+      actor: 'A岗运营',
+      actionType: 'model_cost_update',
+      targetId: next.model,
+      summary: `更新机型 ${next.model} 基础成本参数（购机 ¥${next.purchase_price} / 运维 ¥${next.pilot_year}）`,
+    });
+    const calc = calcDroneDynamicCost(next, 0);
+    return {
+      ok: true,
+      model: {
+        ...next,
+        depreciation: calc.depreciation,
+        perTripBattery: calc.perTripBattery,
+        annualFixed: calc.annualFixed,
+      },
+    };
+  },
+
+  // 人工确认派单（支持 mode: 'auto' 自动飞行 | 'confirm_b' B岗确认，以及 businessOverride 经营特批）
+  '/api/orders/dispatch': async (body, req) => {
+    const orderId = body.orderId;
+    const r = await sim.dispatchManual(orderId, body.droneId || null, body.mode || 'auto', {
+      businessOverride: Boolean(body.businessOverride),
+    });
+    await writeAuditLog(r.businessOverride ? {
+      query,
+      actor: 'C岗调度',
+      actionType: 'order_dispatch_business_override',
+      targetId: orderId,
+      summary: `订单 ${orderId} 经营特批派给 ${r.drone}（${r.mode}）`,
+      meta: { operatorId: req.userId, taskId: r.taskId, droneId: r.drone, mode: r.mode, estimatedMargin: r.estimatedMargin },
+    } : {
       query,
       actor: 'C岗调度',
       actionType: 'order_dispatch',

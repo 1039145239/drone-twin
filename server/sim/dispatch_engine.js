@@ -4,6 +4,7 @@ const { AppError } = require('../lib/errors');
 const { logger } = require('../lib/logger');
 const { invalidateReports } = require('../lib/report_cache');
 const { calcCostModel } = require('../analytics');
+const { loadModelCostMap, loadYearSortiesByDrone, resolveModelCostParam, calcDroneDynamicCost } = require('../model_costs');
 const { getOrderGroup, parseOrderExtra, summarizeFulfillment, deliveryDueAt } = require('../order_fulfillment');
 const { checkBooking, checkRoster, checkProfilePermission } = require('../dispatch_policy');
 const { orderQuote, allocateSortieRevenue } = require('../order_pricing');
@@ -65,7 +66,12 @@ function operatingBlockers(order, drone, profile, durationMs, now) {
   ].filter(Boolean);
 }
 
-function scoreCandidates(order, { reservedDroneId = null, mode = order.dispatchMode } = {}) {
+function scoreCandidates(order, {
+  modelCosts = state.modelCosts,
+  droneYearSorties = state.droneYearSorties,
+  reservedDroneId = null,
+  mode = order.dispatchMode,
+} = {}) {
   const from = state.ports.get(order.from_port);
   const to = state.ports.get(order.to_port);
   if (!from || !to) return [];
@@ -89,10 +95,10 @@ function scoreCandidates(order, { reservedDroneId = null, mode = order.dispatchM
       batteryCycles: 80,
       unitCost: defaultUnitCostForModel(d.model, 50),
     };
-    const rawCost = Number(prof.unitCost);
-    const unitCost = Number.isFinite(rawCost) && rawCost >= 0
-      ? rawCost
-      : defaultUnitCostForModel(prof.model || d.model, prof.maxPayloadKg);
+    const modelParam = resolveModelCostParam(prof.model || d.model, modelCosts);
+    const yearSorties = Math.max(0, Number(droneYearSorties?.get?.(d.id) || 0));
+    const dynCost = calcDroneDynamicCost(modelParam, yearSorties);
+    const unitCost = dynCost.nextSortieCost;
     const hasCost = Number.isFinite(unitCost) && unitCost >= 0;
     const estMargin = hasQuote && hasCost ? Number((estRevenue - unitCost).toFixed(2)) : null;
     const g5Ok = estMargin != null && estMargin >= 0 && minGroupRevenue >= unitCost;
@@ -158,7 +164,10 @@ function scoreCandidates(order, { reservedDroneId = null, mode = order.dispatchM
       0.50 * (1 - Math.min(1, distFrom / maxRadiusM)) +
       0.30 * (d.battery / 100) +
       0.20 * (1 - Math.min(1, need / 60));
-    const score = reject ? 0 : Math.max(0.01, rawScore - agedPenalty);
+    const operationalScore = Math.max(0.01, rawScore - agedPenalty);
+    const score = reject ? 0 : operationalScore;
+    const businessOverrideEligible = order.confirmStatus === 'confirmed' && g1Ok && g2Ok && g3Ok && g4Ok &&
+      hasCost && hasQuote && !g5Ok;
 
     cands.push({
       drone: d.id,
@@ -166,6 +175,9 @@ function scoreCandidates(order, { reservedDroneId = null, mode = order.dispatchM
       max_kg: prof.maxPayloadKg,
       radius_km: prof.radiusKm,
       unit_cost: unitCost,
+      year_sorties: yearSorties,
+      annual_total_cost: dynCost.annualTotalCost,
+      per_trip_battery: dynCost.perTripBattery,
       group_quote: split ? order.extra.groupQuote ?? null : estRevenue,
       est_revenue: estRevenue,
       est_margin: estMargin,
@@ -177,19 +189,29 @@ function scoreCandidates(order, { reservedDroneId = null, mode = order.dispatchM
       aged_penalty: agedPenalty,
       need_pct: Math.round(need),
       score: Number(score.toFixed(3)),
+      _opScore: operationalScore,
       reject,
+      businessOverrideEligible,
       gates: {
         radius: { ok: g1Ok, label: '作业半径', detail: `${(maxEndpointDist / 1000).toFixed(2)}/${prof.radiusKm}km` },
         payload: { ok: g2Ok, label: '机型载荷', detail: `${weightKg}/${prof.maxPayloadKg}kg` },
         battery: { ok: g3Ok, label: '电池电量', detail: `${Math.round(d.battery)}% (需${Math.round(minNeed)}%)` },
         schedule: { ok: g4Ok, label: '档期冲突', detail: scheduleReason },
         cost: { ok: g5Ok, label: '综合成本', detail: hasCost && hasQuote
-          ? `${split ? '架次分摊' : '订单报价'} ¥${estRevenue.toFixed(2)} · 档案参考成本 ¥${unitCost.toFixed(1)} (${prof.model || d.model}) · 毛利 ¥${estMargin.toFixed(2)}${estMargin >= 0 && !g5Ok ? ' · 同组存在亏损架次' : ''}`
-          : hasCost ? '缺少整单报价或架次分摊' : 'A岗档案参考成本未就绪' },
+          ? `${split ? '架次分摊' : '订单报价'} ¥${estRevenue.toFixed(2)} · 动态单次成本 ¥${unitCost.toFixed(2)} (${modelParam.model} · 本年${yearSorties}+1架次) · 毛利 ¥${estMargin.toFixed(2)}${estMargin >= 0 && !g5Ok ? ' · 同组存在亏损架次' : ''}`
+          : hasCost ? '缺少整单报价或架次分摊' : '机型成本模型未就绪' },
       },
     });
   }
-  cands.sort((a, b) => b.score - a.score);
+  cands.sort((a, b) => {
+    const rank = (c) => (!c.reject ? 2 : c.businessOverrideEligible ? 1 : 0);
+    const dr = rank(b) - rank(a);
+    if (dr !== 0) return dr;
+    if (!a.reject) return b.score - a.score;
+    if (a.businessOverrideEligible) return (b._opScore || 0) - (a._opScore || 0);
+    return (b._opScore || 0) - (a._opScore || 0);
+  });
+  for (const c of cands) delete c._opScore;
   return cands;
 }
 
@@ -289,12 +311,15 @@ async function releaseOrderHold(orderId, mode, { confirmAll = false } = {}) {
   return { ok: true, orderId, status: order.status, mode: order.dispatchMode, queuedCount: releasedIds.length };
 }
 
-function checkDispatchCandidate(candidate) {
+function checkDispatchCandidate(candidate, businessOverride = false) {
   if (!candidate) throw dispatchConflict('指定机体未通过派单校核');
-  if (candidate.reject) throw dispatchConflict(candidate.reject);
+  if (businessOverride && !candidate.businessOverrideEligible) {
+    throw dispatchConflict(candidate.reject || '仅前四项达标、第五项因毛利未达标时可经营特批');
+  }
+  if (!businessOverride && candidate.reject) throw dispatchConflict(candidate.reject);
 }
 
-async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, allowHeld = true } = {}) {
+async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, allowHeld = true, businessOverride = false } = {}) {
   if (!d) throw new AppError('指定机体不存在', 404);
   if (d.manual || d.phase === 'manual') {
     throw new AppError(`互斥锁保护：${d.id} 正由 B岗人工驾驶中，平台不可抢控`, 409);
@@ -336,9 +361,14 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
         || (stored.extra.splitGroupId ?? null) !== (order.extra?.splitGroupId ?? null)) {
         throw dispatchConflict('订单状态已变化，当前不可派单');
       }
-      const candidates = scoreCandidates(order, { reservedDroneId: d.id, mode });
+      const [modelCosts, droneYearSorties] = await Promise.all([
+        loadModelCostMap(tx),
+        loadYearSortiesByDrone(tx),
+      ]);
+      const scoredOrder = businessOverride ? { ...order, extra: stored.extra } : order;
+      const candidates = scoreCandidates(scoredOrder, { modelCosts, droneYearSorties, reservedDroneId: d.id, mode });
       chosen = candidates.find((item) => item.drone === d.id);
-      checkDispatchCandidate(chosen);
+      checkDispatchCandidate(chosen, businessOverride);
       if (stored.extra.paymentRequired) {
         const primary = members.find((member) => Number(member.extra.splitIdx) === 1) ?? stored;
         const [payment] = await tx("SELECT id FROM miniapp_payment WHERE order_id=? AND status='succeeded'", [primary.id]);
@@ -350,6 +380,7 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
         await writeQueuedSorties(tx, queuedIds, mode);
       }
       reason = `距离 ${chosen.dist_m} m，电量 ${chosen.battery}%，预计耗电 ${chosen.need_pct}%${chosen.is_aged ? '（老年机）' : ''}`;
+      if (businessOverride) reason = `经营特批 · ${chosen.reject} · 预计毛利 ¥${chosen.est_margin.toFixed(2)} · ${reason}`;
       const updated = await tx(
         `UPDATE delivery_order SET status='assigned', dispatch_hold=0, dispatch_mode=?
          WHERE id=? AND status='pending' AND confirm_status='confirmed'`,
@@ -371,8 +402,8 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
         'INSERT INTO dispatch_decision (ts,order_id,task_id,chosen_drone,candidates,elapsed_ms,reason) VALUES (?,?,?,?,?,?,?)',
         [new Date(), order.id, taskId, d.id, JSON.stringify(candidates), Math.max(elapsed, 1), reason]
       );
-      const latest = scoreCandidates(order, { reservedDroneId: d.id, mode }).find((item) => item.drone === d.id);
-      checkDispatchCandidate(latest);
+      const latest = scoreCandidates(scoredOrder, { modelCosts, droneYearSorties, reservedDroneId: d.id, mode }).find((item) => item.drone === d.id);
+      checkDispatchCandidate(latest, businessOverride);
       if (order.status !== 'pending') throw dispatchConflict('派单期间订单状态变化，请重新校核');
     });
   } finally {
@@ -423,6 +454,7 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
 
   return {
     taskId, drone: d.id, order: order.id, mode, queuedCount: queuedIds.length,
+    ...(businessOverride ? { businessOverride: true, estimatedMargin: chosen.est_margin } : {}),
   };
 }
 
@@ -801,15 +833,31 @@ async function cancelOrder(orderId, refundOrder) {
 async function scoreForOrder(orderId, mode) {
   const order = await getDispatchOrder(orderId);
   assertPendingOrder(order);
-  return { order, candidates: scoreCandidates(order, { mode }) };
+  const [modelCosts, droneYearSorties] = await Promise.all([
+    loadModelCostMap(query),
+    loadYearSortiesByDrone(query),
+  ]);
+  state.modelCosts = modelCosts;
+  state.droneYearSorties = droneYearSorties;
+  return { order, candidates: scoreCandidates(order, { modelCosts, droneYearSorties, mode }) };
 }
 
-async function dispatchManual(orderId, droneId, mode = 'auto') {
+async function dispatchManual(orderId, droneId, mode = 'auto', { businessOverride = false } = {}) {
+  if (businessOverride && !droneId) throw new AppError('经营特批需要指定机体', 400);
   const order = await getDispatchOrder(orderId);
   assertPendingOrder(order);
   if (order.confirmStatus !== 'confirmed') throw dispatchConflict('请先人工确认订单');
   if (requiresPayment(order)) throw dispatchConflict('订单尚未支付，不能派单');
-  const cands = scoreCandidates(order, { mode });
+  if (businessOverride) {
+    return assign(state.drones.get(droneId), order, Math.max(1, state.stats.lastElapsedMs), mode, { businessOverride });
+  }
+  const [modelCosts, droneYearSorties] = await Promise.all([
+    loadModelCostMap(query),
+    loadYearSortiesByDrone(query),
+  ]);
+  state.modelCosts = modelCosts;
+  state.droneYearSorties = droneYearSorties;
+  const cands = scoreCandidates(order, { modelCosts, droneYearSorties, mode });
   const best = droneId ? cands.find((c) => c.drone === droneId) : cands.find((c) => !c.reject);
   if (!best) throw dispatchConflict('没有通过五约束的可用运力');
   if (best.reject) throw dispatchConflict(`${best.drone} 不可派：${best.reject}`);

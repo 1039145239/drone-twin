@@ -20,6 +20,7 @@ const STATIC_DRONE_KEYS = [
   'airspaceZone',
   'radiusKm',
   'unitCost',
+  'yearSorties',
   'healthScore',
   'lossScore',
   'opsScore',

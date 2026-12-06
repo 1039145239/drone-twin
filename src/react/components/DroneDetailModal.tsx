@@ -51,7 +51,7 @@ export function DroneDetailModal() {
   const statusBadgeText = d.manual
     ? '🔒 B岗驾驶中·锁定'
     : d.isAged
-      ? '⚠ 老年机预警'
+      ? '⚠ 老年机 · 远距离降权'
       : KIND_STATUS[d.status] || d.status;
 
   return (
@@ -117,7 +117,7 @@ export function DroneDetailModal() {
             <div className="kv">
               <span className="k">电池循环寿命</span>
               <b className={`v${d.isAged ? ' bad' : ''}`}>
-                {d.batteryCycles} / 300 次{d.isAged ? ' (老年机)' : ''}
+                {d.batteryCycles} / 300 次{d.isAged ? ' (老年机·远距离降权)' : ''}
               </b>
             </div>
             <div className="kv">
@@ -131,8 +131,8 @@ export function DroneDetailModal() {
               <b className="v">{d.weeklySlots}</b>
             </div>
             <div className="kv">
-              <span className="k">A岗单次成本</span>
-              <b className="v">{Number.isFinite(d.unitCost) ? `¥${d.unitCost}/次` : '待读取'}</b>
+              <span className="k">动态单次成本（本年 {d.yearSorties ?? 0}+1 架次）</span>
+              <b className="v">{Number.isFinite(d.unitCost) ? `¥${Number(d.unitCost).toFixed(2)}/次` : '待读取'}</b>
             </div>
             <div className="kv">
               <span className="k">健康简述 ({d.healthScore}分)</span>

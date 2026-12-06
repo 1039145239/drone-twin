@@ -26,6 +26,8 @@ const state = {
   autoConfirmOrders: true,      // C 岗订单确认闸门：默认自动确认并撮合，可切手动确认
   defaultDispatchMode: 'auto',  // 'auto' 自动飞行 | 'confirm_b' 派给 B 岗确认
   dispatchCostModel: null,
+  modelCosts: new Map(),
+  droneYearSorties: new Map(),
   ports: new Map(),
   drones: new Map(),
   profiles: new Map(),

@@ -153,7 +153,12 @@ async function recordDelivery(d, order) {
       );
     }
     logEvent('landing', 1, d.id, { phase: 'delivered', orderId: order.id, manual: wasManual }, taskId);
-    if (updated.affectedRows) void invalidateReports();
+    if (updated.affectedRows) {
+      if (state.droneYearSorties instanceof Map) {
+        state.droneYearSorties.set(d.id, Number(state.droneYearSorties.get(d.id) || 0) + 1);
+      }
+      void invalidateReports();
+    }
     delete d._arrival;
     delete d._arrivalRetryAt;
   } catch (e) {

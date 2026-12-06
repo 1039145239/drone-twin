@@ -1,7 +1,6 @@
 import React, { useEffect, useState, type FormEvent } from 'react';
 import {
   deviceModels,
-  defaultUnitCostForModel,
   profileFieldError,
   profileNumbers,
   profileText,
@@ -84,7 +83,6 @@ interface FormDraft {
   insuranceExpiry: string;
   lastMaint: string;
   preferredRoutes: string;
-  unitCost: string;
   serviceTypes: string[];
 }
 
@@ -105,7 +103,6 @@ function initDraft(existing: LedgerDevice | null, defaultPort: string): FormDraf
     insuranceExpiry: existing?.insuranceExpiry ?? '',
     lastMaint: existing?.lastMaint ?? '',
     preferredRoutes: existing?.preferredRoutes ?? '',
-    unitCost: String(existing?.unitCost ?? defaultUnitCostForModel(modelName, payload)),
     serviceTypes: SERVICES.filter(([id, label]) => existingSvcs.includes(id) || existingSvcs.includes(label)).map(([id]) => id),
   };
 }
@@ -161,7 +158,6 @@ export function DroneProfileModal() {
   function handleModelChange(nextModel: string) {
     const prior = deviceModels.find((item) => item.name === draft.model);
     const next = deviceModels.find((item) => item.name === nextModel);
-    const priorDefaultCost = prior?.unitCost ?? defaultUnitCostForModel(draft.model, Number(draft.maxPayloadKg));
     setDraft((prev) => ({
       ...prev,
       model: nextModel,
@@ -169,10 +165,6 @@ export function DroneProfileModal() {
         next && (!prev.maxPayloadKg || Number(prev.maxPayloadKg) === prior?.payload)
           ? String(next.payload)
           : prev.maxPayloadKg,
-      unitCost:
-        next && (!prev.unitCost || Number(prev.unitCost) === priorDefaultCost)
-          ? String(next.unitCost)
-          : prev.unitCost,
     }));
     setError('');
   }
@@ -215,7 +207,6 @@ export function DroneProfileModal() {
       'insuranceExpiry',
       'lastMaint',
       'preferredRoutes',
-      'unitCost',
     ];
 
     for (const field of stringFields) {
@@ -452,23 +443,6 @@ export function DroneProfileModal() {
                 value={draft.preferredRoutes}
                 onChange={(e) => {
                   setDraft((p) => ({ ...p, preferredRoutes: e.target.value }));
-                  setError('');
-                }}
-              />
-            </label>
-            <label>
-              {profileNumbers.unitCost.label} (元) *{' '}
-              <span className="muted" style={{ fontWeight: 400, fontSize: 11 }}>
-                （该机型默认 ¥{defaultUnitCostForModel(draft.model, Number(draft.maxPayloadKg))}，供 C 岗撮合与盈利核算）
-              </span>
-              <input
-                type="number"
-                min={profileNumbers.unitCost.min}
-                max={profileNumbers.unitCost.max}
-                step={0.1}
-                value={draft.unitCost}
-                onChange={(e) => {
-                  setDraft((p) => ({ ...p, unitCost: e.target.value }));
                   setError('');
                 }}
               />

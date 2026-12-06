@@ -6,8 +6,9 @@
 const { orderGroupKeySql, parseOrderExtra } = require('./order_fulfillment');
 const { dayKey, shiftDay, getPortsMap, getBillingOrders, summarizeOrderPeriod, summarizeOrderMonth } = require('./order_reporting');
 const { airspacePorts, serviceTypes } = require('./dispatch_policy');
-const { profileFieldError, defaultUnitCostForModel } = require('../src/droneProfileFields.mjs');
+const { profileFieldError } = require('../src/droneProfileFields.mjs');
 const { readWeeklyRoster } = require('../src/weeklyRoster.mjs');
+const { loadModelCostMap, resolveModelCostParam, calcDroneDynamicCost } = require('./model_costs');
 const { AppError } = require('./lib/errors');
 
 function calcCostModel(paramRow, overrides = {}) {
@@ -130,65 +131,222 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
   const baseModel = calcCostModel(pRow, {});
   const sensModel = calcCostModel(pRow, overrides);
 
-  // 加载各机体档案参考成本，驱动平台当月真实飞行成本与村域毛利核算（与 C 岗第⑤约束同源）
-  const profileRows = await query('SELECT drone_id, model, max_payload_kg, unit_cost FROM drone_profile');
-  const droneCostMap = new Map();
+  // 加载独立机型成本表（drone_model_cost）与全量在册机体，按单机动态累计成本核算
+  const [modelCostMap, profileRows, droneRows] = await Promise.all([
+    loadModelCostMap(query),
+    query('SELECT drone_id, model, max_payload_kg, pilot_name, review_status FROM drone_profile'),
+    query('SELECT id, model FROM drone'),
+  ]);
+  const fleetMap = new Map();
+  for (const row of droneRows || []) {
+    fleetMap.set(row.id, {
+      droneId: row.id,
+      model: row.model || 'DJI T100S',
+      pilotName: '',
+      reviewStatus: 'approved',
+    });
+  }
   for (const row of profileRows || []) {
-    const cost = Number(row.unit_cost);
-    droneCostMap.set(
-      row.drone_id,
-      Number.isFinite(cost) && cost >= 0 ? cost : defaultUnitCostForModel(row.model, row.max_payload_kg)
-    );
+    fleetMap.set(row.drone_id, {
+      droneId: row.drone_id,
+      model: row.model || fleetMap.get(row.drone_id)?.model || 'DJI T100S',
+      pilotName: row.pilot_name || '',
+      reviewStatus: row.review_status || 'approved',
+    });
   }
   for (const prof of simState?.profiles?.values?.() || []) {
-    const cost = Number(prof.unitCost);
-    droneCostMap.set(
-      prof.droneId,
-      Number.isFinite(cost) && cost >= 0 ? cost : defaultUnitCostForModel(prof.model, prof.maxPayloadKg)
-    );
+    fleetMap.set(prof.droneId, {
+      droneId: prof.droneId,
+      model: prof.model || fleetMap.get(prof.droneId)?.model || 'DJI T100S',
+      pilotName: prof.pilotName || fleetMap.get(prof.droneId)?.pilotName || '',
+      reviewStatus: prof.reviewStatus || 'approved',
+    });
   }
-  const fleetCosts = [...droneCostMap.values()];
-  const fleetAvgUnitCost = fleetCosts.length
-    ? Number((fleetCosts.reduce((sum, v) => sum + v, 0) / fleetCosts.length).toFixed(2))
-    : defaultUnitCostForModel('DJI T100S', 50);
 
   const villages = await query('SELECT id, name, lon, lat, level FROM village');
   const portById = await getPortsMap(query);
   const orders = await getBillingOrders(query, portById);
   const today = dayKey(new Date());
+  const yearFrom = `${today.slice(0, 4)}-01-01`;
   const monthFrom = `${today.slice(0, 7)}-01`;
   const month = summarizeOrderMonth(orders, today);
-  const monthFixedShare = Math.round((baseModel.depreciation + baseModel.insuranceYear + baseModel.pilotYear) / 12);
-  const sortieUnitCost = (member) => {
-    if (member?.task_drone_id && droneCostMap.has(member.task_drone_id)) {
-      return droneCostMap.get(member.task_drone_id);
+
+  // 逐台飞机严格从 0 起步累计本年架次、本年营收（实收/应收）与本月架次
+  const yearSortiesByDrone = new Map();
+  const monthSortiesByDrone = new Map();
+  const yearRevenueByDrone = new Map();
+  const yearReceivableByDrone = new Map();
+  let unattributedYearRevenue = 0;
+  let unattributedYearReceivable = 0;
+
+  const inRange = (val, from, to) => {
+    const d = dayKey(val);
+    return d !== '' && d >= from && d <= to;
+  };
+
+  for (const order of orders) {
+    const members = order.members || [];
+    for (const member of members) {
+      if (member.status !== 'delivered' || !member.actual_arrive) continue;
+      const droneId = member.task_drone_id;
+      if (inRange(member.actual_arrive, yearFrom, today) && droneId) {
+        yearSortiesByDrone.set(droneId, (yearSortiesByDrone.get(droneId) || 0) + 1);
+      }
+      if (inRange(member.actual_arrive, monthFrom, today) && droneId) {
+        monthSortiesByDrone.set(droneId, (monthSortiesByDrone.get(droneId) || 0) + 1);
+      }
     }
-    return fleetAvgUnitCost;
+
+    // 计算该订单在本年的已履约实收与已送达应收，按架次权重归属至执飞单机
+    let orderYearSettled = 0;
+    if (order.receiptRecognized) {
+      for (const receipt of order.cashReceipts || []) {
+        if (inRange(receipt.at, yearFrom, today)) orderYearSettled += Number(receipt.amount || 0);
+      }
+      if (inRange(order.refund_at, yearFrom, today)) {
+        orderYearSettled -= Number(order.refundAmount || 0);
+      }
+    }
+    const orderYearReceivable = order.allDelivered
+      && (inRange(order.deliveredAt, yearFrom, today) || inRange(order.created_at, yearFrom, today))
+      ? Number(order.received || 0) + Number(order.amount || 0)
+      : 0;
+
+    if (orderYearSettled !== 0 || orderYearReceivable !== 0) {
+      const weights = members.map((m) => Math.max(0.01, Number(m.extra?.sortieAmount || m.weight_kg || 1)));
+      const totalWeight = weights.reduce((sum, w) => sum + w, 0) || 1;
+      for (let i = 0; i < members.length; i++) {
+        const share = weights[i] / totalWeight;
+        const droneId = members[i].task_drone_id;
+        if (droneId) {
+          yearRevenueByDrone.set(droneId, (yearRevenueByDrone.get(droneId) || 0) + orderYearSettled * share);
+          yearReceivableByDrone.set(droneId, (yearReceivableByDrone.get(droneId) || 0) + orderYearReceivable * share);
+        } else {
+          unattributedYearRevenue += orderYearSettled * share;
+          unattributedYearReceivable += orderYearReceivable * share;
+        }
+      }
+    }
+  }
+
+  const droneEconMap = new Map();
+  const droneEconomics = [];
+  for (const drone of fleetMap.values()) {
+    const modelParam = resolveModelCostParam(drone.model, modelCostMap);
+    const yearSorties = yearSortiesByDrone.get(drone.droneId) || 0;
+    const monthSorties = monthSortiesByDrone.get(drone.droneId) || 0;
+    const dyn = calcDroneDynamicCost(modelParam, yearSorties);
+    const yearRevenue = Number((yearRevenueByDrone.get(drone.droneId) || 0).toFixed(2));
+    const yearReceivable = Number((yearReceivableByDrone.get(drone.droneId) || 0).toFixed(2));
+    const yearProfit = Number((yearRevenue - dyn.annualTotalCost).toFixed(2));
+    const item = {
+      droneId: drone.droneId,
+      model: modelParam.model,
+      pilotName: drone.pilotName,
+      reviewStatus: drone.reviewStatus,
+      yearSorties,
+      monthSorties,
+      yearRevenue,
+      yearReceivable,
+      depreciation: dyn.depreciation,
+      insuranceYear: dyn.insuranceYear,
+      pilotYear: dyn.pilotYear,
+      perTripBattery: dyn.perTripBattery,
+      annualFixed: dyn.annualFixed,
+      annualBattery: dyn.annualBattery,
+      annualTotalCost: dyn.annualTotalCost,
+      yearProfit,
+      perTripCost: dyn.perTripCost,
+      nextSortieCost: dyn.nextSortieCost,
+    };
+    droneEconMap.set(drone.droneId, item);
+    droneEconomics.push(item);
+  }
+  droneEconomics.sort((a, b) => b.yearSorties - a.yearSorties || a.droneId.localeCompare(b.droneId));
+
+  const totalSorties = droneEconomics.reduce((sum, d) => sum + d.yearSorties, 0);
+  const totalFixedCost = Number(droneEconomics.reduce((sum, d) => sum + d.annualFixed, 0).toFixed(2));
+  const totalBatteryCost = Number(droneEconomics.reduce((sum, d) => sum + d.annualBattery, 0).toFixed(2));
+  const totalAnnualCost = Number(droneEconomics.reduce((sum, d) => sum + d.annualTotalCost, 0).toFixed(2));
+  const totalAnnualRevenue = Number(
+    (droneEconomics.reduce((sum, d) => sum + d.yearRevenue, 0) + unattributedYearRevenue).toFixed(2)
+  );
+  const totalAnnualReceivable = Number(
+    (droneEconomics.reduce((sum, d) => sum + d.yearReceivable, 0) + unattributedYearReceivable).toFixed(2)
+  );
+  const totalAnnualProfit = Number((totalAnnualRevenue - totalAnnualCost).toFixed(2));
+  const annualAvgUnitCost = totalSorties > 0 ? Number((totalAnnualCost / totalSorties).toFixed(2)) : null;
+
+  const monthFixedShare = Number((totalFixedCost / 12).toFixed(2));
+  const monthBatteryCost = Number(
+    droneEconomics.reduce((sum, d) => sum + d.monthSorties * d.perTripBattery, 0).toFixed(2)
+  );
+  const monthTotalCost = Number((monthFixedShare + monthBatteryCost).toFixed(2));
+  const monthProfit = Number((month.settledRevenue - monthTotalCost).toFixed(2));
+
+  const fallbackUnitCost = droneEconomics.length
+    ? Number((droneEconomics.reduce((sum, d) => sum + d.nextSortieCost, 0) / droneEconomics.length).toFixed(2))
+    : calcDroneDynamicCost(resolveModelCostParam('DJI T100S', modelCostMap), 0).nextSortieCost;
+  const platformAvgUnitCost = annualAvgUnitCost ?? fallbackUnitCost;
+
+  const sortieUnitCost = (member) => {
+    const econ = member?.task_drone_id ? droneEconMap.get(member.task_drone_id) : null;
+    if (econ) return econ.perTripCost ?? econ.nextSortieCost;
+    return platformAvgUnitCost;
   };
   const costInRange = (orderList, from, to) => {
     let total = 0;
     for (const order of orderList) {
       for (const member of order.members || []) {
         if (member.status !== 'delivered' || !member.actual_arrive) continue;
-        const d = dayKey(member.actual_arrive);
-        if (d !== '' && d >= from && d <= to) {
+        if (inRange(member.actual_arrive, from, to)) {
           total += sortieUnitCost(member);
         }
       }
     }
     return Number(total.toFixed(2));
   };
-  const monthFlightCost = costInRange(orders, monthFrom, today);
-  const platformAvgUnitCost = month.deliveredSorties > 0
-    ? Number((monthFlightCost / month.deliveredSorties).toFixed(2))
-    : fleetAvgUnitCost;
-  const monthProfit = Number((month.settledRevenue - monthFlightCost).toFixed(2));
+
   const liMonthlyFlightCost = Number((month.deliveredSorties * baseModel.perTripCost).toFixed(2));
   const liMonthlyProfit = Number((month.settledRevenue - liMonthlyFlightCost).toFixed(2));
   const savingPerTrip = Number((baseModel.perTripCost - platformAvgUnitCost).toFixed(2));
   const savingPct = baseModel.perTripCost > 0
     ? Number(((savingPerTrip / baseModel.perTripCost) * 100).toFixed(1))
     : 0;
+
+  const modelOrder = ['DJI T100S', 'DJI FlyCart 30', 'XAG P150'];
+  const modelCosts = [...modelCostMap.values()]
+    .sort((a, b) => {
+      const ia = modelOrder.indexOf(a.model);
+      const ib = modelOrder.indexOf(b.model);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.model.localeCompare(b.model);
+    })
+    .map((row) => {
+      const calc = calcDroneDynamicCost(row, 0);
+      return {
+        ...row,
+        depreciation: calc.depreciation,
+        perTripBattery: calc.perTripBattery,
+        annualFixed: calc.annualFixed,
+      };
+    });
+
+  const platformAnnualSummary = {
+    year: Number(today.slice(0, 4)),
+    fleetCount: droneEconomics.length,
+    totalSorties,
+    totalRevenue: totalAnnualRevenue,
+    totalReceivable: totalAnnualReceivable,
+    totalFixedCost,
+    totalBatteryCost,
+    totalCost: totalAnnualCost,
+    totalProfit: totalAnnualProfit,
+    avgUnitCost: annualAvgUnitCost,
+    monthFixedCost: monthFixedShare,
+    monthBatteryCost,
+    monthTotalCost,
+    monthProfit,
+  };
 
   const villageIds = new Set(villages.map((v) => v.id));
   const villageOrders = new Map(villages.map((v) => [v.id, []]));
@@ -294,11 +452,15 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
     suggestedPriceRange: baseModel.suggestedPriceRange,
     monthlySummary: {
       ...month,
-      flightCost: monthFlightCost,
+      flightCost: monthTotalCost,
+      batteryCost: monthBatteryCost,
       fixedShare: monthFixedShare,
       avgUnitCost: platformAvgUnitCost,
       profit: month.undatedSorties ? null : monthProfit,
     },
+    platformAnnualSummary,
+    modelCosts,
+    droneEconomics,
     liComparison: {
       liPerTripCost: baseModel.perTripCost,
       platformPerTripCost: platformAvgUnitCost,

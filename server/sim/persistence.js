@@ -5,6 +5,7 @@ const { AppError } = require('../lib/errors');
 const { getOrderGroup, parseOrderExtra, summarizeFulfillment } = require('../order_fulfillment');
 const { parseRoster, airspacePorts, serviceTypes } = require('../dispatch_policy');
 const { orderQuote, allocateSortieRevenue } = require('../order_pricing');
+const { loadModelCostMap, loadYearSortiesByDrone, resolveModelCostParam, calcDroneDynamicCost } = require('../model_costs');
 const { deviceModels, defaultUnitCostForModel, profileFieldError, profileNumber, profileNumbers, profileText } = require('../../src/droneProfileFields.mjs');
 const {
   state,
@@ -187,7 +188,14 @@ async function loadZones({ force = false } = {}) {
 }
 
 async function refreshDispatchCostModel() {
-  state.dispatchCostModel = await readDispatchCostModel();
+  const [costModel, modelCosts, droneYearSorties] = await Promise.all([
+    readDispatchCostModel(),
+    loadModelCostMap(query),
+    loadYearSortiesByDrone(query),
+  ]);
+  state.dispatchCostModel = costModel;
+  state.modelCosts = modelCosts;
+  state.droneYearSorties = droneYearSorties;
 }
 
 async function loadStatic() {
@@ -518,6 +526,8 @@ function snapshot() {
     const stationDistM = d.home ? Math.round(haversine(d.home.lat, d.home.lon, d.lat, d.lon)) : 0;
     const cycles = Number(prof?.batteryCycles || 0);
     const isAged = cycles > 180;
+    const yearSorties = Number(state.droneYearSorties?.get?.(d.id) || 0);
+    const dynCost = calcDroneDynamicCost(resolveModelCostParam(prof?.model || d.model, state.modelCosts), yearSorties);
     const rangeKm = Number(((d.battery / 100) * 9.0).toFixed(1));
     let parkedPort = null;
     if (d.phase === 'idle' || d.phase === 'charging' || d.phase === 'awaiting_b') {
@@ -603,7 +613,8 @@ function snapshot() {
       isAged,
       airspaceZone: prof?.airspaceZone || '全区适飞走廊',
       radiusKm: prof?.radiusKm || 3.5,
-      unitCost: Number.isFinite(Number(prof?.unitCost)) ? Number(prof.unitCost) : defaultUnitCostForModel(prof?.model || d.model, prof?.maxPayloadKg),
+      unitCost: dynCost.nextSortieCost,
+      yearSorties,
       healthScore: prof?.healthScore || 95,
       lossScore: prof?.lossScore || 5,
       opsScore: prof?.opsScore || 94,
