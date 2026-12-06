@@ -10,7 +10,8 @@ const EXPECTED_EXPORTS = [
   'start', 'snapshot', 'state', 'setTimeScale', 'setConfirmMode', 'refreshDispatchCostModel',
   'confirmOrder', 'addManualOrder', 'releaseOrderHold', 'cancelOrder', 'markPaymentSucceeded',
   'scoreForOrder', 'dispatchManual', 'confirmByB', 'switchToAuto', 'createSplitOrder',
-  'injectFault', 'setWeatherMeltdown', 'createDroneProfile', 'updateProfile', 'judgeProfile',
+  'injectFault', 'setWeatherMeltdown', 'setFleetPolicy', 'fleetBatchCommand',
+  'createDroneProfile', 'updateProfile', 'judgeProfile',
   'getPilotDevices', 'manageZone', 'getLedger', 'droneCommand', 'manualControl',
   'injectConflict', 'resolveConflict', 'redispatch', 'injectAbort',
   'planSafePath', 'segmentHitsActiveNoFly', 'pointInActiveNoFly',
@@ -24,11 +25,27 @@ describe('Sim Modular Architecture & Facade Compatibility', () => {
     await pool.end();
   });
 
-  it('preserves all 33 expected facade exports and shares the single state container', () => {
+  it('preserves all 35 expected facade exports and shares the single state container', () => {
     assert.deepEqual(Object.keys(sim).sort(), [...EXPECTED_EXPORTS].sort());
     assert.strictEqual(sim.state, state);
     assert.strictEqual(sim.planSafePath, pathfinding.planSafePath);
     assert.strictEqual(sim.snapshot, persistence.snapshot);
+  });
+
+  it('updates global fleetPolicy battery return, threshold, and cruise speed modes', () => {
+    const prev = { ...state.fleetPolicy };
+    try {
+      const r1 = sim.setFleetPolicy({ autoLowBatteryReturn: false, lowBatteryThresholdPct: 20, cruiseSpeedMode: 'fast', returnHomeAfterDelivery: true });
+      assert.equal(r1.ok, true);
+      assert.equal(r1.fleetPolicy.autoLowBatteryReturn, false);
+      assert.equal(r1.fleetPolicy.lowBatteryThresholdPct, 20);
+      assert.equal(r1.fleetPolicy.returnHomeAfterDelivery, true);
+      assert.equal(r1.cruiseMps, 15);
+      const r2 = sim.setFleetPolicy({ cruiseSpeedMode: 'eco' });
+      assert.equal(r2.cruiseMps, 9);
+    } finally {
+      Object.assign(state.fleetPolicy, prev);
+    }
   });
 
   it('supports manageZone add/toggle/update/remove and leg trajectory math without DB side effects', async () => {
