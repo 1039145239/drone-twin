@@ -38,44 +38,183 @@ function buildCurveAndSamples(a, b, groundAt) {
   return { curve, sampled };
 }
 
+const VERTIPORT_PAD_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const VERTIPORT_PAD_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uPhase;
+  uniform vec3 uPrimaryColor;
+  uniform vec3 uAccentColor;
+  uniform float uIsHub;
+  varying vec2 vUv;
+
+  void main() {
+    vec2 p = (vUv - 0.5) * 2.0;
+    float r = length(p);
+    if (r > 1.0) discard;
+
+    float ang = atan(p.y, p.x);
+
+    // 1. 中心柔和能量底光（不遮挡卫星地面细节）
+    float coreGlow = exp(-r * r * 14.0) * 0.42;
+    float centerDot = 1.0 - smoothstep(0.045, 0.085, r);
+
+    // 2. 内圈高精度着陆环（细锐微光）
+    float innerR = mix(0.24, 0.27, uIsHub);
+    float innerLine = 1.0 - smoothstep(0.008, 0.024, abs(r - innerR));
+    float innerHalo = exp(-pow((r - innerR) / 0.055, 2.0)) * 0.26;
+    float padFill = (1.0 - smoothstep(innerR - 0.02, innerR + 0.02, r)) * 0.11;
+
+    // 3. 中圈旋转方位刻度环（12 段低空起降航标刻度）
+    float midR = mix(0.54, 0.58, uIsHub);
+    float rotAng = ang + uTime * (uIsHub > 0.5 ? 0.28 : -0.22) + uPhase;
+    float segWave = smoothstep(0.18, 0.42, sin(rotAng * 12.0));
+    float midArc = (1.0 - smoothstep(0.006, 0.020, abs(r - midR))) * (0.28 + 0.72 * segWave);
+    float midHalo = exp(-pow((r - midR) / 0.045, 2.0)) * 0.16;
+
+    // 4. 4 枚精巧十字对准短线（指向着陆点中心）
+    float crossMask = max(
+      1.0 - smoothstep(0.006, 0.018, abs(p.x)),
+      1.0 - smoothstep(0.006, 0.018, abs(p.y))
+    );
+    float crossBand = smoothstep(innerR + 0.06, innerR + 0.09, r) * (1.0 - smoothstep(midR - 0.06, midR - 0.03, r));
+    float crossTicks = crossMask * crossBand * 0.58;
+
+    // 5. 柔和外扩雷达呼吸波纹（无硬边）
+    float pulseT = fract(uTime * 0.34 + uPhase);
+    float pulseR = mix(innerR, 0.94, pulseT);
+    float pulseRing = exp(-pow((r - pulseR) / 0.036, 2.0)) * (1.0 - pulseT) * smoothstep(0.0, 0.12, pulseT) * 0.58;
+
+    // 外缘羽化消隐
+    float outerFade = 1.0 - smoothstep(0.84, 1.0, r);
+
+    float intensity = (
+      coreGlow
+      + centerDot * 0.92
+      + padFill
+      + innerLine * 0.95
+      + innerHalo
+      + midArc * 0.78
+      + midHalo
+      + crossTicks
+      + pulseRing
+    ) * outerFade;
+
+    vec3 col = mix(uPrimaryColor, uAccentColor, clamp(centerDot * 0.85 + innerLine * 0.55 + pulseRing * 0.4, 0.0, 1.0));
+    float alpha = clamp(intensity * 0.88, 0.0, 0.92);
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+const VERTIPORT_BEACON_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const VERTIPORT_BEACON_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uPhase;
+  uniform vec3 uColor;
+  varying vec2 vUv;
+
+  void main() {
+    // 底部明亮、向上柔和羽化消隐的轻量光锥
+    float vertFade = pow(1.0 - vUv.y, 2.5);
+    float shimmer = 0.78 + 0.22 * sin(vUv.y * 10.0 - uTime * 2.4 + uPhase * 6.2831);
+    float alpha = vertFade * shimmer * 0.26;
+    if (alpha < 0.006) discard;
+    gl_FragColor = vec4(uColor, alpha);
+  }
+`;
+
+function buildTerrainConformingPadGeometry(cx, cz, size, groundAt, segments = 12) {
+  const geo = new THREE.PlaneGeometry(size, size, segments, segments);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vz = pos.getZ(i);
+    pos.setY(i, groundAt(cx + vx, cz + vz) + 0.9);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export function createNetwork(scene, vertiports, groundAt) {
   const group = new THREE.Group();
   scene.add(group);
   const routeGroup = new THREE.Group();
   group.add(routeGroup);
 
-  // ---- 起降点标记 ----
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: 0x0f7ba6,
-    transparent: true,
-    opacity: 0.75,
-    depthWrite: false,
-  });
-  const beamMat = new THREE.MeshBasicMaterial({
-    color: 0x2fa8cf,
-    transparent: true,
-    opacity: 0.16,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  const sharedTime = { value: 0 };
 
-  for (const v of vertiports) {
+  // ---- 起降点全息地面航标（贴地曲面网格 + 雷达呼吸波纹 + 柔和光锥） ----
+  const regularBeaconGeo = new THREE.CylinderGeometry(0.18, 2.2, 42, 20, 1, true);
+  regularBeaconGeo.translate(0, 21, 0);
+  const hubBeaconGeo = new THREE.CylinderGeometry(0.24, 2.8, 54, 24, 1, true);
+  hubBeaconGeo.translate(0, 27, 0);
+
+  vertiports.forEach((v, idx) => {
+    const isHub = v.id === 'P04';
+    const phase = (idx * 0.27) % 1;
+    const padSize = isHub ? 88 : 70;
+    const primaryHex = isHub ? 0x26c6ff : 0x1cb5e8;
+    const accentHex = isHub ? 0xffd27a : 0x9cf3ff;
+
+    const padGeo = buildTerrainConformingPadGeometry(v.x, v.z, padSize, groundAt, 12);
+    const padMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: sharedTime,
+        uPhase: { value: phase },
+        uPrimaryColor: { value: new THREE.Color(primaryHex) },
+        uAccentColor: { value: new THREE.Color(accentHex) },
+        uIsHub: { value: isHub ? 1.0 : 0.0 },
+      },
+      vertexShader: VERTIPORT_PAD_VERT,
+      fragmentShader: VERTIPORT_PAD_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const padMesh = new THREE.Mesh(padGeo, padMat);
+    padMesh.position.set(v.x, 0, v.z);
+    padMesh.renderOrder = 3;
+    group.add(padMesh);
+
     const gy = groundAt(v.x, v.z);
-
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(38, 1.4, 4, 48), ringMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(v.x, gy + 2, v.z);
-    group.add(ring);
-
-    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(20, 0.9, 4, 40), ringMat);
-    ring2.rotation.x = -Math.PI / 2;
-    ring2.position.set(v.x, gy + 3, v.z);
-    group.add(ring2);
-
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 150, 6, 1, true), beamMat);
-    beam.position.set(v.x, gy + 75, v.z);
-    group.add(beam);
-  }
+    const beaconMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: sharedTime,
+        uPhase: { value: phase },
+        uColor: { value: new THREE.Color(isHub ? 0xffe09a : 0x62e2ff) },
+      },
+      vertexShader: VERTIPORT_BEACON_VERT,
+      fragmentShader: VERTIPORT_BEACON_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const beacon = new THREE.Mesh(isHub ? hubBeaconGeo : regularBeaconGeo, beaconMat);
+    beacon.position.set(v.x, gy + 0.9, v.z);
+    beacon.renderOrder = 4;
+    group.add(beacon);
+  });
 
   // ---- 航线网络：P04 场镇为枢纽的骨干网 + 局部短连 ----
   const edges = [];
@@ -107,7 +246,6 @@ export function createNetwork(scene, vertiports, groundAt) {
     if (near) addEdge(i, near.j);
   });
 
-  const sharedTime = { value: 0 };
   const sharedBackboneMat = createBackboneMaterial(sharedTime, { wavePeriod: 280, waveSpeed: 46 });
   const routes = [];
 
