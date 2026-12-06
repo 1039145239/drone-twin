@@ -380,10 +380,12 @@ async function init(currentUser) {
 
   // 村名与起降点标签（紧贴真实地面点 + 针脚下锚点，消除高空视差斜偏）
   try {
+    const villageCoords = [];
     for (const v of villages) {
       if (v.lon == null || v.lat == null) continue;
       const p = terrain.project(Number(v.lon), Number(v.lat));
       const gy = terrain.sampleHeight(p.x, p.z);
+      villageCoords.push({ x: p.x, z: p.z });
       labels.add(v.name, new THREE.Vector3(p.x, gy + 4, p.z), {
         cls: v.level === 'landmark' ? 'label-landmark' : 'label-village',
         maxDist: 15000,
@@ -401,9 +403,10 @@ async function init(currentUser) {
     };
     for (const v of daily) {
       const gy = terrain.sampleHeight(v.x, v.z);
-      if (extraPortLandmarks[v.id]) {
+      const hasNearbyVillage = villageCoords.some((vc) => Math.hypot(vc.x - v.x, vc.z - v.z) < 120);
+      if (extraPortLandmarks[v.id] && !hasNearbyVillage) {
         labels.add(extraPortLandmarks[v.id], new THREE.Vector3(v.x, gy + 4, v.z), {
-          cls: 'label-landmark',
+          cls: 'label-village',
           maxDist: 15000,
           anchor: '-100%',
           onClick: () => cam.flyToPoint(v.x, gy + 15, v.z, 260),
