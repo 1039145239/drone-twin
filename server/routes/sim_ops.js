@@ -198,8 +198,9 @@ function createSimOpsRoutes({ getStreamStats }) {
     // 仿真倍速切换：{ scale: 1 | 2 | 3 }
     '/api/sim/speed': async (body) => sim.setTimeScale(body?.scale),
 
-    // 地面指令：return 返航 / land 原地降落
-    '/api/drone/cmd': async ({ droneId, cmd, source }) => sim.droneCommand(droneId, cmd, { source: source || 'B' }),
+    // 地面指令：return 返航 / land 原地降落 / reroute 切换至指定航线站点
+    '/api/drone/cmd': async ({ droneId, cmd, source, toPort }) =>
+      sim.droneCommand(droneId, cmd, { source: source || 'B', toPort }),
 
     '/api/b/confirm': async ({ orderId, actor, taskId }) => sim.confirmByB(orderId, actor || 'B', taskId),
 

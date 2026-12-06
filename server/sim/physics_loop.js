@@ -29,6 +29,7 @@ const {
   haversine,
   bearing,
   pointInActiveNoFly,
+  planSafePath,
   smoothstep01,
   slewAngleDeg,
   clearManualNfzState,
@@ -976,18 +977,64 @@ async function droneCommand(droneId, cmd, opts = {}) {
   }
 
   if (cmd === 'reroute') {
-    const ports = [...state.ports.values()].filter((p) => p.role !== 'standby' && p.id !== d.toId);
-    const target = ports[Math.floor(Math.random() * ports.length)];
-    if (!target) throw new AppError('无可切换航线', 409);
-    d.from = { lon: d.lon, lat: d.lat };
-    d.to = { lon: target.lon, lat: target.lat };
+    const requestedId = typeof opts?.toPort === 'string' ? opts.toPort.trim() : '';
+    let target = null;
+    if (requestedId) {
+      target = state.ports.get(requestedId) || null;
+      if (!target || target.role === 'standby') {
+        throw new AppError(`目标航线站点不可用: ${requestedId}`, 400);
+      }
+      const distToTarget = haversine(d.lat, d.lon, target.lat, target.lon);
+      if (distToTarget < 15 && d.alt <= 2 && d.phase === 'idle') {
+        return { ok: true, phase: d.phase, toPort: target.id, toName: target.name, note: `已在 ${target.id} · ${target.name}` };
+      }
+      const plan = planSafePath({ lon: d.lon, lat: d.lat }, target, { allowStartInside: true });
+      if (plan.blocked) {
+        throw new AppError(`目标站点位于禁飞区(${plan.zone?.name || '禁飞空域'})`, 409);
+      }
+      if (!plan.ok) {
+        throw new AppError('当前禁飞区阻断，无可行绕飞航线', 409);
+      }
+    } else {
+      const ports = [...state.ports.values()].filter((p) => p.role !== 'standby' && p.id !== d.toId);
+      const reachable = ports.filter((p) => {
+        const plan = planSafePath({ lon: d.lon, lat: d.lat }, p, { allowStartInside: true });
+        return plan.ok && !plan.blocked;
+      });
+      const pool = reachable.length ? reachable : ports;
+      target = pool[Math.floor(Math.random() * pool.length)] || null;
+      if (!target) throw new AppError('无可切换航线', 409);
+    }
+    const nearPort = findNearestPort(d.lat, d.lon);
+    const fromPortId = nearPort?.id || d.fromId || d.home?.id || null;
+    d.fromId = fromPortId;
     d.toId = target.id;
-    d.legM = haversine(d.from.lat, d.from.lon, d.to.lat, d.to.lon);
-    d.prog = 0;
-    d.heading = bearing(d.from.lat, d.from.lon, d.to.lat, d.to.lon);
-    if (d.phase !== 'manual') d.phase = 'returning';
-    logEvent('reroute', 1, d.id, { cmd: 'switch_route', to: target.id });
-    return { ok: true, phase: d.phase, note: '航线已切换到 ' + target.id };
+    d.parkPort = target;
+    d.landedAway = false;
+    d.paused = false;
+    setupLeg(d, { lon: d.lon, lat: d.lat }, target, 22, { allowStartInside: true });
+    const nextWp = d.waypoints?.[1] || target;
+    d.heading = bearing(d.lat, d.lon, nextWp.lat, nextWp.lon);
+    if (d.phase !== 'manual') {
+      d.phase = 'returning';
+      d.stage = 'returning';
+    }
+    logEvent('reroute', 1, d.id, {
+      cmd: 'switch_route',
+      from: fromPortId,
+      to: target.id,
+      toName: target.name,
+      detour: Boolean(d.detourActive),
+    });
+    return {
+      ok: true,
+      phase: d.phase,
+      toPort: target.id,
+      toName: target.name,
+      legM: Math.round(d.legM || 0),
+      detourActive: Boolean(d.detourActive),
+      note: `航线已切换至 ${target.id} · ${target.name}`,
+    };
   }
 
   throw new AppError('未知指令: ' + cmd, 400);

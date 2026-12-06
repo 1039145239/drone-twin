@@ -111,7 +111,10 @@ const postSchemas = {
   }),
   '/api/sim/speed': z.object({ scale: number.pipe(z.union([z.literal(1), z.literal(2), z.literal(3)])) }),
   '/api/drone/cmd': z.object({
-    ...droneId, cmd: z.enum(['return', 'land', 'pause', 'resume', 'estop', 'reset', 'reroute']), source: optionalText,
+    ...droneId,
+    cmd: z.enum(['return', 'land', 'pause', 'resume', 'estop', 'reset', 'reroute']),
+    source: optionalText,
+    toPort: optionalText,
   }),
   '/api/b/confirm': z.object({ ...orderId, actor: optionalText, taskId: text.nullish() }),
   '/api/demo/fault': z.object({ droneId: text.nullish() }),

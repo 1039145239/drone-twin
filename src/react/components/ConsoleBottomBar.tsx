@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
-import type { DroneSnapshot } from '../../types/twin';
+import type { DroneSnapshot, PortItem } from '../../types/twin';
 
 const KIND_STATUS: Record<string, string> = {
   idle: '待机可接单',
@@ -30,6 +30,17 @@ const B_COMMANDS: CmdDef[] = [
   { label: '故障复位', cmd: 'reset', kind: 'warn', group: 'route' },
   { label: '紧急停止', cmd: 'estop', kind: 'danger', group: 'emergency' },
 ];
+
+function distMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 function CmdIcon({ cmd }: { cmd: string }) {
   const props = {
@@ -161,10 +172,18 @@ function statusTone(d: DroneSnapshot): 'ok' | 'info' | 'warn' | 'bad' {
 export function ConsoleBottomBar({ slotEl }: { slotEl: HTMLElement | null }) {
   const role = useTwinSelector((s) => s.role);
   const snap = useTwinSelector((s) => s.snapshot);
+  const ports = useTwinSelector((s) => s.ports);
   const ordersLen = useTwinSelector((s) => s.orders.length);
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
   const bManualDroneId = useTwinSelector((s) => s.bManualDroneId);
+
   const [flashingCmd, setFlashingCmd] = useState<string | null>(null);
+  const [routePickerOpen, setRoutePickerOpen] = useState(false);
+  const [reroutingPortId, setReroutingPortId] = useState<string | null>(null);
+  const [dockFeedback, setDockFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const dockShellRef = useRef<HTMLDivElement | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
 
   const bTargetId = role === 'B' ? (selectedDroneId || bManualDroneId) : null;
   const activeBDrone = bTargetId ? (snap?.drones || []).find((d) => d.id === bTargetId) || null : null;
@@ -179,6 +198,39 @@ export function ConsoleBottomBar({ slotEl }: { slotEl: HTMLElement | null }) {
     };
   }, [slotEl, hideBottomInB]);
 
+  useEffect(() => {
+    setRoutePickerOpen(false);
+    setReroutingPortId(null);
+  }, [bTargetId, role]);
+
+  useEffect(() => {
+    if (!routePickerOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (dockShellRef.current && !dockShellRef.current.contains(e.target as Node)) {
+        setRoutePickerOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRoutePickerOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [routePickerOpen]);
+
+  useEffect(() => () => {
+    if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
+  }, []);
+
+  function showFeedback(ok: boolean, text: string) {
+    if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
+    setDockFeedback({ ok, text });
+    feedbackTimerRef.current = window.setTimeout(() => setDockFeedback(null), 3200);
+  }
+
   if (!slotEl || (role !== 'C' && role !== 'B')) return null;
 
   if (role === 'B') {
@@ -190,20 +242,62 @@ export function ConsoleBottomBar({ slotEl }: { slotEl: HTMLElement | null }) {
     const battery = Math.round(Number(active.battery ?? 0));
     const altM = Number(active.alt ?? 0).toFixed(0);
     const modelShort = (active.model || 'T100S').replace(/^DJI\s+/i, '');
+    const cruiseMps = Math.max(4, Number(snap?.cruiseMps || 14));
 
-    async function runCmd(cmd: string) {
+    const routeOptions: Array<PortItem & { distM: number; etaMin: number; isCurrentTarget: boolean; isHere: boolean; isHome: boolean }> =
+      ports
+        .filter((p) => p.role !== 'standby')
+        .map((p) => {
+          const pLat = Number(p.lat);
+          const pLon = Number(p.lon);
+          const aLat = Number(active.lat);
+          const aLon = Number(active.lon);
+          const hasCoords = Number.isFinite(pLat) && Number.isFinite(pLon) && Number.isFinite(aLat) && Number.isFinite(aLon);
+          const distM = hasCoords ? distMeters(aLat, aLon, pLat, pLon) : 0;
+          const etaMin = Math.max(0.2, distM / cruiseMps / 60);
+          return {
+            ...p,
+            distM,
+            etaMin,
+            isCurrentTarget: Boolean(active.toId && active.toId === p.id),
+            isHere: hasCoords && distM < 30 && Number(active.alt || 0) <= 2 && active.status === 'idle',
+            isHome: Boolean(active.homeName && p.name === active.homeName),
+          };
+        })
+        .sort((a, b) => a.distM - b.distM);
+
+    const originLabel = active.locationName || active.fromId || active.homeName || '当前位置';
+
+    async function runCmd(cmd: string, extra?: { toPort?: string }) {
+      if (cmd === 'reroute' && !extra?.toPort) {
+        setRoutePickerOpen((open) => !open);
+        return;
+      }
       setFlashingCmd(cmd);
+      if (extra?.toPort) setReroutingPortId(extra.toPort);
       try {
-        await fetch('/api/drone/cmd', {
+        const res = await fetch('/api/drone/cmd', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ droneId: active.id, cmd, source: 'B' }),
+          body: JSON.stringify({ droneId: active.id, cmd, source: 'B', ...(extra || {}) }),
         });
+        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; note?: string };
+        if (!res.ok || data.error) {
+          showFeedback(false, data.error || '指令执行失败');
+        } else {
+          if (extra?.toPort) {
+            setRoutePickerOpen(false);
+            showFeedback(true, data.note || `航线已切换至 ${extra.toPort}`);
+          } else if (data.note) {
+            showFeedback(true, data.note);
+          }
+        }
         const snapRes = await fetch('/api/snapshot', { cache: 'no-store' });
         if (snapRes.ok) twinStore.setSnapshot(await snapRes.json());
       } catch {
-        /* ignore */
+        showFeedback(false, '指令请求失败，请检查网络连接');
       } finally {
+        setReroutingPortId(null);
         window.setTimeout(() => setFlashingCmd((cur) => (cur === cmd ? null : cur)), 240);
       }
     }
@@ -221,11 +315,13 @@ export function ConsoleBottomBar({ slotEl }: { slotEl: HTMLElement | null }) {
             : item.kind === 'warn' && isFault
               ? ' is-warn'
               : '';
+      const activeCls = item.cmd === 'reroute' && routePickerOpen ? ' is-active' : '';
       return (
         <button
           key={item.cmd}
           type="button"
-          className={`b-dock-btn${kindCls}${flashingCmd === item.cmd ? ' flash' : ''}`}
+          className={`b-dock-btn${kindCls}${activeCls}${flashingCmd === item.cmd ? ' flash' : ''}`}
+          aria-expanded={item.cmd === 'reroute' ? routePickerOpen : undefined}
           onClick={() => void runCmd(item.cmd)}
         >
           <span className="b-dock-icon">
@@ -237,53 +333,121 @@ export function ConsoleBottomBar({ slotEl }: { slotEl: HTMLElement | null }) {
     };
 
     return createPortal(
-      <div className="b-ctrl-dock" role="toolbar" aria-label={`${active.id} 飞行控制面板`}>
-        <div className="b-dock-unit">
-          <div className="b-dock-unit-top">
-            <span className={`b-dock-dot tone-${tone}`} />
-            <b className="b-dock-id">{active.id}</b>
-            <span className="b-dock-model">{modelShort}</span>
-            <span className={`b-dock-status tone-${tone}`}>
-              {KIND_STATUS[active.status] || active.status}
-            </span>
+      <div className="b-dock-shell" ref={dockShellRef}>
+        {dockFeedback && (
+          <div className={`b-dock-toast${dockFeedback.ok ? '' : ' bad'}`} role="status">
+            {dockFeedback.text}
           </div>
-          <div className="b-dock-unit-sub">
-            <span className={battery < 30 ? 'warn' : ''}>电量 <b>{battery}%</b></span>
-            <i className="b-dock-meta-dot" />
-            <span>高度 <b>{altM}m</b></span>
+        )}
+
+        {routePickerOpen && (
+          <div className="b-route-popover" role="dialog" aria-label={`为 ${active.id} 选择目标航线`}>
+            <div className="b-route-pop-head">
+              <div>
+                <b>选择切换航线 · {active.id}</b>
+                <span>
+                  起点 {originLabel}
+                  {active.toId ? ` · 当前目标 ${active.toId}` : ' · 请选择目标站点'}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="b-dock-close"
+                aria-label="关闭航线选择"
+                onClick={() => setRoutePickerOpen(false)}
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                  <path d="M18 6L6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            {routeOptions.length === 0 ? (
+              <div className="muted small" style={{ padding: '8px 2px' }}>暂无可切换的航线站点</div>
+            ) : (
+              <div className="b-route-grid">
+                {routeOptions.map((p) => {
+                  const disabled = Boolean(reroutingPortId) || p.isCurrentTarget || p.isHere;
+                  const distTxt = p.distM >= 1000 ? `${(p.distM / 1000).toFixed(2)} km` : `${Math.round(p.distM)} m`;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`b-route-item${p.isCurrentTarget ? ' is-current' : ''}${p.isHere ? ' is-here' : ''}`}
+                      disabled={disabled}
+                      onClick={() => void runCmd('reroute', { toPort: p.id })}
+                    >
+                      <div className="b-route-item-top">
+                        <span className="b-route-code">{p.id}</span>
+                        <b className="b-route-name">{p.name}</b>
+                        {p.isCurrentTarget ? (
+                          <em className="b-route-tag current">当前目标</em>
+                        ) : p.isHere ? (
+                          <em className="b-route-tag here">当前所在</em>
+                        ) : p.isHome ? (
+                          <em className="b-route-tag home">常驻机巢</em>
+                        ) : null}
+                      </div>
+                      <div className="b-route-item-sub">
+                        <span>{reroutingPortId === p.id ? '正在规划并切换…' : `航程 ${distTxt}`}</span>
+                        <span>{p.isHere ? '已到位' : `约 ${p.etaMin.toFixed(1)} min`}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
+        )}
+
+        <div className="b-ctrl-dock" role="toolbar" aria-label={`${active.id} 飞行控制面板`}>
+          <div className="b-dock-unit">
+            <div className="b-dock-unit-top">
+              <span className={`b-dock-dot tone-${tone}`} />
+              <b className="b-dock-id">{active.id}</b>
+              <span className="b-dock-model">{modelShort}</span>
+              <span className={`b-dock-status tone-${tone}`}>
+                {KIND_STATUS[active.status] || active.status}
+              </span>
+            </div>
+            <div className="b-dock-unit-sub">
+              <span className={battery < 30 ? 'warn' : ''}>电量 <b>{battery}%</b></span>
+              <i className="b-dock-meta-dot" />
+              <span>高度 <b>{altM}m</b></span>
+            </div>
+          </div>
+
+          <div className="b-dock-sep" aria-hidden="true" />
+
+          <div className="b-dock-group" role="group" aria-label="基础飞控">
+            {flightCmds.map(renderBtn)}
+          </div>
+
+          <div className="b-dock-sep" aria-hidden="true" />
+
+          <div className="b-dock-group" role="group" aria-label="航线与维护">
+            {routeCmds.map(renderBtn)}
+          </div>
+
+          <div className="b-dock-sep" aria-hidden="true" />
+
+          <div className="b-dock-group" role="group" aria-label="紧急控制">
+            {emergencyCmds.map(renderBtn)}
+          </div>
+
+          <button
+            type="button"
+            className="b-dock-close"
+            disabled={isManualLocked}
+            title={isManualLocked ? '手动驾驶中，请先交还控制权' : '取消选中并隐藏控制面板'}
+            aria-label="取消选中并隐藏控制面板"
+            onClick={() => twinStore.pickDrone(null)}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+              <path d="M18 6L6 18M6 6l12 12" />
+            </svg>
+          </button>
         </div>
-
-        <div className="b-dock-sep" aria-hidden="true" />
-
-        <div className="b-dock-group" role="group" aria-label="基础飞控">
-          {flightCmds.map(renderBtn)}
-        </div>
-
-        <div className="b-dock-sep" aria-hidden="true" />
-
-        <div className="b-dock-group" role="group" aria-label="航线与维护">
-          {routeCmds.map(renderBtn)}
-        </div>
-
-        <div className="b-dock-sep" aria-hidden="true" />
-
-        <div className="b-dock-group" role="group" aria-label="紧急控制">
-          {emergencyCmds.map(renderBtn)}
-        </div>
-
-        <button
-          type="button"
-          className="b-dock-close"
-          disabled={isManualLocked}
-          title={isManualLocked ? '手动驾驶中，请先交还控制权' : '取消选中并隐藏控制面板'}
-          aria-label="取消选中并隐藏控制面板"
-          onClick={() => twinStore.pickDrone(null)}
-        >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-            <path d="M18 6L6 18M6 6l12 12" />
-          </svg>
-        </button>
       </div>,
       slotEl
     );
