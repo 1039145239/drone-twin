@@ -3,12 +3,14 @@
  *  - 密集采样沿线及左右 ±10m 侧向地形高程，确保翻越山脊时不穿模；
  *  - 使用平滑正弦拱形叠加多轮双向高程滤波，消除局部地形折线，形成连续顺滑的飞行弧线。
  */
-export function buildClearanceProfile(x0, z0, x1, z1, steps, groundAt, cruiseAlt = 95) {
+export function buildClearanceProfile(x0, z0, x1, z1, steps, groundAt, cruiseAlt = 95, startAlt = 26) {
   const dx = x1 - x0;
   const dz = z1 - z0;
   const len = Math.hypot(dx, dz) || 1;
   const nx = -dz / len;
   const nz = dx / len;
+  const alt0 = Math.max(26, Number.isFinite(startAlt) ? startAlt : 26);
+  const alt1 = 26;
 
   const xs = new Float64Array(steps + 1);
   const zs = new Float64Array(steps + 1);
@@ -27,10 +29,12 @@ export function buildClearanceProfile(x0, z0, x1, z1, steps, groundAt, cruiseAlt
       groundAt(x + nx * 10, z + nz * 10),
       groundAt(x - nx * 10, z - nz * 10)
     );
-    // 平滑拱形曲线：两端柔和衔接起降点，中段饱满圆滑抬升
+    // 平滑拱形曲线：空中切航线时从当前高度 alt0 无缝衔接，终点柔和降至起降高度
+    const baseAlt = alt0 + (alt1 - alt0) * t;
     const s = Math.sin(Math.PI * t);
     const arch = Math.pow(s, 0.72);
-    const y = g + 26 + Math.max(24, cruiseAlt - 26) * arch;
+    const peakLift = Math.max(0, Math.max(cruiseAlt, alt0) - baseAlt);
+    const y = g + baseAlt + peakLift * arch;
     ys[i] = y;
     minY[i] = y;
   }

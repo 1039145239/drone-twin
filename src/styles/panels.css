@@ -921,6 +921,7 @@
   }
 
   .b-route-popover {
+    position: relative;
     width: min(560px, 100%);
     margin-bottom: 10px;
     padding: 12px 14px;
@@ -935,6 +936,14 @@
     -webkit-backdrop-filter: blur(18px);
     pointer-events: auto;
     animation: bDockEnter 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .b-route-popover::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -12px;
+    height: 12px;
   }
 
   .b-route-pop-head {

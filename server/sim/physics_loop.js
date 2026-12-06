@@ -389,14 +389,32 @@ function step(d, dt) {
       const distRem = Math.max(0, (1 - d.prog) * legM);
       const accelDist = Math.min(legM * 0.25, 110);
       const brakeDist = Math.min(legM * 0.28, 130);
-      const fAcc = distDone < accelDist ? 0.24 + 0.76 * smoothstep01(distDone / Math.max(1, accelDist)) : 1;
+      if (d.midAirReroute && distDone >= accelDist) d.midAirReroute = false;
+      const fAcc = d.midAirReroute
+        ? 1
+        : distDone < accelDist
+          ? 0.24 + 0.76 * smoothstep01(distDone / Math.max(1, accelDist))
+          : 1;
       const fBrk = distRem < brakeDist ? 0.16 + 0.84 * smoothstep01(distRem / Math.max(1, brakeDist)) : 1;
-      const targetSimSpeed = CRUISE_MPS * Math.min(fAcc, fBrk);
+      const ptPreview = legPoint(d, d.prog);
+      const lookProgPreview = Math.min(1, d.prog + Math.min(0.035, 22 / legM));
+      const lookPtPreview = legPoint(d, lookProgPreview);
+      let fTurn = 1;
+      if (d.midAirReroute && lookProgPreview > d.prog + 1e-5) {
+        const tgtBrg0 = bearing(ptPreview.lat, ptPreview.lon, lookPtPreview.lat, lookPtPreview.lon);
+        const errDeg = Math.abs((((tgtBrg0 - (d.heading || 0)) + 540) % 360) - 180);
+        // 空中大角度改航时平滑减速压弯，避免猛刹后仰或横滑抖动
+        fTurn = 0.42 + 0.58 * Math.max(0, Math.cos((errDeg * Math.PI) / 180));
+      }
+      const targetSimSpeed = CRUISE_MPS * Math.min(fAcc, fBrk) * fTurn;
       const prevSimSpeed = d.simSpeedCur || 0;
-      const curSimSpeed = prevSimSpeed + (targetSimSpeed - prevSimSpeed) * Math.min(1, scaled * 6.5);
+      const speedRate = d.midAirReroute ? 3.2 : 6.5;
+      const curSimSpeed = prevSimSpeed + (targetSimSpeed - prevSimSpeed) * Math.min(1, scaled * speedRate);
       d.simSpeedCur = curSimSpeed;
       d.speedCur = curSimSpeed * ts;
-      d.accelNorm = Math.max(-1, Math.min(1, ((targetSimSpeed - prevSimSpeed) / CRUISE_MPS) * 2.4 + (fBrk < 0.96 ? -(1 - fBrk) * 0.9 : fAcc < 0.96 ? (1 - fAcc) * 0.65 : 0)));
+      const rawAccel = ((targetSimSpeed - prevSimSpeed) / CRUISE_MPS) * (d.midAirReroute ? 1.1 : 2.4)
+        + (fBrk < 0.96 ? -(1 - fBrk) * 0.9 : fAcc < 0.96 ? (1 - fAcc) * 0.65 : 0);
+      d.accelNorm = Math.max(-1, Math.min(1, rawAccel));
       d.bankNorm = 0;
 
       const stepM = curSimSpeed * scaled;
@@ -409,7 +427,8 @@ function step(d, dt) {
       const lookPt = legPoint(d, lookProg);
       if (lookProg > d.prog + 1e-5) {
         const tgtBrg = bearing(pt.lat, pt.lon, lookPt.lat, lookPt.lon);
-        d.heading = slewAngleDeg(d.heading, tgtBrg, 220 * scaled);
+        const turnRate = d.midAirReroute ? 150 : 220;
+        d.heading = slewAngleDeg(d.heading, tgtBrg, turnRate * scaled);
       }
       const { lat, lon } = d;
       d.lon = pt.lon;
@@ -1007,14 +1026,18 @@ async function droneCommand(droneId, cmd, opts = {}) {
     }
     const nearPort = findNearestPort(d.lat, d.lon);
     const fromPortId = nearPort?.id || d.fromId || d.home?.id || null;
+    const wasAirborne = d.alt > 4 && (d.phase === 'enroute' || d.phase === 'returning' || d.phase === 'hovering' || d.phase === 'takeoff');
     d.fromId = fromPortId;
     d.toId = target.id;
     d.parkPort = target;
     d.landedAway = false;
     d.paused = false;
-    setupLeg(d, { lon: d.lon, lat: d.lat }, target, 22, { allowStartInside: true });
+    d.midAirReroute = wasAirborne;
+    setupLeg(d, { lon: d.lon, lat: d.lat }, target, 22, { allowStartInside: true, preserveAlt: wasAirborne });
     const nextWp = d.waypoints?.[1] || target;
-    d.heading = bearing(d.lat, d.lon, nextWp.lat, nextWp.lon);
+    if (!wasAirborne) {
+      d.heading = bearing(d.lat, d.lon, nextWp.lat, nextWp.lon);
+    }
     if (d.phase !== 'manual') {
       d.phase = 'returning';
       d.stage = 'returning';

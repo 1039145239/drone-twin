@@ -571,8 +571,9 @@ export function createFleet(scene, max = 64) {
       const moving = b.status === 'enroute' || b.status === 'returning';
       const isManual = b.status === 'manual';
       const hasLeg = (moving || b.status === 'loading' || b.status === 'takeoff' || b.status === 'awaiting_b') && b.legFrom && b.legTo;
-      // 巡航、返航与 B 岗人工接管且同阶段时均启用有界速度矢量外推，消除帧间顿挫
-      const canExtrap = (moving || isManual) && a.status === b.status;
+      const sameLeg = a.toId === b.toId && a.fromId === b.fromId;
+      // 巡航、返航与 B 岗人工接管且同阶段同航段时才启用有界速度矢量外推，切航线瞬间绝不越界外推抖动
+      const canExtrap = (moving || isManual) && a.status === b.status && sameLeg;
       const t = canExtrap ? Math.max(0, rawT) : Math.max(0, Math.min(1, rawT));
 
       const lon = lerp(a.lon, b.lon, t);
@@ -604,8 +605,9 @@ export function createFleet(scene, max = 64) {
         if (st.legKey !== key || !st.legProf) {
           const sPt = project(b.legFrom[0], b.legFrom[1]);
           const ePt = project(b.legTo[0], b.legTo[1]);
+          const startClearAlt = st.sy !== null && alt > 4 ? Math.max(alt, st.sy - ground) : Math.max(26, alt);
           st.legKey = key;
-          st.legProf = buildClearanceProfile(sPt.x, sPt.z, ePt.x, ePt.z, LEG_SEGS, groundAt, Math.max(alt, 98));
+          st.legProf = buildClearanceProfile(sPt.x, sPt.z, ePt.x, ePt.z, LEG_SEGS, groundAt, Math.max(alt, 98), startClearAlt);
         }
         const prof = st.legProf;
         const dxL = prof.xs[LEG_SEGS] - prof.xs[0];
@@ -671,14 +673,15 @@ export function createFleet(scene, max = 64) {
         targetPitch = 0.02 + swayPitch;
       }
 
-      const omegaYaw = dH / Math.max(dt, 0.016);
+      const rawYawRate = dH / Math.max(dt, 0.016);
+      const omegaYaw = THREE.MathUtils.clamp(rawYawRate, -1.8, 1.8);
       const targetRoll = isManual
         ? THREE.MathUtils.clamp(-0.24 * bankNorm - omegaYaw * 0.22 + swayRoll, -0.42, 0.42)
         : moving
-        ? THREE.MathUtils.clamp(-omegaYaw * 0.28 + swayRoll, -0.42, 0.42)
+        ? THREE.MathUtils.clamp(-omegaYaw * 0.22 + swayRoll, -0.34, 0.34)
         : swayRoll;
-      st.pitch += (targetPitch - st.pitch) * Math.min(1, dt * 5.2);
-      st.roll += (targetRoll - st.roll) * Math.min(1, dt * 5.8);
+      st.pitch += (targetPitch - st.pitch) * Math.min(1, dt * 4.8);
+      st.roll += (targetRoll - st.roll) * Math.min(1, dt * 5.0);
 
       attEuler.set(st.pitch, -st.heading, st.roll, 'YXZ');
       qDrone.setFromEuler(attEuler);
@@ -749,7 +752,7 @@ export function createFleet(scene, max = 64) {
         pos: pos.clone(),
         x: pos.x,
         z: pos.z,
-        heading: b.heading ?? 0,
+        heading: ((THREE.MathUtils.radToDeg(st.heading ?? 0) % 360) + 360) % 360,
       });
     }
 

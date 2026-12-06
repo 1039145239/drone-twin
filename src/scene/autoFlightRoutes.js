@@ -28,8 +28,8 @@ function paletteKeyForStatus(status) {
   return 'autoPlanned';
 }
 
-function buildStraightProfilePoints(sPt, ePt, groundAt, cruiseAlt) {
-  const prof = buildClearanceProfile(sPt.x, sPt.z, ePt.x, ePt.z, AUTO_LEG_SEGS, groundAt, Math.max(cruiseAlt, 98));
+function buildStraightProfilePoints(sPt, ePt, groundAt, cruiseAlt, startAlt = 26) {
+  const prof = buildClearanceProfile(sPt.x, sPt.z, ePt.x, ePt.z, AUTO_LEG_SEGS, groundAt, Math.max(cruiseAlt, 98), startAlt);
   const out = [];
   for (let i = 0; i <= prof.steps; i++) {
     out.push({ x: prof.xs[i], y: prof.ys[i], z: prof.zs[i] });
@@ -113,7 +113,7 @@ export function createAutoFlightRoutes(scene, terrain) {
           endGroundY + 26,
           terrain.sampleHeight
         )
-      : buildStraightProfilePoints(startPt, endPt, terrain.sampleHeight, spec.alt);
+      : buildStraightProfilePoints(startPt, endPt, terrain.sampleHeight, spec.alt, spec.isMoving ? Math.max(26, spec.alt) : 26);
 
     // 与后端 pathfinding.js 一致的柔和侧向弧度（无绕飞且距离 > 140m 且弧顶不触禁飞区）
     let lateralArcM = 0;

@@ -89,6 +89,17 @@ describe('Sim Modular Architecture & Facade Compatibility', () => {
       assert.ok(Array.isArray(d.waypoints) && d.waypoints.length >= 2);
       assert.ok(d.legM > 500);
 
+      // 飞行中改航应保持当前高度与航向连续，不瞬跳 180°
+      d.alt = 58;
+      d.heading = 15;
+      d.simSpeedCur = 12;
+      const midRes = await sim.droneCommand('D99', 'reroute', { source: 'B', toPort: 'P04' });
+      assert.equal(midRes.ok, true);
+      assert.equal(d.toId, 'P04');
+      assert.equal(d.midAirReroute, true);
+      assert.equal(d.heading, 15);
+      assert.equal(d.altStart, 58);
+
       await assert.rejects(
         () => sim.droneCommand('D99', 'reroute', { source: 'B', toPort: 'P10' }),
         { statusCode: 400 }

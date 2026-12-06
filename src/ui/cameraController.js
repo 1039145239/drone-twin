@@ -216,10 +216,11 @@ export function createCameraController({
       exitFollow(false);
       return;
     }
+    const sameTarget = followId === id;
     followId = id;
     followMode = mode;
     camTween = null;
-    chaseHeading = null;
+    if (!sameTarget) chaseHeading = null;
     controls.autoRotate = false;
     controls.minDistance = mode === 'fpv' ? 5 : 22;
     controls.maxPolarAngle = mode === 'fpv' ? Math.PI * 0.85 : Math.PI * 0.48;
@@ -279,7 +280,7 @@ export function createCameraController({
             const rawH = Number.isFinite(t.heading) ? t.heading : 0;
             if (chaseHeading === null) chaseHeading = rawH;
             const dAng = ((rawH - chaseHeading + 540) % 360) - 180;
-            chaseHeading = ((chaseHeading + dAng * Math.min(1, 1 - Math.exp(-4.5 * dt))) % 360 + 360) % 360;
+            chaseHeading = ((chaseHeading + dAng * Math.min(1, 1 - Math.exp(-2.8 * dt))) % 360 + 360) % 360;
 
             const rad = THREE.MathUtils.degToRad(chaseHeading + (airborne ? 0 : 32));
             const bx = -Math.sin(rad);

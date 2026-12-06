@@ -211,13 +211,17 @@ export function ConsoleBottomBar({ slotEl }: { slotEl: HTMLElement | null }) {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setRoutePickerOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setRoutePickerOpen(false);
+      }
     };
     document.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [routePickerOpen]);
 
@@ -275,6 +279,7 @@ export function ConsoleBottomBar({ slotEl }: { slotEl: HTMLElement | null }) {
       }
       setFlashingCmd(cmd);
       if (extra?.toPort) setReroutingPortId(extra.toPort);
+      const prevCamMode = twinStore.getState().bCamMode;
       try {
         const res = await fetch('/api/drone/cmd', {
           method: 'POST',
@@ -288,6 +293,10 @@ export function ConsoleBottomBar({ slotEl }: { slotEl: HTMLElement | null }) {
           if (extra?.toPort) {
             setRoutePickerOpen(false);
             showFeedback(true, data.note || `航线已切换至 ${extra.toPort}`);
+            // 飞行中切换航线后保持/恢复第三人称或 FPV 自动追踪，防止切航线操作意外丢失镜头跟随
+            const followMode = prevCamMode || 'chase';
+            twinStore.setBCamMode(followMode);
+            window.dispatchEvent(new CustomEvent('twin:follow', { detail: { id: active.id, mode: followMode } }));
           } else if (data.note) {
             showFeedback(true, data.note);
           }
@@ -341,7 +350,13 @@ export function ConsoleBottomBar({ slotEl }: { slotEl: HTMLElement | null }) {
         )}
 
         {routePickerOpen && (
-          <div className="b-route-popover" role="dialog" aria-label={`为 ${active.id} 选择目标航线`}>
+          <div
+            className="b-route-popover"
+            role="dialog"
+            aria-label={`为 ${active.id} 选择目标航线`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+          >
             <div className="b-route-pop-head">
               <div>
                 <b>选择切换航线 · {active.id}</b>
