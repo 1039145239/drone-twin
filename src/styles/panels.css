@@ -1388,7 +1388,7 @@
       linear-gradient(160deg, #040912 0%, #071220 55%, #040a14 100%);
     z-index: 50;
     overflow: hidden;
-    transition: opacity 0.58s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.58s;
+    transition: opacity 0.72s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.72s;
   }
 
   #loading::before {
@@ -1402,6 +1402,7 @@
     mask-image: radial-gradient(circle at 50% 48%, #000 18%, transparent 74%);
     -webkit-mask-image: radial-gradient(circle at 50% 48%, #000 18%, transparent 74%);
     animation: loadGridDrift 14s linear infinite;
+    transition: transform 0.75s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.65s ease;
     pointer-events: none;
   }
 
@@ -1409,6 +1410,11 @@
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
+  }
+
+  #loading.done::before {
+    transform: scale(1.16);
+    opacity: 0;
   }
 
   .loading-card {
@@ -1426,14 +1432,34 @@
     -webkit-backdrop-filter: blur(18px);
     border: 1px solid rgba(56, 189, 248, 0.28);
     box-shadow: 0 24px 72px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    transition: transform 0.56s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease, filter 0.45s ease;
+    transition: border-color 0.28s ease, box-shadow 0.28s ease;
     animation: loadCardIn 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
+  #loading.ready .loading-card {
+    border-color: rgba(56, 215, 255, 0.65);
+    box-shadow: 0 24px 72px rgba(0, 0, 0, 0.62), 0 0 36px rgba(40, 215, 255, 0.28), inset 0 1px 0 rgba(180, 244, 255, 0.22);
+  }
+
+  #loading.ready .loading-bar {
+    box-shadow: 0 0 18px rgba(40, 215, 255, 0.85);
+  }
+
+  @keyframes loadCardOut {
+    0% {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+      filter: blur(0);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(1.07) translateY(-14px);
+      filter: blur(10px);
+    }
+  }
+
   #loading.done .loading-card {
-    opacity: 0;
-    transform: scale(1.045) translateY(-8px);
-    filter: blur(6px);
+    animation: loadCardOut 0.56s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   }
 
   .loading-crest {
@@ -1634,13 +1660,16 @@
 
   /* 加载完成入场过渡编排 */
   body.scene-preload #scene {
-    opacity: 0.35;
-    transform: scale(1.035);
+    opacity: 0.16;
+    transform: scale(1.06);
+    filter: blur(8px) brightness(0.74);
   }
 
   body.scene-preload .hud .brand,
   body.scene-preload .hud .stats,
   body.scene-preload .hud .hint,
+  body.scene-preload .user-bar,
+  body.scene-preload .fps,
   body.scene-preload .role-tabs,
   body.scene-preload .panel-left,
   body.scene-preload .panel-right,
@@ -1653,45 +1682,47 @@
   }
 
   @keyframes sceneCanvasIn {
-    0% { opacity: 0.35; transform: scale(1.035); }
-    100% { opacity: 1; transform: scale(1); }
+    0% { opacity: 0.16; transform: scale(1.06); filter: blur(8px) brightness(0.74); }
+    100% { opacity: 1; transform: scale(1); filter: blur(0) brightness(1); }
   }
 
   @keyframes sceneDropIn {
-    0% { opacity: 0; transform: translateY(-16px) scale(0.985); }
+    0% { opacity: 0; transform: translateY(-20px) scale(0.975); }
     100% { opacity: 1; transform: translateY(0) scale(1); }
   }
 
   body.scene-entering #scene {
-    animation: sceneCanvasIn 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: sceneCanvasIn 0.96s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   body.scene-entering .hud .brand,
   body.scene-entering .hud .stats,
-  body.scene-entering .hud .hint {
-    animation: sceneDropIn 0.52s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both;
+  body.scene-entering .hud .hint,
+  body.scene-entering .user-bar,
+  body.scene-entering .fps {
+    animation: sceneDropIn 0.64s cubic-bezier(0.22, 1, 0.36, 1) 0.14s both;
   }
 
   body.scene-entering .role-tabs {
-    animation: sceneDropIn 0.52s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both;
+    animation: sceneDropIn 0.66s cubic-bezier(0.22, 1, 0.36, 1) 0.22s both;
   }
 
   body.scene-entering .panel-left {
-    animation: roleSlideLeft 0.54s cubic-bezier(0.22, 1, 0.36, 1) 0.2s both;
+    animation: roleSlideLeft 0.68s cubic-bezier(0.22, 1, 0.36, 1) 0.3s both;
   }
 
   body.scene-entering .panel-right:not(.panel-right-hidden) {
-    animation: roleSlideRight 0.54s cubic-bezier(0.22, 1, 0.36, 1) 0.22s both;
+    animation: roleSlideRight 0.68s cubic-bezier(0.22, 1, 0.36, 1) 0.36s both;
   }
 
-  body.scene-entering .panel-bottom,
+  body.scene-entering .panel-bottom:not(.b-dock-hidden),
   body.scene-entering .quick-dock {
-    animation: roleSlideUp 0.52s cubic-bezier(0.22, 1, 0.36, 1) 0.26s both;
+    animation: roleSlideUp 0.64s cubic-bezier(0.22, 1, 0.36, 1) 0.42s both;
   }
 
   body.scene-entering .board-a,
   body.scene-entering .board-d {
-    animation: roleBoardIn 0.56s cubic-bezier(0.22, 1, 0.36, 1) 0.18s both;
+    animation: roleBoardIn 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.26s both;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1707,6 +1738,8 @@
     body.scene-entering .hud .brand,
     body.scene-entering .hud .stats,
     body.scene-entering .hud .hint,
+    body.scene-entering .user-bar,
+    body.scene-entering .fps,
     body.scene-entering .role-tabs,
     body.scene-entering .panel-left,
     body.scene-entering .panel-right,
@@ -1714,10 +1747,12 @@
     body.scene-entering .quick-dock,
     body.scene-entering .board-a,
     body.scene-entering .board-d { animation: none !important; }
-    body.scene-preload #scene { opacity: 1; transform: none; }
+    body.scene-preload #scene { opacity: 1; transform: none; filter: none; }
     body.scene-preload .hud .brand,
     body.scene-preload .hud .stats,
     body.scene-preload .hud .hint,
+    body.scene-preload .user-bar,
+    body.scene-preload .fps,
     body.scene-preload .role-tabs,
     body.scene-preload .panel-left,
     body.scene-preload .panel-right,

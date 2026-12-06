@@ -252,13 +252,13 @@
       radial-gradient(ellipse at 24% 20%, rgba(40, 215, 255, 0.14), transparent 55%),
       radial-gradient(ellipse at 78% 78%, rgba(56, 189, 248, 0.12), transparent 55%),
       linear-gradient(155deg, #040912 0%, #081526 55%, #040b15 100%);
-    transition: opacity 0.34s ease, visibility 0s linear 0s;
+    transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
   }
   .auth-gate.hidden {
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
-    transition: opacity 0.3s ease, visibility 0s linear 0.32s;
+    transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.42s;
   }
   .auth-card {
     width: min(470px, 94vw);
@@ -269,6 +269,12 @@
     border: 1px solid rgba(56, 189, 248, 0.38);
     box-shadow: 0 28px 72px rgba(0, 0, 0, 0.65), 0 0 36px rgba(40, 215, 255, 0.12);
     color: #eaf6ff;
+    transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.34s ease, filter 0.34s ease;
+  }
+  .auth-gate.hidden .auth-card {
+    opacity: 0;
+    transform: scale(0.96) translateY(-10px);
+    filter: blur(6px);
   }
   .auth-brand h2 { font-size: 20px; font-weight: 700; letter-spacing: 0.08em; margin-bottom: 4px; }
   .auth-brand h2 span { color: #28d7ff; }

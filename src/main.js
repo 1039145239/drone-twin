@@ -472,21 +472,34 @@ async function init(currentUser) {
   const sub = document.querySelector('.brand p');
   if (sub) sub.textContent = 'PENGCHENGBA · 3.65 km² · T100S';
 
-  // 7. 相机（初始稍远再平滑推进至全区总览视角，配合界面入场动画）
+  // 7. 相机（高空总览起位 → 预热首帧 WebGL 着色器 → 平滑俯冲进入彭城坝全景，配合界面阶梯入场）
   const initView = cam.getPanoramaView();
   controls.target.copy(initView.target);
-  camera.position.set(initView.pos.x + 180, initView.pos.y + 280, initView.pos.z + 120);
+  camera.position.set(initView.pos.x + 340, initView.pos.y + 520, initView.pos.z + 280);
   controls.update();
 
   if (loadingBar) loadingBar.style.width = '100%';
   if (loadingPct) loadingPct.textContent = '100%';
   if (loadingText) loadingText.textContent = '场景就绪，正在进入…';
-  document.body.classList.remove('scene-preload');
-  document.body.classList.add('scene-entering');
-  cam.animateCameraTo(initView.pos, initView.target, 760);
-  loading?.classList.add('done');
-  setTimeout(() => document.body.classList.remove('scene-entering'), 900);
-  setTimeout(() => loading?.remove(), 750);
+  loading?.classList.add('ready');
+
+  // 遮罩完全覆盖时先预渲染一帧，避免首次编译着色器卡顿吃掉入场过渡动画
+  renderer.render(scene, camera);
+
+  await new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 180)));
+  });
+
+  requestAnimationFrame(() => {
+    loading?.classList.add('done');
+    cam.animateCameraTo(initView.pos, initView.target, 1380, 'easeOut');
+    setTimeout(() => {
+      document.body.classList.remove('scene-preload');
+      document.body.classList.add('scene-entering');
+    }, 90);
+    setTimeout(() => document.body.classList.remove('scene-entering'), 1600);
+    setTimeout(() => loading?.remove(), 950);
+  });
 }
 
 // 鼠标指哪，显示经纬度（标点用，航天 HUD 胶囊样式）
