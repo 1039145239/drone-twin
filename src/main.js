@@ -489,7 +489,40 @@ async function init(currentUser) {
   setTimeout(() => loading?.remove(), 750);
 }
 
-// 鼠标指哪，显示经纬度（标点用）
+// 鼠标指哪，显示经纬度（标点用，航天 HUD 胶囊样式）
+let coordLonEl = null;
+let coordLatEl = null;
+function ensureCoordReadout() {
+  if (!coordEl) return false;
+  if (coordEl.dataset.mode === 'gps' && coordLonEl && coordLatEl && coordEl.contains(coordLonEl)) {
+    return true;
+  }
+  coordEl.textContent = '';
+  coordEl.dataset.mode = 'gps';
+
+  const dot = document.createElement('span');
+  dot.className = 'coord-dot';
+
+  const lonWrap = document.createElement('span');
+  lonWrap.className = 'coord-item';
+  const lonTag = document.createElement('i');
+  lonTag.textContent = 'E';
+  coordLonEl = document.createElement('b');
+  lonWrap.append(lonTag, coordLonEl);
+
+  const sep = document.createElement('span');
+  sep.className = 'coord-sep';
+
+  const latWrap = document.createElement('span');
+  latWrap.className = 'coord-item';
+  const latTag = document.createElement('i');
+  latTag.textContent = 'N';
+  coordLatEl = document.createElement('b');
+  latWrap.append(latTag, coordLatEl);
+
+  coordEl.append(dot, lonWrap, sep, latWrap);
+  return true;
+}
 
 canvas.addEventListener('mousemove', (e) => {
   if (!terrain) return;
@@ -500,7 +533,10 @@ canvas.addEventListener('mousemove', (e) => {
   const hit = raycaster.intersectObject(terrain.mesh, true)[0];
   if (hit && coordEl) {
     const g = terrain.unproject(hit.point.x, hit.point.z);
-    coordEl.textContent = `经度 ${g.lon.toFixed(6)}　纬度 ${g.lat.toFixed(6)}`;
+    if (ensureCoordReadout()) {
+      coordLonEl.textContent = `${g.lon.toFixed(5)}°`;
+      coordLatEl.textContent = `${g.lat.toFixed(5)}°`;
+    }
     coordEl.classList.add('on');
   } else if (coordEl) {
     coordEl.classList.remove('on');

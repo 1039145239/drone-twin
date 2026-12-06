@@ -874,14 +874,30 @@ export function RoleBView() {
               )}
 
               <h3 className="panel-title">机载遥测与载荷状态</h3>
-              {telemetryRows.map(([key, label, val, bad]) => (
-                <div key={key} className="kv">
-                  <span className="k">{label}</span>
-                  <b className={bad ? 'v bad' : 'v'} data-b-tel={key}>
-                    {val}
-                  </b>
-                </div>
-              ))}
+              {telemetryRows.map(([key, label, val, bad]) =>
+                key === 'coord' ? (
+                  <div key={key} className="kv kv-coord">
+                    <span className="k">{label}</span>
+                    <div className="b-coord-pair" data-b-tel="coord">
+                      <span className="b-coord-chip">
+                        <i>E</i>
+                        <b>{Number(active.lon).toFixed(5)}°</b>
+                      </span>
+                      <span className="b-coord-chip">
+                        <i>N</i>
+                        <b>{Number(active.lat).toFixed(5)}°</b>
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div key={key} className="kv">
+                    <span className="k">{label}</span>
+                    <b className={bad ? 'v bad' : 'v'} data-b-tel={key}>
+                      {val}
+                    </b>
+                  </div>
+                )
+              )}
 
               {showAdvice.length > 0 && (
                 <>
