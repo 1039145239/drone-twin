@@ -124,7 +124,7 @@ export function RoleCView() {
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
 
   const [activeTab, setActiveTab] = useState<RoleCTab>('dispatch');
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(true);
   const [cDispatchMode, setCDispatchMode] = useState<'auto' | 'confirm_b'>('auto');
   const [switchingDispatchMode, setSwitchingDispatchMode] = useState(false);
   const [userPickedMode, setUserPickedMode] = useState(false);
