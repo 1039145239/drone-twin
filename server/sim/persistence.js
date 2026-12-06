@@ -5,7 +5,7 @@ const { AppError } = require('../lib/errors');
 const { getOrderGroup, parseOrderExtra, summarizeFulfillment } = require('../order_fulfillment');
 const { parseRoster, airspacePorts, serviceTypes } = require('../dispatch_policy');
 const { orderQuote, allocateSortieRevenue } = require('../order_pricing');
-const { deviceModels, profileFieldError, profileNumber, profileNumbers, profileText } = require('../../src/droneProfileFields.mjs');
+const { deviceModels, defaultUnitCostForModel, profileFieldError, profileNumber, profileNumbers, profileText } = require('../../src/droneProfileFields.mjs');
 const {
   state,
   CRUISE_MPS,
@@ -231,7 +231,7 @@ async function loadStatic() {
         reject_reason: '',
         airspace_zone: '全区适飞走廊',
         radius_km: isHeavy ? 3.8 : 3.2,
-        unit_cost: isHeavy ? 24.0 : 18.0,
+        unit_cost: defaultUnitCostForModel(r.model, isHeavy ? 50 : 30),
         service_types: isHeavy ? 'lift,spray,spread' : 'lift',
         pilot_name: `彭城坝飞手${String(idx + 1).padStart(2, '0')}`,
         pilot_phone: `138****${String(8101 + idx).padStart(4, '0')}`,
@@ -284,7 +284,7 @@ async function loadStatic() {
       rejectReason: pr.reject_reason || '',
       airspaceZone: pr.airspace_zone ?? '',
       radiusKm: Number(pr.radius_km || 3.5),
-      unitCost: Number(pr.unit_cost || 22),
+      unitCost: Number.isFinite(Number(pr.unit_cost)) ? Number(pr.unit_cost) : defaultUnitCostForModel(pr.model, pr.max_payload_kg),
       serviceTypes: pr.service_types ?? '',
       pilotName: pr.pilot_name || '',
       pilotPhone: pr.pilot_phone || '',
@@ -492,11 +492,10 @@ function snapshot() {
       (d.stage === 'to_pickup' ||
         ((d.phase === 'loading' || d.phase === 'takeoff' || d.phase === 'awaiting_b') &&
           d.stage !== 'to_dest' &&
-          d.home &&
-          pickupPort.id !== d.home.id));
+          haversine(d.lat, d.lon, pickupPort.lat, pickupPort.lon) > 40));
     let distToPickupM = 0;
     let distToDestM = 0;
-    if (d.phase === 'enroute' && destPort) {
+    if ((d.phase === 'enroute' || d.phase === 'manual') && destPort) {
       if (d.stage === 'to_pickup' && pickupPort) {
         distToPickupM = haversine(d.lat, d.lon, pickupPort.lat, pickupPort.lon);
         distToDestM = distToPickupM + haversine(pickupPort.lat, pickupPort.lon, destPort.lat, destPort.lon);
@@ -520,9 +519,20 @@ function snapshot() {
     const cycles = Number(prof?.batteryCycles || 0);
     const isAged = cycles > 180;
     const rangeKm = Number(((d.battery / 100) * 9.0).toFixed(1));
+    let parkedPort = null;
+    if (d.phase === 'idle' || d.phase === 'charging' || d.phase === 'awaiting_b') {
+      let bestDist = 90;
+      for (const port of state.ports.values()) {
+        const dist = haversine(d.lat, d.lon, port.lat, port.lon);
+        if (dist < bestDist) {
+          bestDist = dist;
+          parkedPort = port;
+        }
+      }
+    }
     const locationName =
       d.phase === 'idle' || d.phase === 'charging' || d.phase === 'awaiting_b'
-        ? (d.home?.name || d.home?.id || '机巢')
+        ? (parkedPort?.name || d.home?.name || d.home?.id || '机巢')
         : d.toId
         ? `飞往 ${state.ports.get(d.toId)?.name || d.toId}`
         : d.phase === 'manual'
@@ -532,7 +542,7 @@ function snapshot() {
     let planMeta = null;
     if (order) {
       const routeM =
-        (pickupPort && d.home && d.home.id !== pickupPort.id ? haversine(d.home.lat, d.home.lon, pickupPort.lat, pickupPort.lon) : 0) +
+        (pickupPort ? haversine(d.lat, d.lon, pickupPort.lat, pickupPort.lon) : 0) +
         (pickupPort && destPort ? haversine(pickupPort.lat, pickupPort.lon, destPort.lat, destPort.lon) : 0);
       planMeta = {
         orderId: order.id,
@@ -593,7 +603,7 @@ function snapshot() {
       isAged,
       airspaceZone: prof?.airspaceZone || '全区适飞走廊',
       radiusKm: prof?.radiusKm || 3.5,
-      unitCost: state.dispatchCostModel?.perTripCost ?? null,
+      unitCost: Number.isFinite(Number(prof?.unitCost)) ? Number(prof.unitCost) : defaultUnitCostForModel(prof?.model || d.model, prof?.maxPayloadKg),
       healthScore: prof?.healthScore || 95,
       lossScore: prof?.lossScore || 5,
       opsScore: prof?.opsScore || 94,
@@ -757,7 +767,7 @@ async function createDroneProfile(payload = {}, opts = {}) {
   });
   checkHomePermission(homePort, airspaceZone);
   const { insuranceExpiry = '', lastMaint = '', preferredRoutes = `${homePort} ↔ 全区骨干航线`, opsDays = 1 } = values;
-  const unitCost = values.unitCost ?? (maxPayloadKg >= 45 ? 24 : 18);
+  const unitCost = values.unitCost ?? defaultUnitCostForModel(model, maxPayloadKg);
   const healthScore = values.healthScore ?? Number(Math.max(55, Math.min(99, 98 - (batteryCycles / 300) * 28)).toFixed(1));
   const lossScore = Number((100 - healthScore).toFixed(1));
   const opsScore = values.opsScore ?? 92;

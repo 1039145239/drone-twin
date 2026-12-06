@@ -8,6 +8,7 @@ const { refundCancelledMiniappOrder } = require('../server/miniapp_payments');
 const sim = require('../server/sim');
 const { pendingDispatchStage } = require('../server/sim/state');
 const { tryDispatch } = require('../server/sim/dispatch_engine');
+const { step } = require('../server/sim/physics_loop');
 
 after(() => pool.end());
 
@@ -44,12 +45,12 @@ async function dispatchFixture(t, { currentTask = null, extra = {} } = {}) {
   await query("INSERT INTO drone (id, status, home_vertiport, current_task_id) VALUES (?, 'idle', 'P04', ?)", [droneId, currentTask]);
   sim.state.ports.set(from.id, from);
   sim.state.ports.set(to.id, to);
-  sim.state.drones.set(droneId, { id: droneId, home: from, phase: 'idle', battery: 100, lat: from.lat, lon: from.lon });
+  sim.state.drones.set(droneId, { id: droneId, home: from, parkPort: from, phase: 'idle', battery: 100, lat: from.lat, lon: from.lon, alt: 0 });
   sim.state.profiles.set(droneId, {
-    maxPayloadKg: 50, radiusKm: 5, healthScore: 95, reviewStatus: 'approved',
-    serviceTypes: 'lift', weeklySlots: '全周 全天', airspaceZone: '全区适飞走廊',
+    droneId, model: 'DJI T100S', maxPayloadKg: 50, radiusKm: 5, healthScore: 95, reviewStatus: 'approved',
+    serviceTypes: 'lift', weeklySlots: '全周 全天', airspaceZone: '全区适飞走廊', unitCost: 32,
   });
-  sim.state.dispatchCostModel = { perTripCost: 1 };
+  sim.state.dispatchCostModel = { perTripCost: 904.57 };
   sim.state.orders = [order];
   return { order, droneId };
 }
@@ -116,81 +117,113 @@ test('a persisted drone claim unseen by the simulation rolls back dispatch and l
   assert.equal((await query('SELECT id FROM task WHERE order_id=?', [order.id])).length, 0);
 });
 
-test('business override assigns only the selected loss-making sortie and preserves B preflight', async (t) => {
-  const group = { splitGroupId: fixtureId('SP'), originalKg: 40, totalSorties: 2, groupMinSortieAmount: 0, sortieAmount: 0 };
-  const { order, droneId } = await dispatchFixture(t, { extra: { ...group, splitIdx: 1 } });
-  const sibling = await insertOrder(t, { id: `${order.id}-2`, extra: { ...group, splitIdx: 2 } });
-  const { candidates: [candidate] } = await sim.scoreForOrder(order.id, 'confirm_b');
-  assert.deepEqual(Object.values(candidate.gates).map(({ ok }) => ok), [true, true, true, true, false]);
-  assert.equal(candidate.businessOverrideEligible, true);
-  await assert.rejects(sim.dispatchManual(order.id, droneId, 'confirm_b'), { statusCode: 409 });
-  await assert.rejects(sim.dispatchManual(order.id, null, 'confirm_b', { businessOverride: true }), { statusCode: 400 });
+test('C-role Gate 5 uses each drone profile reference cost instead of global cost_param and rejects loss-making sorties', async (t) => {
+  const { order, droneId: heavyId } = await dispatchFixture(t, { extra: { amount: 30 } });
+  const lightId = fixtureId('D');
+  const from = sim.state.ports.get('P04');
+  t.after(async () => {
+    await query('DELETE FROM event_log WHERE drone_id=?', [lightId]);
+    await query('DELETE FROM drone WHERE id=?', [lightId]);
+    sim.state.drones.delete(lightId);
+    sim.state.profiles.delete(lightId);
+  });
+  await query("INSERT INTO drone (id, status, home_vertiport) VALUES (?, 'idle', 'P04')", [lightId]);
+  sim.state.drones.set(lightId, { id: lightId, home: from, parkPort: from, phase: 'idle', battery: 100, lat: from.lat, lon: from.lon, alt: 0 });
+  sim.state.profiles.set(lightId, {
+    droneId: lightId, model: 'DJI FlyCart 30', maxPayloadKg: 30, radiusKm: 5, healthScore: 95, reviewStatus: 'approved',
+    serviceTypes: 'lift', weeklySlots: '全周 全天', airspaceZone: '全区适飞走廊', unitCost: 24,
+  });
 
-  const result = await sim.dispatchManual(order.id, droneId, 'confirm_b', { businessOverride: true });
-  assert.equal(result.businessOverride, true);
-  assert.equal(result.mode, 'confirm_b');
-  assert.equal(result.queuedCount, 0);
-  assert.equal(order.status, 'awaiting_b');
-  const [storedSibling] = await query('SELECT dispatch_hold FROM delivery_order WHERE id=?', [sibling.id]);
-  assert.equal(storedSibling.dispatch_hold, 1);
-  const [decision] = await query('SELECT reason FROM dispatch_decision WHERE task_id=?', [result.taskId]);
-  assert.match(decision.reason, /^经营特批.*毛利/);
-});
+  // Heavy drone costs ¥32 (> ¥30 quote -> rejected), light drone costs ¥24 (<= ¥30 quote -> passes), ignoring global ¥904.57
+  const { candidates } = await sim.scoreForOrder(order.id, 'auto');
+  const heavy = candidates.find((c) => c.drone === heavyId);
+  const light = candidates.find((c) => c.drone === lightId);
+  assert.equal(heavy.unit_cost, 32);
+  assert.equal(heavy.est_margin, -2);
+  assert.equal(heavy.gates.cost.ok, false);
+  assert.equal(light.unit_cost, 24);
+  assert.equal(light.est_margin, 6);
+  assert.equal(light.gates.cost.ok, true);
 
-test('business override in automatic flight mode skips the B handoff', async (t) => {
-  const { order, droneId } = await dispatchFixture(t, { extra: { amount: 0 } });
-  const result = await sim.dispatchManual(order.id, droneId, 'auto', { businessOverride: true });
-  assert.equal(result.businessOverride, true);
-  assert.equal(result.mode, 'auto');
+  await assert.rejects(sim.dispatchManual(order.id, heavyId, 'auto'), { statusCode: 409, message: /综合毛利不达标/ });
+  const assigned = await sim.dispatchManual(order.id, lightId, 'auto');
+  assert.equal(assigned.drone, lightId);
   assert.equal(order.status, 'assigned');
-  assert.equal(sim.state.drones.get(droneId).phase, 'loading');
-  const [stored] = await query('SELECT status, dispatch_mode FROM delivery_order WHERE id=?', [order.id]);
-  assert.deepEqual(stored, { status: 'assigned', dispatch_mode: 'auto' });
 });
 
-test('business override rejects each failed operating gate even after a green preview', async (t) => {
-  const { order, droneId } = await dispatchFixture(t, { extra: { amount: 0 } });
-  const drone = sim.state.drones.get(droneId);
-  const profile = sim.state.profiles.get(droneId);
-  const checks = [
-    ['radius', profile, 'radiusKm', 0.1, /超半径/],
-    ['payload', profile, 'maxPayloadKg', 10, /超载荷/],
-    ['battery', drone, 'battery', 10, /剩余电量不足/],
-    ['schedule', sim.state.weatherMeltdown, 'active', true, /气象熔断/],
-  ];
-  for (const [gate, target, key, value, message] of checks) {
-    const { candidates: [before] } = await sim.scoreForOrder(order.id, 'auto');
-    assert.equal(before.businessOverrideEligible, true);
-    const original = target[key];
-    target[key] = value;
-    try {
-      const { candidates: [after] } = await sim.scoreForOrder(order.id, 'auto');
-      assert.equal(after.gates[gate].ok, false);
-      assert.equal(after.businessOverrideEligible, false);
-      await assert.rejects(sim.dispatchManual(order.id, droneId, 'auto', { businessOverride: true }), { statusCode: 409, message });
-    } finally {
-      target[key] = original;
-    }
-  }
-  const [stored] = await query('SELECT status, dispatch_hold FROM delivery_order WHERE id=?', [order.id]);
-  assert.deepEqual(stored, { status: 'pending', dispatch_hold: 1 });
-  assert.equal((await query('SELECT id FROM task WHERE order_id=?', [order.id])).length, 0);
-});
-
-test('business override requires a computed loss and rejects healthy margins or missing quotes', async (t) => {
+test('delivered drone stays on-site when battery >= 35% and returns home to charge when battery < 35%', async (t) => {
   const { order, droneId } = await dispatchFixture(t);
-  const { candidates: [profitable] } = await sim.scoreForOrder(order.id, 'auto');
-  assert.equal(profitable.gates.cost.ok, true);
-  assert.equal(profitable.businessOverrideEligible, false);
-  await assert.rejects(sim.dispatchManual(order.id, droneId, 'auto', { businessOverride: true }), { statusCode: 409, message: /第五项/ });
+  const drone = sim.state.drones.get(droneId);
+  const dest = sim.state.ports.get('P05');
+  const home = sim.state.ports.get('P04');
 
-  order.extra = { ...order.extra, splitGroupId: fixtureId('SP') };
-  await query('UPDATE delivery_order SET extra=? WHERE id=?', [JSON.stringify(order.extra), order.id]);
-  const { candidates: [unknown] } = await sim.scoreForOrder(order.id, 'auto');
-  assert.equal(unknown.gates.cost.ok, false);
-  assert.equal(unknown.businessOverrideEligible, false);
-  await assert.rejects(sim.dispatchManual(order.id, droneId, 'auto', { businessOverride: true }), { statusCode: 409, message: /缺少整单报价或架次分摊/ });
-  assert.equal((await query('SELECT id FROM task WHERE order_id=?', [order.id])).length, 0);
+  // High battery (>= 35%): lands on-site at P05 and stays idle at P05
+  Object.assign(drone, { phase: 'delivering', timer: 0.05, alt: 12, battery: 82, lat: dest.lat, lon: dest.lon, toId: dest.id, orderId: order.id });
+  step(drone, 0.1);
+  assert.equal(drone.phase, 'landing');
+  assert.equal(drone.parkPort.id, dest.id);
+  drone.timer = 0.05;
+  step(drone, 0.1);
+  assert.equal(drone.phase, 'idle');
+  assert.equal(drone.parkPort.id, dest.id);
+  assert.equal(drone.lat, dest.lat);
+  assert.equal(drone.lon, dest.lon);
+
+  // Low battery (< 35%): auto-returns to home base P04
+  Object.assign(drone, { phase: 'delivering', timer: 0.05, alt: 12, battery: 28, lat: dest.lat, lon: dest.lon, toId: dest.id, orderId: order.id });
+  step(drone, 0.1);
+  assert.equal(drone.phase, 'returning');
+  assert.equal(drone.toId, home.id);
+  assert.equal(drone.parkPort.id, home.id);
+});
+
+test('manual flight auto-loads at pickup and auto-delivers with receipt and auto-release at destination', async (t) => {
+  const { order, droneId } = await dispatchFixture(t);
+  const pickup = sim.state.ports.get('P04');
+  const dest = sim.state.ports.get('P05');
+  const dispatched = await sim.dispatchManual(order.id, droneId, 'confirm_b');
+  await sim.confirmByB(order.id, 'B', dispatched.taskId);
+
+  const drone = sim.state.drones.get(droneId);
+  Object.assign(drone, {
+    phase: 'manual',
+    manual: true,
+    manualHolder: 'B-test',
+    stage: 'to_pickup',
+    payloadLoaded: false,
+    battery: 88,
+    lat: pickup.lat,
+    lon: pickup.lon,
+    alt: 10,
+    lastCmd: Date.now(),
+  });
+
+  // 1) Reach pickup within 28m and <= 18m alt -> auto-load and switch to to_dest
+  step(drone, 0.1);
+  assert.equal(drone.payloadLoaded, true);
+  assert.equal(drone.stage, 'to_dest');
+  assert.equal(drone.toId, dest.id);
+
+  // 2) Fly to destination within 28m and <= 15m alt -> auto-deliver, record receipt, auto-release manual control
+  drone.lat = dest.lat;
+  drone.lon = dest.lon;
+  drone.alt = 8;
+  step(drone, 0.1);
+  for (let i = 0; i < 40 && order.status !== 'delivered'; i++) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+
+  assert.equal(order.status, 'delivered');
+  assert.equal(drone.manual, false);
+  assert.equal(drone.manualHolder, null);
+  assert.equal(drone.phase, 'landing');
+  assert.equal(drone.parkPort.id, dest.id);
+
+  const [storedOrder] = await query('SELECT status FROM delivery_order WHERE id=?', [order.id]);
+  const [storedTask] = await query('SELECT status, actual_arrive FROM task WHERE id=?', [dispatched.taskId]);
+  assert.equal(storedOrder.status, 'delivered');
+  assert.equal(storedTask.status, 'arrived');
+  assert.ok(storedTask.actual_arrive);
 });
 
 test('automatic matching reports a failed attempt and retries when the order meets the gates', async (t) => {
@@ -230,7 +263,6 @@ test('automatic matching reports an operating blocker ahead of a known loss', as
 
   const { candidates: [candidate] } = await sim.scoreForOrder(order.id, 'auto');
   assert.equal(candidate.gates.cost.ok, false);
-  assert.equal(candidate.businessOverrideEligible, false);
   assert.equal(pendingDispatchStage(order), '撮合失败 · 剩余电量不足');
 });
 

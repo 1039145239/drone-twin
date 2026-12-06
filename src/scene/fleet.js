@@ -553,6 +553,17 @@ export function createFleet(scene, max = 64) {
     let planSegN = 0;
     let destN = 0;
 
+    // 同一停靠点停放多架地面待命机时，按槽位做轻微错位停放，避免多机送达驻留后重叠穿模
+    const padSlots = new Map();
+    const groundedStatuses = new Set(['idle', 'charging', 'awaiting_b', 'landed', 'fault']);
+    for (let i = 0; i < n; i++) {
+      const d = list[i];
+      if (!groundedStatuses.has(d.status)) continue;
+      const key = `${Math.round(Number(d.lon) * 2000)}:${Math.round(Number(d.lat) * 2000)}`;
+      if (!padSlots.has(key)) padSlots.set(key, []);
+      padSlots.get(key).push(d.id);
+    }
+
     for (let i = 0; i < n; i++) {
       const b = list[i];
       const a = A.drones.find((d) => d.id === b.id) || b;
@@ -568,7 +579,21 @@ export function createFleet(scene, max = 64) {
       const lat = lerp(a.lat, b.lat, t);
       const alt = Math.max(0, lerp(a.alt ?? 0, b.alt ?? 0, Math.min(1, t)));
 
-      const p = project(lon, lat);
+      const pRaw = project(lon, lat);
+      let px = pRaw.x;
+      let pz = pRaw.z;
+      if (groundedStatuses.has(b.status) && alt < 1) {
+        const key = `${Math.round(Number(b.lon) * 2000)}:${Math.round(Number(b.lat) * 2000)}`;
+        const group = padSlots.get(key);
+        if (group && group.length > 1) {
+          const slotIdx = group.indexOf(b.id);
+          const ang = (slotIdx / group.length) * Math.PI * 2;
+          const spreadR = Math.min(18, 9 + group.length * 1.4);
+          px += Math.cos(ang) * spreadR;
+          pz += Math.sin(ang) * spreadR;
+        }
+      }
+      const p = { x: px, z: pz };
       const ground = groundAt(p.x, p.z);
       const st = getAnim(b.id, i);
 

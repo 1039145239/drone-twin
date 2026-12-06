@@ -51,7 +51,7 @@ async function getBillingOrders(query, portMap, ids = []) {
            ${orderGroupKeySql} AS order_group, s.amount AS received_amount, s.ts AS receipt_at,
            p.id AS payment_id, p.status AS payment_status, p.amount AS payment_amount, p.succeeded_at AS paid_at,
            r.id AS refund_id, r.amount AS refund_amount, r.succeeded_at AS refund_at,
-           t.planned_arrive, t.actual_arrive, o.deadline
+           t.planned_arrive, t.actual_arrive, t.drone_id AS task_drone_id, o.deadline
     FROM delivery_order o LEFT JOIN settlement s ON s.order_id = o.id AND s.status = 'settled'
     LEFT JOIN miniapp_payment p ON p.order_id = o.id
     LEFT JOIN miniapp_refund r ON r.order_id = o.id AND r.status = 'succeeded'

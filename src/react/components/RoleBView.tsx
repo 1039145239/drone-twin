@@ -51,10 +51,12 @@ export function RoleBView() {
 
   const [bHolder] = useState(() => 'B-' + Math.random().toString(36).slice(2, 6));
   const [manualId, setManualId] = useState<string | null>(null);
+  const [manualDeliveryNotice, setManualDeliveryNotice] = useState('');
   const [maintAdvice, setMaintAdvice] = useState<MaintAdviceItem[]>([]);
   const [pendingPreflightIds, setPendingPreflightIds] = useState<string[]>([]);
 
   const manualIdRef = useRef<string | null>(null);
+  const manualOrderIdRef = useRef<string | null>(null);
   const joyLeftRef = useRef({ x: 0, y: 0 });
   const joyRightRef = useRef({ x: 0, y: 0 });
   const manualKeysRef = useRef(new Set<string>());
@@ -149,6 +151,32 @@ export function RoleBView() {
     };
   }, [manualId]);
 
+  // 手动送达回单后后端会自动交还控制权，前端同步退出手动状态并展示回单提示
+  useEffect(() => {
+    if (!manualId || !snap?.drones) return;
+    const controlled = snap.drones.find((d) => d.id === manualId);
+    if (!controlled) return;
+    if (controlled.orderId && controlled.status === 'manual') {
+      manualOrderIdRef.current = controlled.orderId;
+    }
+    if (controlled.status !== 'manual' && controlled.manualHolder !== bHolder) {
+      const prevOrderId = manualOrderIdRef.current;
+      const deliveredOrder = prevOrderId
+        ? (snap.orders || []).find((o) => o.id === prevOrderId && o.status === 'delivered')
+        : null;
+      setManualId(null);
+      manualOrderIdRef.current = null;
+      joyLeftRef.current = { x: 0, y: 0 };
+      joyRightRef.current = { x: 0, y: 0 };
+      window.__manualFlightActive = false;
+      if (deliveredOrder) {
+        setManualDeliveryNotice(
+          `✓ 订单 ${deliveredOrder.id} 已送达回单，已自动交还控制权（${controlled.status === 'returning' ? '低电返航充电中' : '就地降落待命接单'}）`
+        );
+      }
+    }
+  }, [manualId, snap, bHolder]);
+
   async function refreshSnapshot() {
     try {
       const r = await fetch('/api/snapshot', { cache: 'no-store' });
@@ -172,6 +200,8 @@ export function RoleBView() {
       }
       joyLeftRef.current = { x: 0, y: 0 };
       joyRightRef.current = { x: 0, y: 0 };
+      setManualDeliveryNotice('');
+      manualOrderIdRef.current = snap?.drones?.find((d) => d.id === droneId)?.orderId || null;
       setManualId(droneId);
       await refreshSnapshot();
     } catch {
@@ -311,6 +341,40 @@ export function RoleBView() {
             <div className="muted small">无可用机体</div>
           ) : (
             <>
+              {manualDeliveryNotice && (
+                <div className="alert-card info" role="status" style={{ borderColor: 'rgba(43, 224, 138, 0.5)' }}>
+                  <b style={{ color: '#72f5b4' }}>{manualDeliveryNotice}</b>
+                </div>
+              )}
+              {active.orderId && (active.stage === 'to_pickup' || active.stage === 'to_dest') && (() => {
+                const isPickup = active.stage === 'to_pickup';
+                const targetName = isPickup
+                  ? (active.planMeta?.fromName || active.toId || '取货点')
+                  : (active.planMeta?.toName || active.toId || '送达点');
+                const distM = isPickup ? (active.distToPickupM ?? active.legDistM ?? 0) : (active.distToDestM ?? active.legDistM ?? 0);
+                const altM = Number(active.alt || 0);
+                const maxAlt = isPickup ? 18 : 15;
+                const inRange = distM <= 28;
+                return (
+                  <div
+                    className={`alert-card ${inRange ? 'info' : ''}`}
+                    role="status"
+                    style={{
+                      borderColor: inRange ? 'rgba(43, 224, 138, 0.55)' : 'rgba(40, 215, 255, 0.35)',
+                    }}
+                  >
+                    <b>
+                      🎯 {isPickup ? '前往取货点' : '前往送达点'}：{targetName} · 距目标 {Math.round(distM)} m
+                    </b>
+                    <span>
+                      当前高度 {altM.toFixed(1)} m ·{' '}
+                      {inRange
+                        ? `已进入目标范围（≤28m），请降高至 ${maxAlt}m 内自动${isPickup ? '装货' : '签收回单'}`
+                        : `飞至目标 28m 内且高度 ≤${maxAlt}m 自动${isPickup ? '装货' : '签收回单并交还控制权'}`}
+                    </span>
+                  </div>
+                );
+              })()}
               {manualRouteBlocked && (
                 <div className="alert-card" role="status">
                   <b>当前空域无可用规划航线</b>

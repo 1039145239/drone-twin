@@ -394,8 +394,21 @@ async function init(currentUser) {
         },
       });
     }
+    const extraPortLandmarks = {
+      P01: '彭城坝·砂石码头',
+      P03: '彭城坝·蔬菜大棚',
+      P04: '彭城镇',
+    };
     for (const v of daily) {
       const gy = terrain.sampleHeight(v.x, v.z);
+      if (extraPortLandmarks[v.id]) {
+        labels.add(extraPortLandmarks[v.id], new THREE.Vector3(v.x, gy + 4, v.z), {
+          cls: 'label-landmark',
+          maxDist: 15000,
+          anchor: '-100%',
+          onClick: () => cam.flyToPoint(v.x, gy + 15, v.z, 260),
+        });
+      }
       labels.add(v.id, new THREE.Vector3(v.x, gy + 2, v.z), {
         cls: 'label-port',
         maxDist: 2200,

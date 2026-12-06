@@ -96,7 +96,7 @@ const postSchemas = {
     ...booking, from_port: optionalText, to_port: optionalText, weight_kg: optionalNumber, source: optionalText,
     receiverName: optionalText, receiverPhone: optionalText, cargoName: optionalText, hold: z.boolean().optional(),
   }),
-  '/api/orders/dispatch': z.object({ ...dispatch, businessOverride: z.boolean().optional() }),
+  '/api/orders/dispatch': z.object({ ...dispatch }),
   '/api/orders/release': z.object({ ...orderId, mode }),
   '/api/orders/cancel': z.object(orderId),
   '/api/orders/redispatch': z.object(orderId),

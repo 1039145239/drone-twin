@@ -148,13 +148,16 @@ function nextWaypointsForTakeoff(d) {
   const pickup = order ? state.ports.get(order.from_port) : null;
   const dest = order ? state.ports.get(order.to_port) : null;
   if (!dest) return null;
+  const originPort = d.parkPort || d.home;
+  const startPos = { lon: d.lon, lat: d.lat };
   if (d.stage === 'to_dest') {
-    return { mode: 'to_dest', from: { lon: d.lon, lat: d.lat }, to: dest, fromId: order.from_port, toId: order.to_port, payloadLoaded: true, order };
+    return { mode: 'to_dest', from: startPos, to: dest, fromId: order.from_port, toId: order.to_port, payloadLoaded: true, order };
   }
-  if (pickup && d.home.id !== pickup.id && pickup.id !== dest.id) {
-    return { mode: 'to_pickup', from: d.home, to: pickup, fromId: d.home.id, toId: pickup.id, payloadLoaded: false, order };
+  const alreadyAtPickup = pickup && haversine(d.lat, d.lon, pickup.lat, pickup.lon) <= 40;
+  if (pickup && !alreadyAtPickup && pickup.id !== dest.id) {
+    return { mode: 'to_pickup', from: startPos, to: pickup, fromId: originPort?.id || d.home?.id || null, toId: pickup.id, payloadLoaded: false, order };
   }
-  return { mode: 'to_dest', from: d.home, to: dest, fromId: d.home.id, toId: dest.id, payloadLoaded: true, order };
+  return { mode: 'to_dest', from: startPos, to: dest, fromId: pickup?.id || originPort?.id || d.home?.id || null, toId: dest.id, payloadLoaded: true, order };
 }
 
 function serializeZoneRow(z) {

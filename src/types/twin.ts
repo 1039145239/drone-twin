@@ -274,6 +274,7 @@ export interface AnalyticsPayload {
   perTripBattery: number;
   trips: number;
   perTripCost: number;
+  platformAvgUnitCost?: number;
   revenueTrip: number;
   suggestedPriceRange?: [number, number];
   costBreakdown?: Array<{ label: string; value: number; color: string }>;
@@ -288,7 +289,17 @@ export interface AnalyticsPayload {
     flightCost: number;
     undatedSorties?: number;
     fixedShare: number;
+    avgUnitCost?: number;
     profit: number | null;
+  };
+  liComparison?: {
+    liPerTripCost: number;
+    platformPerTripCost: number;
+    savingPerTrip: number;
+    savingPct: number;
+    liMonthlyFlightCost: number;
+    liMonthlyProfit: number | null;
+    monthlyProfitDiff: number | null;
   };
   compare?: {
     daily?: AnalyticsComparePoint[];

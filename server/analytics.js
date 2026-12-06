@@ -6,7 +6,7 @@
 const { orderGroupKeySql, parseOrderExtra } = require('./order_fulfillment');
 const { dayKey, shiftDay, getPortsMap, getBillingOrders, summarizeOrderPeriod, summarizeOrderMonth } = require('./order_reporting');
 const { airspacePorts, serviceTypes } = require('./dispatch_policy');
-const { profileFieldError } = require('../src/droneProfileFields.mjs');
+const { profileFieldError, defaultUnitCostForModel } = require('../src/droneProfileFields.mjs');
 const { readWeeklyRoster } = require('../src/weeklyRoster.mjs');
 const { AppError } = require('./lib/errors');
 
@@ -130,14 +130,65 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
   const baseModel = calcCostModel(pRow, {});
   const sensModel = calcCostModel(pRow, overrides);
 
+  // 加载各机体档案参考成本，驱动平台当月真实飞行成本与村域毛利核算（与 C 岗第⑤约束同源）
+  const profileRows = await query('SELECT drone_id, model, max_payload_kg, unit_cost FROM drone_profile');
+  const droneCostMap = new Map();
+  for (const row of profileRows || []) {
+    const cost = Number(row.unit_cost);
+    droneCostMap.set(
+      row.drone_id,
+      Number.isFinite(cost) && cost >= 0 ? cost : defaultUnitCostForModel(row.model, row.max_payload_kg)
+    );
+  }
+  for (const prof of simState?.profiles?.values?.() || []) {
+    const cost = Number(prof.unitCost);
+    droneCostMap.set(
+      prof.droneId,
+      Number.isFinite(cost) && cost >= 0 ? cost : defaultUnitCostForModel(prof.model, prof.maxPayloadKg)
+    );
+  }
+  const fleetCosts = [...droneCostMap.values()];
+  const fleetAvgUnitCost = fleetCosts.length
+    ? Number((fleetCosts.reduce((sum, v) => sum + v, 0) / fleetCosts.length).toFixed(2))
+    : defaultUnitCostForModel('DJI T100S', 50);
+
   const villages = await query('SELECT id, name, lon, lat, level FROM village');
   const portById = await getPortsMap(query);
   const orders = await getBillingOrders(query, portById);
   const today = dayKey(new Date());
+  const monthFrom = `${today.slice(0, 7)}-01`;
   const month = summarizeOrderMonth(orders, today);
   const monthFixedShare = Math.round((baseModel.depreciation + baseModel.insuranceYear + baseModel.pilotYear) / 12);
-  const costOf = (period) => Number((period.deliveredSorties * baseModel.perTripCost).toFixed(2));
-  const profitOf = (period) => Number((period.settledRevenue - costOf(period)).toFixed(2));
+  const sortieUnitCost = (member) => {
+    if (member?.task_drone_id && droneCostMap.has(member.task_drone_id)) {
+      return droneCostMap.get(member.task_drone_id);
+    }
+    return fleetAvgUnitCost;
+  };
+  const costInRange = (orderList, from, to) => {
+    let total = 0;
+    for (const order of orderList) {
+      for (const member of order.members || []) {
+        if (member.status !== 'delivered' || !member.actual_arrive) continue;
+        const d = dayKey(member.actual_arrive);
+        if (d !== '' && d >= from && d <= to) {
+          total += sortieUnitCost(member);
+        }
+      }
+    }
+    return Number(total.toFixed(2));
+  };
+  const monthFlightCost = costInRange(orders, monthFrom, today);
+  const platformAvgUnitCost = month.deliveredSorties > 0
+    ? Number((monthFlightCost / month.deliveredSorties).toFixed(2))
+    : fleetAvgUnitCost;
+  const monthProfit = Number((month.settledRevenue - monthFlightCost).toFixed(2));
+  const liMonthlyFlightCost = Number((month.deliveredSorties * baseModel.perTripCost).toFixed(2));
+  const liMonthlyProfit = Number((month.settledRevenue - liMonthlyFlightCost).toFixed(2));
+  const savingPerTrip = Number((baseModel.perTripCost - platformAvgUnitCost).toFixed(2));
+  const savingPct = baseModel.perTripCost > 0
+    ? Number(((savingPerTrip / baseModel.perTripCost) * 100).toFixed(1))
+    : 0;
 
   const villageIds = new Set(villages.map((v) => v.id));
   const villageOrders = new Map(villages.map((v) => [v.id, []]));
@@ -150,6 +201,8 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
   const villageStats = villages.map((v) => {
     const local = villageOrders.get(v.id);
     const period = summarizeOrderMonth(local, today);
+    const vCost = costInRange(local, monthFrom, today);
+    const vProfit = Number((period.settledRevenue - vCost).toFixed(2));
     const created = local.filter((order) => !order.allCancelled && dayKey(order.created_at).slice(0, 7) === today.slice(0, 7));
     return {
       id: v.id, name: v.name, level: v.level, lon: Number(v.lon), lat: Number(v.lat),
@@ -159,38 +212,42 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
       acres: Number(created.reduce((sum, order) => sum + Number(order.extra.acreage || 0), 0).toFixed(1)),
       revenue: period.receivable,
       settledRevenue: period.settledRevenue,
-      cost: costOf(period),
-      profit: period.undatedSorties ? null : profitOf(period),
+      cost: vCost,
+      profit: period.undatedSorties ? null : vProfit,
       undatedSorties: period.undatedSorties,
       creditPending: period.creditPending,
       onTimeRate: period.onTimeRate,
     };
   });
 
-  // 预测按全年作业架次折算，按一单一架次估算；历史指标按实际发生日期归集。
+  // 预测按全年作业架次折算，按一单一架次估算；历史指标按实际执飞机体成本与实际发生日期归集。
   const dailyPlan = baseModel.trips / 365;
-  const comparePeriod = (label, days, period) => ({
-    label,
-    predOrders: Number((dailyPlan * days).toFixed(2)),
-    actualOrders: period.orders,
-    predProfit: Number((dailyPlan * days * baseModel.margin).toFixed(2)),
-    actualProfit: period.undatedSorties ? null : profitOf(period),
-    actualRevenue: period.settledRevenue,
-    undatedSorties: period.undatedSorties,
-  });
+  const comparePeriod = (label, days, from, to, period) => {
+    const periodCost = costInRange(orders, from, to);
+    return {
+      label,
+      predOrders: Number((dailyPlan * days).toFixed(2)),
+      actualOrders: period.orders,
+      predProfit: Number((dailyPlan * days * baseModel.margin).toFixed(2)),
+      actualProfit: period.undatedSorties ? null : Number((period.settledRevenue - periodCost).toFixed(2)),
+      actualRevenue: period.settledRevenue,
+      undatedSorties: period.undatedSorties,
+    };
+  };
   const daily = [];
   for (let i = 6; i >= 0; i--) {
     const day = shiftDay(today, -i);
     const [, m, d] = day.split('-');
     const period = summarizeOrderPeriod(orders, day, day);
-    daily.push(comparePeriod(`${Number(m)}/${Number(d)}`, 1, period));
+    daily.push(comparePeriod(`${Number(m)}/${Number(d)}`, 1, day, day, period));
   }
 
   const weekly = [];
   for (let w = 3; w >= 0; w--) {
     const end = shiftDay(today, -w * 7);
-    const period = summarizeOrderPeriod(orders, shiftDay(end, -6), end);
-    weekly.push(comparePeriod(w === 0 ? '本周' : `前${w}周`, 7, period));
+    const start = shiftDay(end, -6);
+    const period = summarizeOrderPeriod(orders, start, end);
+    weekly.push(comparePeriod(w === 0 ? '本周' : `前${w}周`, 7, start, end, period));
   }
 
 
@@ -224,15 +281,26 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
     fixedTotal: baseModel.fixedTotal,
     perTripBattery: baseModel.perTripBattery,
     perTripCost: baseModel.perTripCost,
+    platformAvgUnitCost,
     breakeven: baseModel.breakeven,
     trips: baseModel.trips,
     revenueTrip: baseModel.revenueTrip,
     suggestedPriceRange: baseModel.suggestedPriceRange,
     monthlySummary: {
       ...month,
-      flightCost: costOf(month),
+      flightCost: monthFlightCost,
       fixedShare: monthFixedShare,
-      profit: month.undatedSorties ? null : profitOf(month),
+      avgUnitCost: platformAvgUnitCost,
+      profit: month.undatedSorties ? null : monthProfit,
+    },
+    liComparison: {
+      liPerTripCost: baseModel.perTripCost,
+      platformPerTripCost: platformAvgUnitCost,
+      savingPerTrip,
+      savingPct,
+      liMonthlyFlightCost,
+      liMonthlyProfit: month.undatedSorties ? null : liMonthlyProfit,
+      monthlyProfitDiff: month.undatedSorties ? null : Number((monthProfit - liMonthlyProfit).toFixed(2)),
     },
     compare: { daily, weekly },
     sensitivity: {
@@ -242,7 +310,7 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
     months,
     villageStats,
     forC: {
-      perTripCost: baseModel.perTripCost,
+      perTripCost: platformAvgUnitCost,
       breakeven: baseModel.breakeven,
       suggestedPriceRange: baseModel.suggestedPriceRange,
       demandForecastNextDay: Math.max(2, Math.round(dailyPlan)),

@@ -1,5 +1,11 @@
 import React, { useEffect, useState, type FormEvent } from 'react';
-import { deviceModels, profileFieldError, profileNumbers, profileText } from '../../droneProfileFields.mjs';
+import {
+  deviceModels,
+  defaultUnitCostForModel,
+  profileFieldError,
+  profileNumbers,
+  profileText,
+} from '../../droneProfileFields.mjs';
 import {
   clockMinutes,
   formatRosterTime,
@@ -84,12 +90,14 @@ interface FormDraft {
 
 function initDraft(existing: LedgerDevice | null, defaultPort: string): FormDraft {
   const existingSvcs = String(existing?.serviceTypes ?? 'lift,spray,spread').split(/[,，、\s]+/);
+  const modelName = existing?.model ?? deviceModels[0].name;
+  const payload = existing?.maxPayloadKg ?? deviceModels[0].payload;
   return {
     pilotName: existing?.pilotName ?? '',
     pilotPhone: existing?.pilotPhone ?? '',
     droneId: existing?.droneId ?? '',
-    model: existing?.model ?? deviceModels[0].name,
-    maxPayloadKg: String(existing?.maxPayloadKg ?? 50),
+    model: modelName,
+    maxPayloadKg: String(payload),
     radiusKm: String(existing?.radiusKm ?? 3.5),
     homePort: existing ? (existing.homePort ?? '') : defaultPort,
     airspaceZone: existing?.airspaceZone ?? UNRESTRICTED,
@@ -97,7 +105,7 @@ function initDraft(existing: LedgerDevice | null, defaultPort: string): FormDraf
     insuranceExpiry: existing?.insuranceExpiry ?? '',
     lastMaint: existing?.lastMaint ?? '',
     preferredRoutes: existing?.preferredRoutes ?? '',
-    unitCost: String(existing?.unitCost ?? 22),
+    unitCost: String(existing?.unitCost ?? defaultUnitCostForModel(modelName, payload)),
     serviceTypes: SERVICES.filter(([id, label]) => existingSvcs.includes(id) || existingSvcs.includes(label)).map(([id]) => id),
   };
 }
@@ -160,6 +168,10 @@ export function DroneProfileModal() {
         next && (!prev.maxPayloadKg || Number(prev.maxPayloadKg) === prior?.payload)
           ? String(next.payload)
           : prev.maxPayloadKg,
+      unitCost:
+        next && (!prev.unitCost || Number(prev.unitCost) === prior?.unitCost)
+          ? String(next.unitCost)
+          : prev.unitCost,
     }));
     setError('');
   }

@@ -66,6 +66,8 @@ describe('Monthly Analytics & Village Drilldown Consistency', () => {
     assert.ok(Array.isArray(an.costBreakdown) && an.costBreakdown.length === 4);
     assert.ok(Number.isFinite(an.fixedTotal));
     assert.ok(Number.isFinite(an.perTripCost));
+    assert.ok(Number.isFinite(an.platformAvgUnitCost));
+    assert.ok(an.liComparison && Number.isFinite(an.liComparison.liPerTripCost) && Number.isFinite(an.liComparison.platformPerTripCost));
     assert.ok(Number.isFinite(an.breakeven));
     assert.ok(an.monthlySummary && typeof an.monthlySummary === 'object');
     assert.ok(Array.isArray(an.villageStats) && an.villageStats.length === villages.length);
@@ -159,7 +161,8 @@ describe('Monthly Analytics & Village Drilldown Consistency', () => {
       assert.equal(report.perTripBattery, Number(batteryCost.toFixed(2)));
       assert.equal(report.fixedTotal, Number(annualCost.toFixed(2)));
       assert.equal(calc.perTrip, Number((annualCost / param.annual_trips).toFixed(2)));
-      assert.equal(report.forC.perTripCost, calc.perTrip);
+      assert.equal(report.perTripCost, calc.perTrip);
+      assert.equal(report.forC.perTripCost, report.platformAvgUnitCost);
       assert.equal(report.sensitivity.model.perTripBattery, Number((batteryCost * 1.1).toFixed(2)));
     } finally {
       assert.equal((await save(restore)).status, 200);
