@@ -193,7 +193,7 @@ function step(d, dt) {
 
   switch (d.phase) {
     case 'manual': {
-      // 手动手感使用实时 1x 物理速度 + 指数平滑加减速阻尼，松杆平稳悬停
+      // 手动手感保留实时阻尼与稳定转向，水平位移、升降与速率读数跟随全局倍速（1x / 2x / 3x）
       const stale = Date.now() - (d.lastCmd || 0) > 450;
       const tgtFwd = stale ? 0 : (d.manTargetFwd ?? d.speedCmd ?? 0);
       const tgtLat = stale ? 0 : (d.manTargetLat ?? 0);
@@ -216,19 +216,19 @@ function step(d, dt) {
       }
 
       const rad = ((d.heading || 0) * Math.PI) / 180;
-      const northM = (d.manFwd * Math.cos(rad) - d.manLat * Math.sin(rad)) * dt;
-      const eastM = (d.manFwd * Math.sin(rad) + d.manLat * Math.cos(rad)) * dt;
+      const northM = (d.manFwd * Math.cos(rad) - d.manLat * Math.sin(rad)) * scaled;
+      const eastM = (d.manFwd * Math.sin(rad) + d.manLat * Math.cos(rad)) * scaled;
       const { lat, lon } = d;
       d.lat += northM / 110574;
       d.lon += eastM / (111320 * Math.cos((d.lat * Math.PI) / 180));
 
       const stepM = Math.hypot(northM, eastM);
-      const climbStepM = Math.abs(d.manClimb * dt);
+      const climbStepM = Math.abs(d.manClimb * scaled);
       addMileage(d, lat, lon);
-      d.alt = Math.max(0, Math.min(150, d.alt + d.manClimb * dt));
+      d.alt = Math.max(0, Math.min(150, d.alt + d.manClimb * scaled));
       const maxManualSpd = Math.max(9, getFleetCruiseMps());
-      d.speedCur = Math.hypot(d.manFwd, d.manLat);
-      d.vz = d.manClimb;
+      d.speedCur = Math.hypot(d.manFwd, d.manLat) * ts;
+      d.vz = d.manClimb * ts;
       d.accelNorm = Math.max(-1, Math.min(1, d.manFwd / maxManualSpd));
       d.bankNorm = Math.max(-1, Math.min(1, d.manLat / Math.max(8, maxManualSpd * 0.85)));
       d.battery = Math.max(0, d.battery - (stepM + climbStepM * 0.4) * BATTERY_PER_M);
