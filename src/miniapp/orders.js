@@ -104,10 +104,10 @@ function confirmMiniappSheet(title, message, confirmLabel = '确认支付') {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.style.cssText =
-      'position:fixed;inset:0;z-index:9999;background:rgba(15,28,22,0.52);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:20px;';
+      'position:fixed;inset:0;z-index:9999;background:rgba(15,28,22,0.52);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:20px;opacity:0;transition:opacity 0.2s ease;';
     const card = document.createElement('div');
     card.style.cssText =
-      'width:100%;max-width:340px;background:#fff;border-radius:18px;padding:20px 18px 16px;box-shadow:0 20px 50px rgba(0,0,0,0.24);border:1px solid rgba(25,84,56,0.12);font-family:inherit;';
+      'width:100%;max-width:340px;background:#fff;border-radius:18px;padding:20px 18px 16px;box-shadow:0 20px 50px rgba(0,0,0,0.24);border:1px solid rgba(25,84,56,0.12);font-family:inherit;opacity:0;transform:translateY(16px) scale(0.95);transition:transform 0.26s cubic-bezier(0.16,1,0.3,1),opacity 0.2s ease;';
     card.innerHTML = `
       <div style="font-size:16px;font-weight:700;color:#173d2b;margin-bottom:8px;">${esc(title)}</div>
       <div style="font-size:13.5px;color:#4d6558;line-height:1.55;margin-bottom:18px;">${esc(message)}</div>
@@ -116,9 +116,17 @@ function confirmMiniappSheet(title, message, confirmLabel = '确认支付') {
         <button type="button" data-act="ok" style="flex:1.2;padding:10px 0;border-radius:11px;border:none;background:linear-gradient(135deg,#1d8f56,#157347);color:#fff;font-size:14px;font-weight:700;cursor:pointer;">${esc(confirmLabel)}</button>
       </div>
     `;
+    let settled = false;
     const close = (val) => {
-      overlay.remove();
-      resolve(val);
+      if (settled) return;
+      settled = true;
+      overlay.style.opacity = '0';
+      card.style.opacity = '0';
+      card.style.transform = 'translateY(10px) scale(0.96)';
+      setTimeout(() => {
+        overlay.remove();
+        resolve(val);
+      }, 170);
     };
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) close(false);
@@ -127,6 +135,11 @@ function confirmMiniappSheet(title, message, confirmLabel = '确认支付') {
     card.querySelector('[data-act="ok"]').addEventListener('click', () => close(true));
     overlay.appendChild(card);
     document.body.appendChild(overlay);
+    requestAnimationFrame(() => {
+      overlay.style.opacity = '1';
+      card.style.opacity = '1';
+      card.style.transform = 'translateY(0) scale(1)';
+    });
   });
 }
 

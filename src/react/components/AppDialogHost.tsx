@@ -12,11 +12,14 @@ const TONE_BADGE: Record<DialogTone, { cls: string; text: string }> = {
 export function AppDialogHost() {
   const dialog = useSyncExternalStore(subscribeDialog, getActiveDialog, () => null);
   const [inputVal, setInputVal] = useState('');
+  const [closing, setClosing] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!dialog) return;
+    setClosing(false);
     setInputVal(dialog.defaultValue ?? '');
     const timer = window.setTimeout(() => {
       if (dialog.kind === 'prompt') {
@@ -25,21 +28,37 @@ export function AppDialogHost() {
       } else {
         confirmBtnRef.current?.focus();
       }
-    }, 20);
-    return () => window.clearTimeout(timer);
+    }, 30);
+    return () => {
+      window.clearTimeout(timer);
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
   }, [dialog?.id]);
+
+  function closeWithValue(value: unknown) {
+    if (closing) return;
+    setClosing(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setClosing(false);
+      settleActiveDialog(value);
+    }, 170);
+  }
 
   useEffect(() => {
     if (!dialog) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        settleActiveDialog(dialog.kind === 'confirm' ? false : dialog.kind === 'prompt' ? null : undefined);
+        closeWithValue(dialog.kind === 'confirm' ? false : dialog.kind === 'prompt' ? null : undefined);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dialog]);
+  }, [dialog, closing]);
 
   if (!dialog || typeof document === 'undefined') return null;
 
@@ -48,20 +67,21 @@ export function AppDialogHost() {
 
   function handleConfirm() {
     if (!dialog) return;
-    if (dialog.kind === 'prompt') settleActiveDialog(inputVal);
-    else if (dialog.kind === 'confirm') settleActiveDialog(true);
-    else settleActiveDialog(undefined);
+    if (dialog.kind === 'prompt') closeWithValue(inputVal);
+    else if (dialog.kind === 'confirm') closeWithValue(true);
+    else closeWithValue(undefined);
   }
 
   return createPortal(
     <div
-      className="wb-modal open app-dialog-backdrop"
+      key={dialog.id}
+      className={`wb-modal open app-dialog-backdrop${closing ? ' closing' : ''}`}
       id="app-dialog-modal"
       role="dialog"
       aria-modal="true"
       aria-labelledby="app-dialog-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) settleActiveDialog(dismissValue);
+        if (e.target === e.currentTarget) closeWithValue(dismissValue);
       }}
     >
       <div className={`wb-box app-dialog-box tone-${dialog.tone}`}>
@@ -75,7 +95,7 @@ export function AppDialogHost() {
           <button
             type="button"
             className="cmd tiny"
-            onClick={() => settleActiveDialog(dismissValue)}
+            onClick={() => closeWithValue(dismissValue)}
           >
             关闭 ✕
           </button>
@@ -107,7 +127,7 @@ export function AppDialogHost() {
             <button
               type="button"
               className="cmd tiny"
-              onClick={() => settleActiveDialog(dismissValue)}
+              onClick={() => closeWithValue(dismissValue)}
             >
               {dialog.cancelText}
             </button>

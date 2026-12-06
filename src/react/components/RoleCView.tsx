@@ -144,6 +144,7 @@ export function RoleCView() {
     estMargin?: number | null;
     mode: 'auto' | 'confirm_b';
   } | null>(null);
+  const [overrideClosing, setOverrideClosing] = useState(false);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [gateAnimStep, setGateAnimStep] = useState(5);
   const [creatingDemoOrder, setCreatingDemoOrder] = useState(false);
@@ -264,15 +265,25 @@ export function RoleCView() {
     };
   }, [role, authenticated, matchOrderId, cDispatchMode, matchKey, cancellingOrderId, businessDispatching]);
 
+  function closeOverrideModal(onDone?: () => void) {
+    if (overrideClosing) return;
+    setOverrideClosing(true);
+    window.setTimeout(() => {
+      setOverrideConfirm(null);
+      setOverrideClosing(false);
+      onDone?.();
+    }, 170);
+  }
+
   // Close override confirmation modal on Escape
   useEffect(() => {
     if (!overrideConfirm) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !businessDispatching) setOverrideConfirm(null);
+      if (e.key === 'Escape' && !businessDispatching) closeOverrideModal();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [overrideConfirm, businessDispatching]);
+  }, [overrideConfirm, businessDispatching, overrideClosing]);
 
   // Clear open match if order cancelled or no longer pending
   useEffect(() => {
@@ -335,14 +346,15 @@ export function RoleCView() {
     await refreshOrdersAndSnap();
   }
 
-  async function confirmBusinessOverrideDispatch() {
-    if (!overrideConfirm || businessDispatching) return;
+  function confirmBusinessOverrideDispatch() {
+    if (!overrideConfirm || businessDispatching || overrideClosing) return;
     const target = overrideConfirm;
-    setOverrideConfirm(null);
-    await sendDispatchAction('/api/orders/dispatch', target.orderId, {
-      droneId: target.droneId,
-      mode: target.mode,
-      businessOverride: true,
+    closeOverrideModal(() => {
+      void sendDispatchAction('/api/orders/dispatch', target.orderId, {
+        droneId: target.droneId,
+        mode: target.mode,
+        businessOverride: true,
+      });
     });
   }
 
@@ -1205,13 +1217,13 @@ export function RoleCView() {
       <ConsoleBottomBar slotEl={bottomEl} />
       {overrideConfirm && typeof document !== 'undefined' && createPortal(
         <div
-          className="wb-modal open"
+          className={`wb-modal open${overrideClosing ? ' closing' : ''}`}
           id="business-override-modal"
           role="dialog"
           aria-modal="true"
           aria-labelledby="business-override-title"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !businessDispatching) setOverrideConfirm(null);
+            if (e.target === e.currentTarget && !businessDispatching) closeOverrideModal();
           }}
         >
           <div className="wb-box c-override-dialog">
@@ -1226,7 +1238,7 @@ export function RoleCView() {
                 type="button"
                 className="cmd tiny"
                 disabled={businessDispatching}
-                onClick={() => setOverrideConfirm(null)}
+                onClick={() => closeOverrideModal()}
               >
                 关闭 ✕
               </button>
@@ -1279,15 +1291,15 @@ export function RoleCView() {
                 type="button"
                 className="cmd tiny"
                 disabled={businessDispatching}
-                onClick={() => setOverrideConfirm(null)}
+                onClick={() => closeOverrideModal()}
               >
                 取消
               </button>
               <button
                 type="button"
                 className="c-override-confirm-btn"
-                disabled={businessDispatching}
-                onClick={() => void confirmBusinessOverrideDispatch()}
+                disabled={businessDispatching || overrideClosing}
+                onClick={() => confirmBusinessOverrideDispatch()}
               >
                 {businessDispatching ? '正在特批派单…' : '确认经营特批派单'}
               </button>
