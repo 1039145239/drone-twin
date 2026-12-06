@@ -223,3 +223,27 @@ export function findDetourCornerPoints(profilePoints, distances, waypoints) {
   }
   return corners;
 }
+
+/** 将无人机当前水平位置投影到三维航线折线上，返回对应的累计弧长（米），用于已飞/待飞航段实时平滑切分。 */
+export function projectPointOntoPolylineDistance(pos, points, distances) {
+  if (!pos || !points || points.length < 2 || !distances?.length) return 0;
+  let bestDistSq = Infinity;
+  let bestArc = 0;
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lenSq = dx * dx + dz * dz;
+    const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((pos.x - a.x) * dx + (pos.z - a.z) * dz) / lenSq)) : 0;
+    const px = a.x + dx * t;
+    const pz = a.z + dz * t;
+    const distSq = (pos.x - px) * (pos.x - px) + (pos.z - pz) * (pos.z - pz);
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestArc = distances[i] + (distances[i + 1] - distances[i]) * t;
+    }
+  }
+  return bestArc;
+}

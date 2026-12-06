@@ -146,3 +146,22 @@ test('manual route chevrons, dash metrics, and detour corners align with the fli
   assert.equal(corners[0].pos.z, 80);
   assert.ok(corners[0].distance > 0 && corners[0].distance < totalLength);
 });
+
+test('polyline progress projection maps autonomous flight positions onto cumulative arc length', async () => {
+  const {
+    computePolylineArcLengths,
+    projectPointOntoPolylineDistance,
+  } = await import('../src/geo/manualRouteGeometry.mjs');
+
+  const route = [
+    { x: 0, y: 40, z: 0 },
+    { x: 100, y: 40, z: 0 },
+    { x: 100, y: 40, z: 100 },
+  ];
+  const { points, distances, totalLength } = computePolylineArcLengths(route);
+
+  assert.equal(projectPointOntoPolylineDistance({ x: 0, z: 0 }, points, distances), 0);
+  assert.ok(Math.abs(projectPointOntoPolylineDistance({ x: 50, z: 4 }, points, distances) - 50) < 1e-6);
+  assert.ok(Math.abs(projectPointOntoPolylineDistance({ x: 102, z: 60 }, points, distances) - 160) < 1e-6);
+  assert.ok(Math.abs(projectPointOntoPolylineDistance({ x: 100, z: 140 }, points, distances) - totalLength) < 1e-6);
+});

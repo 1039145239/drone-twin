@@ -5,6 +5,7 @@ import './streamBus.js';
 import { createTerrain } from './geo/terrain.js';
 import { createNetwork } from './scene/routes.js';
 import { createFleet } from './scene/fleet.js';
+import { createAutoFlightRoutes } from './scene/autoFlightRoutes.js';
 import { createManualFlightRoutes } from './scene/manualFlightRoutes.js';
 import { selectManualFlightDrone } from './geo/manualFlightLeg.mjs';
 import { createLabels } from './scene/labels.js';
@@ -78,6 +79,7 @@ let buildings3d = null;
 let scenery = null;
 let glbBuildings = null;
 let fleet = null;
+let autoFlightRoutes = null;
 let manualFlightRoutes = null;
 let labels = null;
 let panels = null;
@@ -166,6 +168,7 @@ function connectSnapshotStream() {
         clockOffset = clockOffset * 0.92 + offset * 0.08;
       }
       fleet?.push(snap);
+      autoFlightRoutes?.setSnapshot(snap);
       manualFlightRoutes?.setSnapshot(snap);
       setText('stat-drones', snap.moving ?? snap.count ?? 0);
       lastConflicts = snap.conflicts || [];
@@ -177,7 +180,6 @@ function connectSnapshotStream() {
       }
       if (terrain) {
         nfz.updateNoFlyZones(snap.noflyZones || []);
-        nfz.updateDetourRoutes(snap.drones || []);
       }
       const nfzWarnEl = document.getElementById('nfz-warn-banner');
       if (nfzWarnEl) {
@@ -438,6 +440,9 @@ async function init(currentUser) {
 
   // 4. 机队：数量来自数据库
   fleet = createFleet(scene, 64);
+  fleet.routeGroup.visible = false;
+  autoFlightRoutes = createAutoFlightRoutes(scene, terrain);
+  autoFlightRoutes.setSnapshot(twinStore.getState().snapshot);
   manualFlightRoutes = createManualFlightRoutes(scene, projected, terrain);
   manualFlightRoutes.setSnapshot(twinStore.getState().snapshot);
   const droneRes = await fetch('/api/drones', { cache: 'no-store' });
@@ -680,8 +685,9 @@ function renderFrame() {
     const manualDrone = role === 'B' ? selectManualFlightDrone(placed, bManualDroneId, selectedDroneId) : null;
     twinStore.setBManualRouteBlocked(manualFlightRoutes.update(manualDrone, clock.elapsedTime));
     network.routeGroup.visible = !manualDrone;
-    fleet.routeGroup.visible = !manualDrone;
-    nfz.setDetourRoutesVisible(!manualDrone);
+    fleet.routeGroup.visible = false;
+    autoFlightRoutes.update(placed, clock.elapsedTime, { selectedId: selectedDroneId, visible: !manualDrone });
+    nfz.setDetourRoutesVisible(false);
     updateDroneLabels(placed);
 
     // 冲突连线
