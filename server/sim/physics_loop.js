@@ -226,10 +226,11 @@ function step(d, dt) {
       const climbStepM = Math.abs(d.manClimb * dt);
       addMileage(d, lat, lon);
       d.alt = Math.max(0, Math.min(150, d.alt + d.manClimb * dt));
+      const maxManualSpd = Math.max(9, getFleetCruiseMps());
       d.speedCur = Math.hypot(d.manFwd, d.manLat);
       d.vz = d.manClimb;
-      d.accelNorm = Math.max(-1, Math.min(1, d.manFwd / 12));
-      d.bankNorm = Math.max(-1, Math.min(1, d.manLat / 10));
+      d.accelNorm = Math.max(-1, Math.min(1, d.manFwd / maxManualSpd));
+      d.bankNorm = Math.max(-1, Math.min(1, d.manLat / Math.max(8, maxManualSpd * 0.85)));
       d.battery = Math.max(0, d.battery - (stepM + climbStepM * 0.4) * BATTERY_PER_M);
       const hitZone = pointInActiveNoFly(d.lat, d.lon);
       d.offRoute = !!hitZone;
@@ -763,12 +764,14 @@ function manualControl(droneId, cmd) {
   if (Number.isFinite(cmd.heading) && cmd.yawRate == null) {
     d.heading = ((cmd.heading % 360) + 360) % 360;
   }
+  const maxFwd = Math.max(9, getFleetCruiseMps());
+  const maxLat = Math.max(7.5, Number((maxFwd * 0.85).toFixed(1)));
   const fwd = cmd.vz !== undefined ? Number(cmd.vz) : Number(cmd.speed || 0);
   const lat = cmd.vx !== undefined ? Number(cmd.vx) : 0;
   const clb = cmd.climb !== undefined ? Number(cmd.climb) : 0;
   const yaw = cmd.yawRate !== undefined ? Number(cmd.yawRate) : 0;
-  d.manTargetFwd = Math.max(-10, Math.min(12, Number.isFinite(fwd) ? fwd : 0));
-  d.manTargetLat = Math.max(-10, Math.min(10, Number.isFinite(lat) ? lat : 0));
+  d.manTargetFwd = Math.max(-maxLat, Math.min(maxFwd, Number.isFinite(fwd) ? fwd : 0));
+  d.manTargetLat = Math.max(-maxLat, Math.min(maxLat, Number.isFinite(lat) ? lat : 0));
   d.manTargetClimb = Math.max(-6, Math.min(6, Number.isFinite(clb) ? clb : 0));
   d.manTargetYaw = Math.max(-120, Math.min(120, Number.isFinite(yaw) ? yaw : 0));
   d.speedCmd = d.manTargetFwd;

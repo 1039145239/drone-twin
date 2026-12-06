@@ -54,6 +54,8 @@ export function RoleBView() {
   const [globalNotice, setGlobalNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const manualIdRef = useRef<string | null>(null);
+  const manualConfirmedRef = useRef(false);
+  const cruiseMpsRef = useRef<number>(11);
   const noticeTimerRef = useRef<number | null>(null);
   const manualOrderIdRef = useRef<string | null>(null);
   const joyLeftRef = useRef({ x: 0, y: 0 });
@@ -63,6 +65,7 @@ export function RoleBView() {
   const lastZeroSentRef = useRef(false);
 
   manualIdRef.current = manualId;
+  cruiseMpsRef.current = Number(snap?.cruiseMps) > 0 ? Number(snap?.cruiseMps) : 11;
 
   const leftEl = typeof document !== 'undefined' ? document.getElementById('react-panel-left') : null;
   const rightEl = typeof document !== 'undefined' ? document.getElementById('react-panel-right') : null;
@@ -87,15 +90,17 @@ export function RoleBView() {
     const keys = manualKeysRef.current;
     const jl = joyLeftRef.current;
     const jr = joyRightRef.current;
-    const keyVz = (keys.has('KeyW') ? 11 : 0) + (keys.has('KeyS') ? -9 : 0);
-    const keyVx = (keys.has('KeyE') ? 9 : 0) + (keys.has('KeyQ') ? -9 : 0);
+    const maxFwd = Math.max(9, cruiseMpsRef.current || 11);
+    const maxLat = Number((maxFwd * 0.85).toFixed(1));
+    const keyVz = (keys.has('KeyW') ? maxFwd : 0) + (keys.has('KeyS') ? -maxLat : 0);
+    const keyVx = (keys.has('KeyE') ? maxLat : 0) + (keys.has('KeyQ') ? -maxLat : 0);
     const keyYaw =
       (keys.has('KeyD') || keys.has('ArrowRight') ? 75 : 0) +
       (keys.has('KeyA') || keys.has('ArrowLeft') ? -75 : 0);
     const keyClimb = (keys.has('ArrowUp') ? 5 : 0) + (keys.has('ArrowDown') ? -5 : 0);
 
-    const vz = Number(Math.max(-10, Math.min(12, keyVz + -jr.y * 11)).toFixed(2));
-    const vx = Number(Math.max(-10, Math.min(10, keyVx + jr.x * 9)).toFixed(2));
+    const vz = Number(Math.max(-maxLat, Math.min(maxFwd, keyVz + -jr.y * maxFwd)).toFixed(2));
+    const vx = Number(Math.max(-maxLat, Math.min(maxLat, keyVx + jr.x * maxLat)).toFixed(2));
     const yawRate = Number(Math.max(-120, Math.min(120, keyYaw + jl.x * 85)).toFixed(1));
     const climb = Number(Math.max(-6, Math.min(6, keyClimb + -jl.y * 5.5)).toFixed(2));
 
@@ -155,14 +160,18 @@ export function RoleBView() {
     if (!manualId || !snap?.drones) return;
     const controlled = snap.drones.find((d) => d.id === manualId);
     if (!controlled) return;
-    if (controlled.orderId && controlled.status === 'manual') {
-      manualOrderIdRef.current = controlled.orderId;
+    if (controlled.status === 'manual' && controlled.manualHolder === bHolder) {
+      manualConfirmedRef.current = true;
+      if (controlled.orderId) manualOrderIdRef.current = controlled.orderId;
+      return;
     }
-    if (controlled.status !== 'manual' && controlled.manualHolder !== bHolder) {
+    // 仅在后端快照已确认过接管后，再检测到退出 manual 才同步清空，避免接管瞬间旧快照误清空导致“自己锁自己”
+    if (manualConfirmedRef.current && controlled.status !== 'manual' && controlled.manualHolder !== bHolder) {
       const prevOrderId = manualOrderIdRef.current;
       const deliveredOrder = prevOrderId
         ? (snap.orders || []).find((o) => o.id === prevOrderId && o.status === 'delivered')
         : null;
+      manualConfirmedRef.current = false;
       setManualId(null);
       manualOrderIdRef.current = null;
       joyLeftRef.current = { x: 0, y: 0 };
@@ -200,6 +209,7 @@ export function RoleBView() {
       joyLeftRef.current = { x: 0, y: 0 };
       joyRightRef.current = { x: 0, y: 0 };
       setManualDeliveryNotice('');
+      manualConfirmedRef.current = false;
       manualOrderIdRef.current = snap?.drones?.find((d) => d.id === droneId)?.orderId || null;
       setManualId(droneId);
       await refreshSnapshot();
@@ -210,6 +220,7 @@ export function RoleBView() {
 
   async function releaseManual() {
     const id = manualId;
+    manualConfirmedRef.current = false;
     setManualId(null);
     joyLeftRef.current = { x: 0, y: 0 };
     joyRightRef.current = { x: 0, y: 0 };
@@ -829,7 +840,9 @@ export function RoleBView() {
                   </button>
                 ) : (
                   <button type="button" className="ctrl small" onClick={() => void startManual(active.id)}>
-                    {active.manualHolder ? `🔒 互斥锁定 (${active.manualHolder})` : '接管物理驾驶权（双摇杆）'}
+                    {active.manualHolder && active.manualHolder !== bHolder
+                      ? `🔒 互斥锁定 (${active.manualHolder})`
+                      : '接管物理驾驶权（双摇杆）'}
                   </button>
                 )}
               </div>
@@ -855,7 +868,7 @@ export function RoleBView() {
                     />
                   </div>
                   <div className="key-hint">
-                    键盘：<b>W/S</b> 前进后退 · <b>A/D</b> 偏航 · <b>Q/E</b> 横移 · <b>↑↓</b> 升降 · 松杆平稳悬停
+                    键盘：<b>W/S</b> 前进后退 · <b>A/D</b> 偏航 · <b>Q/E</b> 横移 · <b>↑↓</b> 升降 · 限速 <b>{snap?.cruiseMps ?? 11} m/s</b>
                   </div>
                 </>
               )}
