@@ -130,6 +130,19 @@ export function RoleCView() {
   const [pending, setPending] = useState<OrderMatchPending | null>(null);
   const [verifiedMatch, setVerifiedMatch] = useState<string | null>(null);
   const [businessDispatching, setBusinessDispatching] = useState(false);
+  const [overrideConfirm, setOverrideConfirm] = useState<{
+    orderId: string;
+    fromPort: string;
+    toPort: string;
+    weightKg: number;
+    droneId: string;
+    model: string;
+    yearSorties: number;
+    estRevenue?: number | null;
+    unitCost?: number;
+    estMargin?: number | null;
+    mode: 'auto' | 'confirm_b';
+  } | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [gateAnimStep, setGateAnimStep] = useState(5);
   const [creatingDemoOrder, setCreatingDemoOrder] = useState(false);
@@ -250,11 +263,22 @@ export function RoleCView() {
     };
   }, [role, authenticated, matchOrderId, cDispatchMode, matchKey, cancellingOrderId, businessDispatching]);
 
+  // Close override confirmation modal on Escape
+  useEffect(() => {
+    if (!overrideConfirm) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !businessDispatching) setOverrideConfirm(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [overrideConfirm, businessDispatching]);
+
   // Clear open match if order cancelled or no longer pending
   useEffect(() => {
     if (pending && (!canShowMatch || cancelledIds.has(pending.order.id) || (previewRow && previewRow.status !== 'pending'))) {
       setPending(null);
       setVerifiedMatch(null);
+      setOverrideConfirm((cur) => (cur?.orderId === pending.order.id ? null : cur));
     }
   }, [pending?.order.id, canShowMatch, previewRow?.status, cancelledIds.size]);
 
@@ -310,16 +334,13 @@ export function RoleCView() {
     await refreshOrdersAndSnap();
   }
 
-  function handleBusinessOverrideDispatch(orderId: string, droneId: string, unitCost?: number, estMargin?: number | null) {
-    const costTxt = Number.isFinite(unitCost) ? `¥${Number(unitCost).toFixed(2)}` : '—';
-    const marginTxt = Number.isFinite(estMargin) ? `¥${Number(estMargin).toFixed(2)}` : '—';
-    const ok = window.confirm(
-      `确认对订单 ${orderId} 启用【经营特批派单】？\n指派机体：${droneId}\n动态单次成本：${costTxt} · 预计毛利：${marginTxt}\n（仅放行第⑤项毛利约束，前四项安全与空域约束已通过）`
-    );
-    if (!ok) return;
-    void sendDispatchAction('/api/orders/dispatch', orderId, {
-      droneId,
-      mode: cDispatchMode,
+  async function confirmBusinessOverrideDispatch() {
+    if (!overrideConfirm || businessDispatching) return;
+    const target = overrideConfirm;
+    setOverrideConfirm(null);
+    await sendDispatchAction('/api/orders/dispatch', target.orderId, {
+      droneId: target.droneId,
+      mode: target.mode,
       businessOverride: true,
     });
   }
@@ -649,7 +670,21 @@ export function RoleCView() {
                                 className="cmd tiny warn business-override"
                                 disabled={dispatchControlsBusy || isMelt || !matchVerified}
                                 title={matchVerified ? '前四项约束全部达标，点击可经营特批放行第⑤项毛利约束' : '正在同步最新五约束校核…'}
-                                onClick={() => handleBusinessOverrideDispatch(pending.order.id, c.drone, c.unit_cost, c.est_margin)}
+                                onClick={() =>
+                                  setOverrideConfirm({
+                                    orderId: pending.order.id,
+                                    fromPort: pending.order.from_port,
+                                    toPort: pending.order.to_port,
+                                    weightKg: pending.order.weight_kg,
+                                    droneId: c.drone,
+                                    model: c.model || 'DJI T100S',
+                                    yearSorties: Number(c.year_sorties ?? 0),
+                                    estRevenue: c.est_revenue,
+                                    unitCost: c.unit_cost,
+                                    estMargin: c.est_margin,
+                                    mode: cDispatchMode,
+                                  })
+                                }
                               >
                                 经营特批派单
                               </button>
@@ -1160,6 +1195,99 @@ export function RoleCView() {
         rightEl
       )}
       <ConsoleBottomBar slotEl={bottomEl} />
+      {overrideConfirm && typeof document !== 'undefined' && createPortal(
+        <div
+          className="wb-modal open"
+          id="business-override-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="business-override-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !businessDispatching) setOverrideConfirm(null);
+          }}
+        >
+          <div className="wb-box c-override-dialog">
+            <div className="wb-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="badge warn">⚠ 经营特批</span>
+                <h3 id="business-override-title" style={{ margin: 0, color: '#fff', fontSize: 15 }}>
+                  确认启用经营特批派单
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="cmd tiny"
+                disabled={businessDispatching}
+                onClick={() => setOverrideConfirm(null)}
+              >
+                关闭 ✕
+              </button>
+            </div>
+
+            <div className="c-override-banner">
+              <b>✓ 前四项安全与空域约束全部达标</b>
+              <span>仅放行第⑤项综合毛利约束，派单后将写入经营特批审计日志。</span>
+            </div>
+
+            <div className="c-override-grid">
+              <div className="c-override-cell">
+                <span>订单与航线</span>
+                <b>{overrideConfirm.orderId}</b>
+                <small>
+                  {overrideConfirm.fromPort} → {overrideConfirm.toPort} · {overrideConfirm.weightKg}kg
+                </small>
+              </div>
+              <div className="c-override-cell">
+                <span>指派机体与模式</span>
+                <b style={{ color: '#6ee7ff' }}>
+                  {overrideConfirm.droneId} · {overrideConfirm.model.replace(/^DJI\s+/i, '')}
+                </b>
+                <small>{overrideConfirm.mode === 'confirm_b' ? '模式二 · 派给 B 岗安检' : '模式一 · 指令自动飞行'}</small>
+              </div>
+              <div className="c-override-cell">
+                <span>报价 / 动态单次成本</span>
+                <b>
+                  {Number.isFinite(overrideConfirm.estRevenue) ? `¥${Number(overrideConfirm.estRevenue).toFixed(2)}` : '—'}
+                  {' / '}
+                  <em style={{ fontStyle: 'normal', color: '#ffd27a' }}>
+                    {Number.isFinite(overrideConfirm.unitCost) ? `¥${Number(overrideConfirm.unitCost).toFixed(2)}` : '—'}
+                  </em>
+                </b>
+                <small>本年 {overrideConfirm.yearSorties}+1 架次动态摊薄</small>
+              </div>
+              <div className="c-override-cell">
+                <span>预计单次毛利</span>
+                <b style={{ color: '#ff7b88' }}>
+                  {Number.isFinite(overrideConfirm.estMargin)
+                    ? `${Number(overrideConfirm.estMargin) < 0 ? '−' : ''}¥${Math.abs(Number(overrideConfirm.estMargin)).toFixed(2)}`
+                    : '—'}
+                </b>
+                <small>单次成本高于当前订单报价</small>
+              </div>
+            </div>
+
+            <div className="c-override-foot">
+              <button
+                type="button"
+                className="cmd tiny"
+                disabled={businessDispatching}
+                onClick={() => setOverrideConfirm(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="c-override-confirm-btn"
+                disabled={businessDispatching}
+                onClick={() => void confirmBusinessOverrideDispatch()}
+              >
+                {businessDispatching ? '正在特批派单…' : '确认经营特批派单'}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </>
   );
 }

@@ -3064,6 +3064,96 @@
     min-width: 0;
     box-sizing: border-box;
   }
+
+  /* C 岗经营特批派单自定义暗色毛玻璃确认弹窗 */
+  .c-override-dialog {
+    max-width: 480px;
+    border-color: rgba(255, 176, 32, 0.42);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 176, 32, 0.14);
+  }
+  .c-override-banner {
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: rgba(43, 224, 138, 0.1);
+    border: 1px solid rgba(43, 224, 138, 0.32);
+    margin-bottom: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .c-override-banner b {
+    font-size: 12px;
+    color: #7df5b8;
+  }
+  .c-override-banner span {
+    font-size: 11px;
+    color: #a8c7de;
+  }
+  .c-override-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .c-override-cell {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(12, 26, 44, 0.85);
+    border: 1px solid rgba(86, 165, 220, 0.2);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .c-override-cell span {
+    font-size: 10.5px;
+    color: #87a6c2;
+  }
+  .c-override-cell b {
+    font-size: 13.5px;
+    color: #eaf6ff;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .c-override-cell small {
+    font-size: 10px;
+    color: #7492ad;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .c-override-foot {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+  }
+  .c-override-confirm-btn {
+    padding: 7px 16px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 192, 72, 0.7);
+    background: linear-gradient(135deg, rgba(255, 176, 32, 0.92), rgba(245, 130, 32, 0.92));
+    color: #1a0f00;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 16px rgba(255, 160, 32, 0.28);
+    transition: transform 0.15s ease, box-shadow 0.2s ease, filter 0.2s ease;
+  }
+  .c-override-confirm-btn:hover:not(:disabled) {
+    filter: brightness(1.06);
+    box-shadow: 0 6px 20px rgba(255, 176, 32, 0.42);
+  }
+  .c-override-confirm-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .c-override-confirm-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
   .a-sens-controls {
     display: flex;
     flex-direction: column;
