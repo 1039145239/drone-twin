@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
-import { showAlert } from '../utils/dialog';
+import { showAlert, showConfirm } from '../utils/dialog';
 import { FleetPool } from './FleetPool';
 import { DualJoystick } from './DualJoystick';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
-import type { AwaitingBOrder, DroneSnapshot, MaintAdviceItem, TwinSnapshot } from '../../types/twin';
+import type { AwaitingBOrder, DroneSnapshot, FleetPolicy, MaintAdviceItem, TwinSnapshot } from '../../types/twin';
 
 const KIND_STATUS: Record<string, string> = {
   idle: '待机可接单',
@@ -49,8 +49,12 @@ export function RoleBView() {
   const [manualDeliveryNotice, setManualDeliveryNotice] = useState('');
   const [maintAdvice, setMaintAdvice] = useState<MaintAdviceItem[]>([]);
   const [pendingPreflightIds, setPendingPreflightIds] = useState<string[]>([]);
+  const [policySaving, setPolicySaving] = useState(false);
+  const [batchBusy, setBatchBusy] = useState<string | null>(null);
+  const [globalNotice, setGlobalNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const manualIdRef = useRef<string | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
   const manualOrderIdRef = useRef<string | null>(null);
   const joyLeftRef = useRef({ x: 0, y: 0 });
   const joyRightRef = useRef({ x: 0, y: 0 });
@@ -240,22 +244,92 @@ export function RoleBView() {
     }
   }
 
-  const active = role === 'B' ? getActiveBDrone(snap, selectedDroneId, manualId) : null;
-  const hideRightInB = role === 'B' && !active;
+  useEffect(() => () => {
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+  }, []);
 
-  useEffect(() => {
-    if (role !== 'B') return;
-    const panel = rightEl?.closest('#panel-right') as HTMLElement | null;
-    if (!panel) return;
-    panel.classList.toggle('panel-right-hidden', hideRightInB);
-    return () => {
-      panel.classList.remove('panel-right-hidden');
-    };
-  }, [role, rightEl, hideRightInB]);
+  function flashGlobalNotice(ok: boolean, text: string) {
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    setGlobalNotice({ ok, text });
+    noticeTimerRef.current = window.setTimeout(() => setGlobalNotice(null), 3600);
+  }
+
+  async function updateFleetPolicy(patch: Partial<FleetPolicy>) {
+    if (policySaving) return;
+    setPolicySaving(true);
+    try {
+      const res = await fetch('/api/b/fleet-policy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string; fleetPolicy?: FleetPolicy; cruiseMps?: number };
+      if (!res.ok || !data.ok) throw new Error(data.error || '策略更新失败');
+      if (patch.autoLowBatteryReturn !== undefined) {
+        flashGlobalNotice(true, patch.autoLowBatteryReturn ? '已开启低电量自动返航充电' : '已关闭低电自动返航（改为仅告警）');
+      } else if (patch.lowBatteryThresholdPct !== undefined) {
+        flashGlobalNotice(true, `返航充电阈值已设为 ${patch.lowBatteryThresholdPct}%`);
+      } else if (patch.returnHomeAfterDelivery !== undefined) {
+        flashGlobalNotice(true, patch.returnHomeAfterDelivery ? '已切换：完单自动归巢充电' : '已切换：完单就地驿站待命');
+      } else if (patch.cruiseSpeedMode !== undefined) {
+        flashGlobalNotice(true, `全机队巡航速度已调至 ${data.cruiseMps ?? 11} m/s`);
+      }
+      await refreshSnapshot();
+    } catch (error) {
+      await showAlert(error instanceof Error ? error.message : '全局策略更新失败', { title: '策略设置失败', tone: 'bad' });
+    } finally {
+      setPolicySaving(false);
+    }
+  }
+
+  async function runFleetBatch(action: 'pause_all' | 'resume_all' | 'return_all' | 'charge_low' | 'reset_faults') {
+    if (batchBusy) return;
+    if (action === 'return_all') {
+      const ok = await showConfirm('确认向全部在飞及外站待命机体下发返航归巢指令？', {
+        title: '全员返航确认',
+        detail: '正在手动接管的机体不受影响；其余在飞与外站机体将自动飞回常驻母巢。',
+        tone: 'warn',
+        confirmText: '确认全员返航',
+      });
+      if (!ok) return;
+    }
+    setBatchBusy(action);
+    try {
+      const res = await fetch('/api/b/fleet-cmd', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string; note?: string; count?: number };
+      if (!res.ok || !data.ok) throw new Error(data.error || '群控指令执行失败');
+      flashGlobalNotice(Boolean(data.count), data.note || '指令已执行');
+      await refreshSnapshot();
+    } catch (error) {
+      await showAlert(error instanceof Error ? error.message : '群控指令执行失败', { title: '群控失败', tone: 'bad' });
+    } finally {
+      setBatchBusy(null);
+    }
+  }
+
+  const active = role === 'B' ? getActiveBDrone(snap, selectedDroneId, manualId) : null;
 
   if (role !== 'B' || !leftEl || !rightEl) return null;
 
   const isFault = Boolean(active?.status === 'fault' || active?.offRoute);
+  const allDrones = (snap?.drones || []).filter((d) => !d.reviewStatus || d.reviewStatus === 'approved');
+  const flyingCount = allDrones.filter((d) => ['takeoff', 'enroute', 'returning', 'hovering', 'landing', 'manual'].includes(d.status)).length;
+  const idleCount = allDrones.filter((d) => d.status === 'idle').length;
+  const chargingCount = allDrones.filter((d) => d.status === 'charging').length;
+  const alertDroneCount = allDrones.filter((d) => d.status === 'fault' || d.offRoute || d.landed).length;
+  const pausedCount = allDrones.filter((d) => d.paused && !d.manual).length;
+  const faultCount = allDrones.filter((d) => d.status === 'fault' || d.landed).length;
+
+  const fleetPolicy: FleetPolicy = snap?.fleetPolicy ?? {
+    autoLowBatteryReturn: true,
+    lowBatteryThresholdPct: 30,
+    returnHomeAfterDelivery: false,
+    cruiseSpeedMode: 'standard',
+  };
 
   const spdMps = Number(active?.speedMps || 0);
   const spdKmh = (spdMps * 3.6).toFixed(1);
@@ -300,13 +374,304 @@ export function RoleBView() {
     );
   }
 
+  const awaitingList = snap?.awaitingBOrders || [];
+  const globalMaintList = maintAdvice.slice(0, 3);
+
   return (
     <>
       {createPortal(<FleetPool />, leftEl)}
-      {active &&
-        createPortal(
+      {createPortal(
+        !active ? (
+          <div className="b-global-pane">
+            <div className="b-global-head">
+              <div className="b-global-title-wrap">
+                <span className={`b-live-dot${alertDroneCount > 0 ? ' alert' : ''}`} />
+                <div>
+                  <h3 className="b-global-title">全机队控制</h3>
+                  <span className="b-global-sub">FLEET OPS · {allDrones.length} 架</span>
+                </div>
+              </div>
+              <span className={`badge ${alertDroneCount > 0 ? 'bad' : 'ok'}`} style={{ whiteSpace: 'nowrap' }}>
+                {alertDroneCount > 0 ? `● ${alertDroneCount} 异常` : '● 全场正常'}
+              </span>
+            </div>
+
+            <div className="b-pulse-grid">
+              <div className="b-pulse-cell tone-cyan">
+                <b>{flyingCount}</b>
+                <span>在飞</span>
+              </div>
+              <div className="b-pulse-cell tone-green">
+                <b>{idleCount}</b>
+                <span>待命</span>
+              </div>
+              <div className="b-pulse-cell tone-amber">
+                <b>{chargingCount}</b>
+                <span>充电</span>
+              </div>
+              <div className={`b-pulse-cell ${alertDroneCount > 0 ? 'tone-red' : 'tone-muted'}`}>
+                <b>{alertDroneCount}</b>
+                <span>异常</span>
+              </div>
+            </div>
+
+            {awaitingList.length > 0 && (
+              <div className="b-global-sec">
+                <div className="b-sec-label">
+                  <span>待安检放行</span>
+                  <em className="b-sec-count warn">{awaitingList.length}</em>
+                </div>
+                {awaitingList.map((bo) => {
+                  const key = String(bo.taskId ?? bo.id);
+                  const busy = pendingPreflightIds.includes(key);
+                  return (
+                    <div key={key} className={`b-confirm-card${bo.timedOut ? ' urgent' : ''}`}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                        <button
+                          type="button"
+                          className="b-link-drone"
+                          onClick={() => twinStore.pickDrone(bo.droneId)}
+                          title="点击查看单机遥测与 3D 位置"
+                        >
+                          📥 {bo.droneId} · {bo.id}
+                        </button>
+                        <span className={`badge ${bo.timedOut ? 'bad' : 'warn'}`}>
+                          {bo.timedOut ? '超时' : `${bo.remainSec}s`}
+                        </span>
+                      </div>
+                      <div className="muted small" style={{ marginBottom: 5 }}>
+                        {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} ({bo.weight_kg}kg)
+                      </div>
+                      <button
+                        type="button"
+                        className="ctrl small go"
+                        style={{ width: '100%' }}
+                        disabled={busy || bo.preflightOk === false}
+                        title={bo.preflightBlockers?.join('、')}
+                        onClick={() => handleConfirmOrder(bo)}
+                      >
+                        {busy ? '放行中…' : '✓ 安检合格 · 放行起飞'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="b-tech-card">
+              <div className="b-sec-label">
+                <span>能源与飞行策略</span>
+                <span className="b-sec-meta">{snap?.cruiseMps ?? 11} m/s</span>
+              </div>
+
+              <div className="b-policy-row">
+                <div className="b-policy-info">
+                  <b>低电量自动返航充电</b>
+                  <span>
+                    {fleetPolicy.autoLowBatteryReturn
+                      ? `低于 ${fleetPolicy.lowBatteryThresholdPct}% 或回程余量不足时自动返航`
+                      : '已关闭：低电仅触发预警，由人工决策'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={fleetPolicy.autoLowBatteryReturn}
+                  aria-label="低电量自动返航充电"
+                  className={`b-switch${fleetPolicy.autoLowBatteryReturn ? ' on' : ''}`}
+                  disabled={policySaving}
+                  onClick={() => void updateFleetPolicy({ autoLowBatteryReturn: !fleetPolicy.autoLowBatteryReturn })}
+                >
+                  <i />
+                </button>
+              </div>
+
+              {fleetPolicy.autoLowBatteryReturn && (
+                <div className="b-thresh-row">
+                  <span className="b-thresh-lbl">返航充电阈值</span>
+                  <div className="b-pill-group">
+                    {([20, 30, 40] as const).map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        className={`b-mini-pill${fleetPolicy.lowBatteryThresholdPct === pct ? ' on' : ''}`}
+                        disabled={policySaving}
+                        onClick={() => void updateFleetPolicy({ lowBatteryThresholdPct: pct })}
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="b-policy-divider" />
+
+              <div className="b-policy-row">
+                <div className="b-policy-info">
+                  <b>完单自动归巢充电</b>
+                  <span>
+                    {fleetPolicy.returnHomeAfterDelivery
+                      ? '送达后自动返航回母巢补电'
+                      : '送达后就地驿站待命，减少空驶'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={fleetPolicy.returnHomeAfterDelivery}
+                  aria-label="完单自动归巢充电"
+                  className={`b-switch${fleetPolicy.returnHomeAfterDelivery ? ' on' : ''}`}
+                  disabled={policySaving}
+                  onClick={() => void updateFleetPolicy({ returnHomeAfterDelivery: !fleetPolicy.returnHomeAfterDelivery })}
+                >
+                  <i />
+                </button>
+              </div>
+
+              <div className="b-policy-divider" />
+
+              <div className="b-speed-block">
+                <div className="b-speed-head">
+                  <b>全机队巡航速度</b>
+                  <span>实时联动 3D 航速</span>
+                </div>
+                <div className="b-seg-3">
+                  {(
+                    [
+                      ['eco', '节能', '9m/s'],
+                      ['standard', '标准', '11m/s'],
+                      ['fast', '疾速', '15m/s'],
+                    ] as Array<['eco' | 'standard' | 'fast', string, string]>
+                  ).map(([modeKey, lbl, mps]) => (
+                    <button
+                      key={modeKey}
+                      type="button"
+                      className={`b-seg-btn${fleetPolicy.cruiseSpeedMode === modeKey ? ' on' : ''}`}
+                      disabled={policySaving}
+                      onClick={() => void updateFleetPolicy({ cruiseSpeedMode: modeKey })}
+                    >
+                      <b>{lbl}</b>
+                      <small>{mps}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="b-tech-card">
+              <div className="b-sec-label">
+                <span>机队一键群控</span>
+                <span className="b-sec-meta">跳过手动锁定机</span>
+              </div>
+
+              <div className="b-cmd-grid">
+                {pausedCount > 0 ? (
+                  <button
+                    type="button"
+                    className="b-cmd-tile go"
+                    disabled={batchBusy !== null}
+                    onClick={() => void runFleetBatch('resume_all')}
+                  >
+                    <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4" /></svg>
+                    <span>恢复飞行</span>
+                    <small>{pausedCount} 架悬停中</small>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="b-cmd-tile warn"
+                    disabled={batchBusy !== null || flyingCount === 0}
+                    onClick={() => void runFleetBatch('pause_all')}
+                  >
+                    <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
+                    <span>全员悬停</span>
+                    <small>{flyingCount > 0 ? `${flyingCount} 架在飞` : '当前无在飞'}</small>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="b-cmd-tile cyan"
+                  disabled={batchBusy !== null}
+                  onClick={() => void runFleetBatch('return_all')}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M9 14L4 9l5-5" />
+                    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+                  </svg>
+                  <span>全员返航</span>
+                  <small>召回母巢</small>
+                </button>
+
+                <button
+                  type="button"
+                  className="b-cmd-tile"
+                  disabled={batchBusy !== null}
+                  onClick={() => void runFleetBatch('charge_low')}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                  </svg>
+                  <span>低电充电</span>
+                  <small>待命机补电</small>
+                </button>
+
+                <button
+                  type="button"
+                  className={`b-cmd-tile${faultCount > 0 ? ' danger' : ''}`}
+                  disabled={batchBusy !== null || faultCount === 0}
+                  onClick={() => void runFleetBatch('reset_faults')}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                    <path d="M3 3v5h5" />
+                  </svg>
+                  <span>故障复位</span>
+                  <small>{faultCount > 0 ? `${faultCount} 架待复位` : '无故障机'}</small>
+                </button>
+              </div>
+
+              {globalNotice && (
+                <div className={`b-global-feedback${globalNotice.ok ? ' ok' : ''}`} role="status">
+                  {globalNotice.text}
+                </div>
+              )}
+            </div>
+
+            {globalMaintList.length > 0 && (
+              <div className="b-tech-card compact">
+                <div className="b-sec-label">
+                  <span>维保预警</span>
+                  <em className="b-sec-count">{maintAdvice.length}</em>
+                </div>
+                <div className="b-maint-list">
+                  {globalMaintList.map((adv, idx) => (
+                    <button
+                      key={`${adv.droneId}-${idx}`}
+                      type="button"
+                      className={`b-maint-row ${adv.level === 'critical' ? 'critical' : 'warn'}`}
+                      onClick={() => twinStore.pickDrone(adv.droneId)}
+                      title="点击选中该无人机进入单机操控"
+                    >
+                      <div className="b-maint-top">
+                        <b>{adv.droneId}</b>
+                        <span>{adv.cycles}/{adv.maxCycles} 次</span>
+                      </div>
+                      <p>{adv.advice}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="b-global-foot-hint">
+              点击左侧运力池或 3D 机体切换至单机遥测与摇杆操控
+            </div>
+          </div>
+        ) : (
           <>
-            {(snap?.awaitingBOrders || []).map((bo) => {
+            {awaitingList.map((bo) => {
               const key = String(bo.taskId ?? bo.id);
               const busy = pendingPreflightIds.includes(key);
               return (
@@ -356,9 +721,9 @@ export function RoleBView() {
                     className="cmd tiny"
                     style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
                     onClick={() => twinStore.pickDrone(null)}
-                    title="取消选中并隐藏右侧操控面板"
+                    title="返回全机队控制面板"
                   >
-                    取消
+                    全局
                   </button>
                 )}
               </div>
@@ -521,9 +886,10 @@ export function RoleBView() {
                   ))}
                 </>
               )}
-          </>,
-          rightEl
-        )}
+          </>
+        ),
+        rightEl
+      )}
       <ConsoleBottomBar slotEl={bottomEl} />
     </>
   );

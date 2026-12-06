@@ -68,6 +68,7 @@ export interface DroneSnapshot {
   detourActive: boolean;
   manual: boolean;
   manualHolder: string | null;
+  paused?: boolean;
   battery: number;
   rangeKm: number;
   model: string;
@@ -580,12 +581,20 @@ export interface WeatherLandBatch {
   remainSec: number;
 }
 
+export interface FleetPolicy {
+  autoLowBatteryReturn: boolean;
+  lowBatteryThresholdPct: 20 | 30 | 40 | number;
+  returnHomeAfterDelivery: boolean;
+  cruiseSpeedMode: 'eco' | 'standard' | 'fast';
+}
+
 export interface TwinSnapshot {
   ts: number;
   timeScale: number;
   cruiseMps: number;
   autoConfirmOrders?: boolean;
   defaultDispatchMode?: 'auto' | 'confirm_b' | string;
+  fleetPolicy?: FleetPolicy;
   count: number;
   moving: number;
   dispatched: number;

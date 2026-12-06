@@ -204,6 +204,30 @@ function createSimOpsRoutes({ getStreamStats }) {
 
     '/api/b/confirm': async ({ orderId, actor, taskId }) => sim.confirmByB(orderId, actor || 'B', taskId),
 
+    '/api/b/fleet-policy': async (body) => {
+      const r = sim.setFleetPolicy(body || {});
+      await writeAuditLog({
+        query,
+        actor: 'B岗作业',
+        actionType: 'fleet_policy',
+        targetId: 'global',
+        summary: `更新机队策略：低电自动返航=${r.fleetPolicy.autoLowBatteryReturn ? '开' : '关'}(${r.fleetPolicy.lowBatteryThresholdPct}%) · 完单归巢=${r.fleetPolicy.returnHomeAfterDelivery ? '开' : '关'} · 速度=${r.fleetPolicy.cruiseSpeedMode}`,
+      });
+      return r;
+    },
+
+    '/api/b/fleet-cmd': async ({ action }) => {
+      const r = await sim.fleetBatchCommand(action);
+      await writeAuditLog({
+        query,
+        actor: 'B岗作业',
+        actionType: 'fleet_batch_cmd',
+        targetId: action,
+        summary: r.note || `机队群控：${action}（影响 ${r.count} 架）`,
+      });
+      return r;
+    },
+
     '/api/demo/fault': async (body) => sim.injectFault(body?.droneId),
 
     '/api/weather/meltdown': async (body) => sim.setWeatherMeltdown(!!body?.active, body?.reason),

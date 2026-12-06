@@ -44,6 +44,8 @@ const POST_ADMIN_PERMS = {
   '/api/a/drone/save': ['A'],
   '/api/a/drone/judge': ['A'],
   '/api/b/confirm': ['B'],
+  '/api/b/fleet-policy': ['B'],
+  '/api/b/fleet-cmd': ['B'],
   '/api/drone/manual': ['B'],
   '/api/drone/cmd': ['B', 'C'],
   '/api/demo/fault': ['B', 'C'],

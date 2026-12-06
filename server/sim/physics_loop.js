@@ -17,10 +17,12 @@ function reportStateWriteFailure(err) {
 const {
   state,
   CRUISE_MPS,
+  SPEED_MODE_MPS,
   BATTERY_PER_M,
   CHARGE_PCT_PER_S,
   CONFLICT_H,
   CONFLICT_V,
+  getFleetCruiseMps,
   pushAlert,
   logEvent,
   dispatchConflict,
@@ -77,15 +79,23 @@ function resetManualVelocity(d) {
   d.bankNorm = 0;
 }
 
+function shouldAutoReturnForBattery(d) {
+  const policy = state.fleetPolicy;
+  if (policy?.returnHomeAfterDelivery) return true;
+  if (policy && policy.autoLowBatteryReturn === false) return false;
+  const threshold = Number(policy?.lowBatteryThresholdPct ?? LOW_BATTERY_RETURN_PCT);
+  return d.battery < threshold;
+}
+
 /**
  * 送达卸货后的状态转移：
- * - 电量充足（>= 35%）且无气象熔断时，在送达起降点就地降落待命接下一单，避免空驶返航；
- * - 电量低于 35% 或处于气象熔断时，自动返航回常驻母巢充电。
+ * - 电量充足且未开启完单自动归巢时，在送达起降点就地降落待命接下一单，避免空驶返航；
+ * - 电量低于阈值（且开启自动返航）、开启完单归巢或处于气象熔断时，自动返航回常驻母巢充电。
  */
 function transitionAfterDelivery(d, destPort) {
   d.payloadLoaded = false;
   d.hatchLocked = true;
-  if (d.battery < LOW_BATTERY_RETURN_PCT || state.weatherMeltdown.active || !destPort) {
+  if (shouldAutoReturnForBattery(d) || state.weatherMeltdown.active || !destPort) {
     const back = d.home;
     d.parkPort = back;
     d.landedAway = false;
@@ -411,13 +421,14 @@ function step(d, dt) {
         // 空中大角度改航时平滑减速压弯，避免猛刹后仰或横滑抖动
         fTurn = 0.42 + 0.58 * Math.max(0, Math.cos((errDeg * Math.PI) / 180));
       }
-      const targetSimSpeed = CRUISE_MPS * Math.min(fAcc, fBrk) * fTurn;
+      const cruiseMps = getFleetCruiseMps();
+      const targetSimSpeed = cruiseMps * Math.min(fAcc, fBrk) * fTurn;
       const prevSimSpeed = d.simSpeedCur || 0;
       const speedRate = d.midAirReroute ? 3.2 : 6.5;
       const curSimSpeed = prevSimSpeed + (targetSimSpeed - prevSimSpeed) * Math.min(1, scaled * speedRate);
       d.simSpeedCur = curSimSpeed;
       d.speedCur = curSimSpeed * ts;
-      const rawAccel = ((targetSimSpeed - prevSimSpeed) / CRUISE_MPS) * (d.midAirReroute ? 1.1 : 2.4)
+      const rawAccel = ((targetSimSpeed - prevSimSpeed) / cruiseMps) * (d.midAirReroute ? 1.1 : 2.4)
         + (fBrk < 0.96 ? -(1 - fBrk) * 0.9 : fAcc < 0.96 ? (1 - fAcc) * 0.65 : 0);
       d.accelNorm = Math.max(-1, Math.min(1, rawAccel));
       d.bankNorm = 0;
@@ -446,32 +457,47 @@ function step(d, dt) {
       d.offRoute = !!autoHitZone;
       d.nfzZone = autoHitZone ? { id: autoHitZone.id, name: autoHitZone.name } : null;
 
-      // 低电量自动返航：留不够回程电量就放弃当前任务
+      // 低电量自动返航：开启时留不够回程电量自动返航并弃单；关闭时仅告警由 B 岗人工决策
       if (d.phase === 'enroute') {
         const home = d.home;
         const distHome = haversine(d.lat, d.lon, home.lat, home.lon);
         const need = distHome * BATTERY_PER_M * 1.25 + 5;
         if (d.battery < need) {
-          d.toId = home.id;
-          setupLeg(d, { lon: d.lon, lat: d.lat }, home, 22);
-          d.phase = 'returning';
-          d.stage = 'returning';
-          // 弃单：订单退回池子并挂起，等人工改派
-          if (d.orderId) {
-            const o = state.orders.find((x) => x.id === d.orderId);
-            if (o) {
-              o.status = 'pending';
-              o.hold = true;
-              o.aborted = true;
-              o.reason = '低电量弃单';
-              query("UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('assigned','in_flight')", [o.id]).catch(reportStateWriteFailure);
+          if (state.fleetPolicy?.autoLowBatteryReturn !== false) {
+            d._lowBatWarned = false;
+            d.toId = home.id;
+            setupLeg(d, { lon: d.lon, lat: d.lat }, home, 22);
+            d.phase = 'returning';
+            d.stage = 'returning';
+            // 弃单：订单退回池子并挂起，等人工改派
+            if (d.orderId) {
+              const o = state.orders.find((x) => x.id === d.orderId);
+              if (o) {
+                o.status = 'pending';
+                o.hold = true;
+                o.aborted = true;
+                o.reason = '低电量弃单';
+                query("UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('assigned','in_flight')", [o.id]).catch(reportStateWriteFailure);
+              }
             }
+            logEvent('low_battery', 2, d.id, {
+              battery: Math.round(d.battery),
+              need: Math.round(need),
+              aborted: d.orderId,
+            });
+          } else if (!d._lowBatWarned) {
+            d._lowBatWarned = true;
+            pushAlert(
+              'warn',
+              'LOW_BATTERY_MANUAL',
+              `${d.id} 低电量预警（自动返航已关）`,
+              `当前电量 ${d.battery.toFixed(1)}% 低于回程安全需求 ${need.toFixed(1)}%，请 B 岗人工决定继续完单或下发返航`,
+              d.id,
+              d.orderId || null
+            );
           }
-          logEvent('low_battery', 2, d.id, {
-            battery: Math.round(d.battery),
-            need: Math.round(need),
-            aborted: d.orderId,
-          });
+        } else if (d._lowBatWarned && d.battery > need + 6) {
+          d._lowBatWarned = false;
         }
       }
 
@@ -549,7 +575,7 @@ function step(d, dt) {
         if (d.landedAway) {
           d.phase = 'landed';
         } else if (d.parkPort && d.home && d.parkPort.id !== d.home.id) {
-          if (d.battery < LOW_BATTERY_RETURN_PCT || state.weatherMeltdown.active) {
+          if (shouldAutoReturnForBattery(d) || state.weatherMeltdown.active) {
             d.parkPort = d.home;
             d.toId = d.home.id;
             setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22);
@@ -562,7 +588,9 @@ function step(d, dt) {
           }
         } else {
           d.parkPort = d.home;
-          d.phase = d.battery < 50 ? 'charging' : 'idle';
+          const autoChargeOn = state.fleetPolicy?.autoLowBatteryReturn !== false;
+          const chargeCut = Math.max(50, Number(state.fleetPolicy?.lowBatteryThresholdPct ?? LOW_BATTERY_RETURN_PCT) + 15);
+          d.phase = autoChargeOn && d.battery < chargeCut ? 'charging' : 'idle';
         }
         d.dirty = true;
       }
@@ -1210,6 +1238,137 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
   return { ok: true, active: true, recalled, liftAffected: liftAffected.length, agriAffected: agriAffected.length };
 }
 
+function setFleetPolicy(patch = {}) {
+  const cur = state.fleetPolicy;
+  if (patch.autoLowBatteryReturn !== undefined) {
+    cur.autoLowBatteryReturn = Boolean(patch.autoLowBatteryReturn);
+    if (cur.autoLowBatteryReturn) {
+      for (const d of state.drones.values()) d._lowBatWarned = false;
+    }
+  }
+  if (patch.lowBatteryThresholdPct !== undefined) {
+    const pct = Number(patch.lowBatteryThresholdPct);
+    if (![20, 30, 40].includes(pct)) throw new AppError('低电返航阈值仅支持 20% / 30% / 40%');
+    cur.lowBatteryThresholdPct = pct;
+  }
+  if (patch.returnHomeAfterDelivery !== undefined) {
+    cur.returnHomeAfterDelivery = Boolean(patch.returnHomeAfterDelivery);
+  }
+  if (patch.cruiseSpeedMode !== undefined) {
+    if (!SPEED_MODE_MPS[patch.cruiseSpeedMode]) throw new AppError('巡航速度档仅支持 eco / standard / fast');
+    cur.cruiseSpeedMode = patch.cruiseSpeedMode;
+  }
+  const cruiseMps = getFleetCruiseMps();
+  logEvent('fleet_policy', 1, null, { ...cur, cruiseMps }, null);
+  return { ok: true, fleetPolicy: { ...cur }, cruiseMps };
+}
+
+async function fleetBatchCommand(action) {
+  const affected = [];
+  if (action === 'pause_all') {
+    for (const d of state.drones.values()) {
+      if (d.manual || d.phase === 'manual' || d.paused) continue;
+      if (['enroute', 'returning', 'takeoff'].includes(d.phase)) {
+        await droneCommand(d.id, 'pause', { source: 'B' });
+        affected.push(d.id);
+      }
+    }
+    return {
+      ok: true,
+      action,
+      count: affected.length,
+      affected,
+      note: affected.length ? `已下发全员悬停（${affected.length} 架在飞机体已暂停）` : '当前无在飞可悬停机体',
+    };
+  }
+  if (action === 'resume_all') {
+    for (const d of state.drones.values()) {
+      if (d.manual || d.phase === 'manual' || !d.paused) continue;
+      await droneCommand(d.id, 'resume', { source: 'B' });
+      affected.push(d.id);
+    }
+    return {
+      ok: true,
+      action,
+      count: affected.length,
+      affected,
+      note: affected.length ? `已恢复飞行（${affected.length} 架悬停机体继续作业）` : '当前无已暂停悬停机体',
+    };
+  }
+  if (action === 'return_all') {
+    for (const d of state.drones.values()) {
+      if (d.manual || d.phase === 'manual' || d.phase === 'fault') continue;
+      const airborne = ['enroute', 'takeoff', 'hovering', 'loading', 'awaiting_b'].includes(d.phase) && d.phase !== 'returning';
+      const parkedAway = d.phase === 'idle' && d.parkPort && d.home && d.parkPort.id !== d.home.id;
+      if (airborne) {
+        await droneCommand(d.id, 'return', { source: 'B' });
+        affected.push(d.id);
+      } else if (parkedAway) {
+        d.parkPort = d.home;
+        d.toId = d.home.id;
+        setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22);
+        d.phase = 'returning';
+        d.stage = 'returning';
+        d.dirty = true;
+        logEvent('reroute', 1, d.id, { cmd: 'return_all_away' });
+        affected.push(d.id);
+      }
+    }
+    return {
+      ok: true,
+      action,
+      count: affected.length,
+      affected,
+      note: affected.length ? `已下发全员返航（召回 ${affected.length} 架机体回母巢）` : '全部机体已在母巢待命或返航中',
+    };
+  }
+  if (action === 'charge_low') {
+    const cut = Math.max(Number(state.fleetPolicy?.lowBatteryThresholdPct ?? LOW_BATTERY_RETURN_PCT) + 15, 60);
+    for (const d of state.drones.values()) {
+      if (d.manual || d.phase === 'manual' || d.phase !== 'idle') continue;
+      if (d.battery >= cut) continue;
+      const atHome = !d.parkPort || !d.home || d.parkPort.id === d.home.id;
+      if (atHome) {
+        d.phase = 'charging';
+        d.dirty = true;
+        affected.push(d.id);
+      } else if (d.home) {
+        d.parkPort = d.home;
+        d.toId = d.home.id;
+        setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22);
+        d.phase = 'returning';
+        d.stage = 'returning';
+        d.dirty = true;
+        affected.push(d.id);
+      }
+    }
+    return {
+      ok: true,
+      action,
+      count: affected.length,
+      affected,
+      note: affected.length ? `已调度 ${affected.length} 架低电待命机回巢/开始充电（<${cut}%）` : `暂无电量低于 ${cut}% 的待命机体`,
+    };
+  }
+  if (action === 'reset_faults') {
+    for (const d of state.drones.values()) {
+      if (d.manual || d.phase === 'manual') continue;
+      if (d.phase === 'fault' || d.phase === 'landed') {
+        await droneCommand(d.id, 'reset', { source: 'B' });
+        affected.push(d.id);
+      }
+    }
+    return {
+      ok: true,
+      action,
+      count: affected.length,
+      affected,
+      note: affected.length ? `已完成 ${affected.length} 架故障/备降机体自检复位` : '当前无故障或外场备降机体',
+    };
+  }
+  throw new AppError(`未知机队群控指令: ${action}`);
+}
+
 module.exports = {
   recordDelivery,
   addMileage,
@@ -1223,5 +1382,7 @@ module.exports = {
   droneCommand,
   injectFault,
   setWeatherMeltdown,
+  setFleetPolicy,
+  fleetBatchCommand,
   drainPendingRecoveries,
 };

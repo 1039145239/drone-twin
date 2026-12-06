@@ -6,6 +6,7 @@ const { MATCH_FAILED_PREFIX } = require('../../shared/dispatch_stages.mjs');
 const log = logger.child({ module: 'simulation-events' });
 
 const CRUISE_MPS = 11;          // 拟真巡航速度 11 m/s（约 39.6 km/h，符合 10~12 m/s 规范）
+const SPEED_MODE_MPS = { eco: 9, standard: CRUISE_MPS, fast: 15 };
 const DEFAULT_TIME_SCALE = 1;   // 默认 1x 拟真现实速度
 const AUTO_GEN_ORDERS = false;  // 关闭自动生成假订单，仅响应真实下单
 const BATTERY_PER_M = 100 / 9000; // 满电 9000 m 航程（15 min @10m/s）
@@ -25,6 +26,12 @@ const state = {
   timeScale: DEFAULT_TIME_SCALE,
   autoConfirmOrders: true,      // C 岗订单确认闸门：默认自动确认并撮合，可切手动确认
   defaultDispatchMode: 'auto',  // 'auto' 自动飞行 | 'confirm_b' 派给 B 岗确认
+  fleetPolicy: {
+    autoLowBatteryReturn: true,     // B 岗全局策略：低电量自动返航充电开关
+    lowBatteryThresholdPct: 30,     // 低电返航充电阈值（20 / 30 / 40%）
+    returnHomeAfterDelivery: false, // 完单策略：false 就地待命 | true 完单自动归巢充电
+    cruiseSpeedMode: 'standard',    // 全机队巡航速度档：eco | standard | fast
+  },
   dispatchCostModel: null,
   modelCosts: new Map(),
   droneYearSorties: new Map(),
@@ -55,11 +62,15 @@ const state = {
 function rnd(a, b) { return a + Math.random() * (b - a); }
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
+function getFleetCruiseMps() {
+  return SPEED_MODE_MPS[state.fleetPolicy?.cruiseSpeedMode] || CRUISE_MPS;
+}
+
 function setTimeScale(scale) {
   const n = Number(scale);
   if (![1, 2, 3].includes(n)) throw new AppError('倍速仅支持 1x / 2x / 3x');
   state.timeScale = n;
-  return { ok: true, timeScale: state.timeScale, cruiseMps: CRUISE_MPS };
+  return { ok: true, timeScale: state.timeScale, cruiseMps: getFleetCruiseMps() };
 }
 
 function dispatchConflict(message) {
@@ -107,6 +118,7 @@ function pushAlert(level, kind, title, detail, droneId = null, orderId = null, p
 
 module.exports = {
   CRUISE_MPS,
+  SPEED_MODE_MPS,
   DEFAULT_TIME_SCALE,
   AUTO_GEN_ORDERS,
   BATTERY_PER_M,
@@ -123,6 +135,7 @@ module.exports = {
   state,
   rnd,
   pick,
+  getFleetCruiseMps,
   setTimeScale,
   dispatchConflict,
   pendingDispatchStage,

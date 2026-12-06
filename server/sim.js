@@ -26,6 +26,8 @@ const {
 const {
   injectFault,
   setWeatherMeltdown,
+  setFleetPolicy,
+  fleetBatchCommand,
   droneCommand,
   manualControl,
   injectConflict,
@@ -63,6 +65,8 @@ module.exports = {
   createSplitOrder,
   injectFault,
   setWeatherMeltdown,
+  setFleetPolicy,
+  fleetBatchCommand,
   createDroneProfile,
   updateProfile,
   judgeProfile,

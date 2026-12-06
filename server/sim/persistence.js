@@ -14,6 +14,7 @@ const {
   DISPATCH_CONFIG_KEY,
   AUTO_GEN_ORDERS,
   REFRESH_MS,
+  getFleetCruiseMps,
   pushAlert,
   dispatchConflict,
   pendingDispatchStage,
@@ -520,8 +521,9 @@ function snapshot() {
     }
     const legDistM = Math.round(isPickupLeg ? distToPickupM : distToDestM);
     const ts = state.timeScale || 1;
-    const etaSec = distToDestM > 0 ? Math.max(1, Math.ceil(distToDestM / (CRUISE_MPS * ts))) : 0;
-    const legEtaSec = legDistM > 0 ? Math.max(1, Math.ceil(legDistM / (CRUISE_MPS * ts))) : 0;
+    const activeCruiseMps = getFleetCruiseMps();
+    const etaSec = distToDestM > 0 ? Math.max(1, Math.ceil(distToDestM / (activeCruiseMps * ts))) : 0;
+    const legEtaSec = legDistM > 0 ? Math.max(1, Math.ceil(legDistM / (activeCruiseMps * ts))) : 0;
     const prof = state.profiles.get(d.id);
     const stationDistM = d.home ? Math.round(haversine(d.home.lat, d.home.lon, d.lat, d.lon)) : 0;
     const cycles = Number(prof?.batteryCycles || 0);
@@ -598,6 +600,7 @@ function snapshot() {
       detourActive: !!(d.detourActive && (status === 'enroute' || status === 'returning')),
       manual: !!d.manual,
       manualHolder: d.manualHolder || null,
+      paused: !!d.paused,
       battery: Number(d.battery.toFixed(1)),
       rangeKm,
       model: prof?.model || d.model,
@@ -657,9 +660,10 @@ function snapshot() {
   return {
     ts: Date.now(),
     timeScale: state.timeScale,
-    cruiseMps: CRUISE_MPS,
+    cruiseMps: getFleetCruiseMps(),
     autoConfirmOrders: state.autoConfirmOrders,
     defaultDispatchMode: state.defaultDispatchMode,
+    fleetPolicy: { ...state.fleetPolicy },
     count: drones.length,
     moving: drones.filter((x) => x.status === 'enroute' || x.status === 'returning' || x.status === 'manual').length,
     dispatched: state.stats.dispatched,

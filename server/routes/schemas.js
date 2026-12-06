@@ -127,6 +127,15 @@ const postSchemas = {
     toPort: optionalText,
   }),
   '/api/b/confirm': z.object({ ...orderId, actor: optionalText, taskId: text.nullish() }),
+  '/api/b/fleet-policy': z.object({
+    autoLowBatteryReturn: z.boolean().optional(),
+    lowBatteryThresholdPct: number.pipe(z.union([z.literal(20), z.literal(30), z.literal(40)])).optional(),
+    returnHomeAfterDelivery: z.boolean().optional(),
+    cruiseSpeedMode: z.enum(['eco', 'standard', 'fast']).optional(),
+  }),
+  '/api/b/fleet-cmd': z.object({
+    action: z.enum(['pause_all', 'resume_all', 'return_all', 'charge_low', 'reset_faults']),
+  }),
   '/api/demo/fault': z.object({ droneId: text.nullish() }),
   '/api/weather/meltdown': z.object({ active: z.boolean().optional(), reason: optionalText }),
   '/api/a/drone/create': z.object({ ...profile, pilotName: id, pilotPhone: id }),
