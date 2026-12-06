@@ -30,17 +30,11 @@ declare global {
   }
 }
 
-export function getActiveBDrone(snap: TwinSnapshot | null, selectedDroneId: string | null): DroneSnapshot | null {
+export function getActiveBDrone(snap: TwinSnapshot | null, selectedDroneId: string | null, manualId: string | null = null): DroneSnapshot | null {
   const drones = snap?.drones || [];
-  return (
-    (selectedDroneId ? drones.find((d) => d.id === selectedDroneId) : null) ||
-    drones.find((d) => d.status === 'awaiting_b') ||
-    drones.find((d) => d.status === 'manual') ||
-    drones.find((d) => d.status === 'enroute' || d.status === 'returning') ||
-    drones.find((d) => d.landed) ||
-    drones[0] ||
-    null
-  );
+  const targetId = selectedDroneId || manualId;
+  if (!targetId) return null;
+  return drones.find((d) => d.id === targetId) || null;
 }
 
 export function RoleBView() {
@@ -246,9 +240,21 @@ export function RoleBView() {
     }
   }
 
+  const active = role === 'B' ? getActiveBDrone(snap, selectedDroneId, manualId) : null;
+  const hideRightInB = role === 'B' && !active;
+
+  useEffect(() => {
+    if (role !== 'B') return;
+    const panel = rightEl?.closest('#panel-right') as HTMLElement | null;
+    if (!panel) return;
+    panel.classList.toggle('panel-right-hidden', hideRightInB);
+    return () => {
+      panel.classList.remove('panel-right-hidden');
+    };
+  }, [role, rightEl, hideRightInB]);
+
   if (role !== 'B' || !leftEl || !rightEl) return null;
 
-  const active = getActiveBDrone(snap, selectedDroneId);
   const isFault = Boolean(active?.status === 'fault' || active?.offRoute);
 
   const spdMps = Number(active?.speedMps || 0);
@@ -297,52 +303,68 @@ export function RoleBView() {
   return (
     <>
       {createPortal(<FleetPool />, leftEl)}
-      {createPortal(
-        <>
-          {(snap?.awaitingBOrders || []).map((bo) => {
-            const key = String(bo.taskId ?? bo.id);
-            const busy = pendingPreflightIds.includes(key);
-            return (
-              <div key={key} className={`b-confirm-card${bo.timedOut ? ' urgent' : ''}`}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                  <b style={{ color: '#fff', fontSize: 12 }}>📥 待安检接单 · {bo.droneId}</b>
-                  <span className={`badge ${bo.timedOut ? 'bad' : 'warn'}`}>
-                    {bo.timedOut ? '超时告警' : `${bo.remainSec}s`}
-                  </span>
+      {active &&
+        createPortal(
+          <>
+            {(snap?.awaitingBOrders || []).map((bo) => {
+              const key = String(bo.taskId ?? bo.id);
+              const busy = pendingPreflightIds.includes(key);
+              return (
+                <div key={key} className={`b-confirm-card${bo.timedOut ? ' urgent' : ''}`}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <b style={{ color: '#fff', fontSize: 12 }}>📥 待安检接单 · {bo.droneId}</b>
+                    <span className={`badge ${bo.timedOut ? 'bad' : 'warn'}`}>
+                      {bo.timedOut ? '超时告警' : `${bo.remainSec}s`}
+                    </span>
+                  </div>
+                  <div className="muted small" style={{ marginBottom: 6 }}>
+                    {bo.id} · {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} ({bo.weight_kg}kg · 耗电{bo.estBatteryPct || 0}%)
+                  </div>
+                  <div style={{ fontSize: 10, color: '#b8f0d0', marginBottom: 6 }}>
+                    电量 {bo.batteryPct}%{bo.batteryOk ? '✓' : '✗'} · 健康 {bo.healthScore}
+                    {bo.healthOk ? '✓' : '✗'} · 风速 {bo.windMps}m/s · {bo.nfzClear ? '空域净空✓' : '禁飞受限✗'}
+                  </div>
+                  <button
+                    type="button"
+                    className="ctrl small go"
+                    style={{ width: '100%' }}
+                    disabled={busy || bo.preflightOk === false}
+                    title={bo.preflightBlockers?.join('、')}
+                    onClick={() => handleConfirmOrder(bo)}
+                  >
+                    {busy ? '安检放行中…' : '✓ 安检合格 · 接单起飞'}
+                  </button>
                 </div>
-                <div className="muted small" style={{ marginBottom: 6 }}>
-                  {bo.id} · {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} ({bo.weight_kg}kg · 耗电{bo.estBatteryPct || 0}%)
-                </div>
-                <div style={{ fontSize: 10, color: '#b8f0d0', marginBottom: 6 }}>
-                  电量 {bo.batteryPct}%{bo.batteryOk ? '✓' : '✗'} · 健康 {bo.healthScore}
-                  {bo.healthOk ? '✓' : '✗'} · 风速 {bo.windMps}m/s · {bo.nfzClear ? '空域净空✓' : '禁飞受限✗'}
-                </div>
-                <button
-                  type="button"
-                  className="ctrl small go"
-                  style={{ width: '100%' }}
-                  disabled={busy || bo.preflightOk === false}
-                  title={bo.preflightBlockers?.join('、')}
-                  onClick={() => handleConfirmOrder(bo)}
-                >
-                  {busy ? '安检放行中…' : '✓ 安检合格 · 接单起飞'}
-                </button>
+              );
+            })}
+
+            <div className="panel-head" style={{ gap: 6 }}>
+              <h3
+                className="panel-title"
+                style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                title={`${active.id} · ${active.model || 'T100S'}`}
+              >
+                {active.id} · {(active.model || 'T100S').replace(/^DJI\s+/i, '')}
+              </h3>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                <span className={`badge ${isFault ? 'bad' : 'ok'}`} style={{ whiteSpace: 'nowrap' }} data-b-sys-lamp>
+                  {isFault ? '● 异常' : '● 正常'}
+                </span>
+                {manualId !== active.id && (
+                  <button
+                    type="button"
+                    className="cmd tiny"
+                    style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                    onClick={() => twinStore.pickDrone(null)}
+                    title="取消选中并隐藏右侧操控面板"
+                  >
+                    取消
+                  </button>
+                )}
               </div>
-            );
-          })}
+            </div>
 
-          <div className="panel-head">
-            <h3 className="panel-title">{active ? `${active.id} · ${active.model || 'T100S'}` : '操控台'}</h3>
-            <span className={`badge ${isFault ? 'bad' : 'ok'}`} data-b-sys-lamp>
-              {isFault ? '● 异常告警' : '● 系统正常'}
-            </span>
-          </div>
-
-          {!active ? (
-            <div className="muted small">无可用机体</div>
-          ) : (
-            <>
-              {manualDeliveryNotice && (
+            {manualDeliveryNotice && (
                 <div className="alert-card info" role="status" style={{ borderColor: 'rgba(43, 224, 138, 0.5)' }}>
                   <b style={{ color: '#72f5b4' }}>{manualDeliveryNotice}</b>
                 </div>
@@ -499,11 +521,9 @@ export function RoleBView() {
                   ))}
                 </>
               )}
-            </>
-          )}
-        </>,
-        rightEl
-      )}
+          </>,
+          rightEl
+        )}
       <ConsoleBottomBar slotEl={bottomEl} />
     </>
   );

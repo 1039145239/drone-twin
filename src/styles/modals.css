@@ -233,7 +233,9 @@
   body.nfz-drawing-overlay .panel-left,
   body.nfz-drawing-overlay .panel-right,
   body.nfz-drawing-overlay .panel-bottom,
-  body.nfz-drawing-overlay .role-tabs {
+  body.nfz-drawing-overlay .role-tabs,
+  body.nfz-drawing-overlay .c-drawer-trigger-dock,
+  body.nfz-drawing-overlay .c-drone-float {
     opacity: 0 !important;
     visibility: hidden !important;
     pointer-events: none !important;
