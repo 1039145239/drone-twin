@@ -534,8 +534,9 @@
     white-space: nowrap;
   }
 
-  /* B 岗悬浮飞行控制坞（未选中无人机时自动隐藏） */
-  body[data-role="B"] #panel-bottom {
+  /* B 岗悬浮飞行控制坞（未选中无人机时自动隐藏）与 C 岗悬浮指标坞 */
+  body[data-role="B"] #panel-bottom,
+  body[data-role="C"] #panel-bottom {
     height: auto;
     bottom: 18px;
     padding: 0;
@@ -547,6 +548,139 @@
     justify-content: center;
     overflow: visible;
     pointer-events: none;
+  }
+
+  .c-kpi-dock {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 100%;
+    padding: 10px 18px;
+    border-radius: 16px;
+    background: linear-gradient(180deg, rgba(11, 25, 43, 0.92) 0%, rgba(6, 15, 28, 0.96) 100%);
+    border: 1px solid rgba(56, 189, 248, 0.34);
+    box-shadow:
+      inset 0 1px 0 rgba(145, 228, 255, 0.24),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.45),
+      0 14px 36px rgba(0, 0, 0, 0.54),
+      0 0 26px rgba(40, 215, 255, 0.12);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    pointer-events: auto;
+    animation: bDockEnter 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .c-kpi-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding-right: 2px;
+    flex-shrink: 0;
+  }
+  .c-kpi-live-txt {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    white-space: nowrap;
+  }
+  .c-kpi-live-txt b {
+    font-size: 12px;
+    font-weight: 700;
+    color: #eaf6ff;
+    line-height: 1.1;
+    letter-spacing: 0.04em;
+  }
+  .c-kpi-live-txt span {
+    font-size: 9.5px;
+    color: #7ea3c0;
+    letter-spacing: 0.12em;
+    line-height: 1;
+  }
+
+  .c-kpi-sep {
+    width: 1px;
+    height: 30px;
+    flex-shrink: 0;
+    background: linear-gradient(180deg, transparent 0%, rgba(92, 178, 228, 0.32) 50%, transparent 100%);
+  }
+
+  .c-kpi-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 3px 6px;
+    border-radius: 10px;
+    transition: background 0.18s ease, transform 0.16s ease;
+    flex-shrink: 0;
+  }
+  .c-kpi-item:hover {
+    background: rgba(40, 215, 255, 0.08);
+    transform: translateY(-1px);
+  }
+
+  .c-kpi-ico {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border: 1px solid rgba(110, 175, 220, 0.22);
+    background: rgba(18, 38, 60, 0.72);
+  }
+  .c-kpi-item.tone-cyan .c-kpi-ico { color: #36dcff; border-color: rgba(40, 215, 255, 0.38); background: rgba(20, 62, 86, 0.56); }
+  .c-kpi-item.tone-sky .c-kpi-ico { color: #7dd3fc; border-color: rgba(125, 211, 252, 0.34); background: rgba(22, 52, 82, 0.56); }
+  .c-kpi-item.tone-green .c-kpi-ico { color: #3be898; border-color: rgba(43, 224, 138, 0.38); background: rgba(16, 62, 48, 0.56); }
+  .c-kpi-item.tone-amber .c-kpi-ico { color: #ffc85c; border-color: rgba(255, 176, 32, 0.38); background: rgba(66, 48, 16, 0.52); }
+  .c-kpi-item.tone-ice .c-kpi-ico { color: #c4e4ff; border-color: rgba(160, 205, 240, 0.3); background: rgba(24, 46, 70, 0.56); }
+
+  .c-kpi-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    white-space: nowrap;
+  }
+  .c-kpi-val {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 3px;
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.05;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+    color: #eaf6ff;
+  }
+  .c-kpi-val em {
+    font-style: normal;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #96b8d2;
+  }
+  .c-kpi-item.tone-cyan .c-kpi-val { color: #54e4ff; }
+  .c-kpi-item.tone-sky .c-kpi-val { color: #a8e2ff; }
+  .c-kpi-item.tone-green .c-kpi-val { color: #5bf2aa; }
+  .c-kpi-item.tone-amber .c-kpi-val { color: #ffd47a; }
+  .c-kpi-item.tone-ice .c-kpi-val { color: #e2f2ff; }
+
+  .c-kpi-lbl {
+    font-size: 10px;
+    color: #84a4bf;
+    letter-spacing: 0.08em;
+    line-height: 1;
+  }
+
+  @media (max-width: 1400px) {
+    .c-kpi-dock { gap: 8px; padding: 8px 12px; border-radius: 14px; }
+    .c-kpi-ico { width: 26px; height: 26px; border-radius: 7px; }
+    .c-kpi-val { font-size: 16.5px; }
+    .c-kpi-item { gap: 7px; padding: 2px 4px; }
+  }
+
+  @media (max-width: 1180px) {
+    .c-kpi-dock { flex-wrap: wrap; justify-content: center; row-gap: 6px; }
+    .c-kpi-sep { display: none; }
   }
 
   body[data-role="B"] #panel-bottom.b-dock-hidden {

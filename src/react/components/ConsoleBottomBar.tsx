@@ -101,6 +101,56 @@ function CmdIcon({ cmd }: { cmd: string }) {
   }
 }
 
+function KpiIcon({ kind }: { kind: 'moving' | 'dispatched' | 'completed' | 'latency' | 'orders' }) {
+  const props = {
+    width: 14,
+    height: 14,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  };
+  switch (kind) {
+    case 'moving':
+      return (
+        <svg {...props}>
+          <path d="M22 2 11 13" />
+          <path d="m22 2-7 20-4-9-9-4 20-7z" />
+        </svg>
+      );
+    case 'dispatched':
+      return (
+        <svg {...props}>
+          <path d="M5 12h14" />
+          <path d="m12 5 7 7-7 7" />
+        </svg>
+      );
+    case 'completed':
+      return (
+        <svg {...props}>
+          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+          <polyline points="22 4 12 14.01 9 11.01" />
+        </svg>
+      );
+    case 'latency':
+      return (
+        <svg {...props}>
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+        </svg>
+      );
+    case 'orders':
+      return (
+        <svg {...props}>
+          <rect x="4" y="4" width="16" height="16" rx="2" />
+          <path d="M8 9h8M8 13h8M8 17h5" />
+        </svg>
+      );
+  }
+}
+
 function statusTone(d: DroneSnapshot): 'ok' | 'info' | 'warn' | 'bad' {
   if (d.status === 'fault' || d.landed) return 'bad';
   if (d.status === 'manual' || d.status === 'charging' || d.status === 'awaiting_b') return 'warn';
@@ -240,23 +290,54 @@ export function ConsoleBottomBar({ slotEl }: { slotEl: HTMLElement | null }) {
   }
 
   const mm = snap?.matchMetrics || { lastElapsedMs: 1, avgElapsedMs: 1 };
-  const stats: Array<[string, string | number]> = [
-    ['在飞架次', snap?.moving ?? 0],
-    ['已派单', snap?.dispatched ?? 0],
-    ['已完成', snap?.completed ?? 0],
-    ['撮合耗时', `${mm.lastElapsedMs} ms`],
-    ['订单数', ordersLen],
+  const isMelt = Boolean(snap?.weatherMeltdown?.active);
+  const conflictCount = snap?.conflicts?.length ?? 0;
+  const movingCount = snap?.moving ?? 0;
+  const stats: Array<{
+    key: 'moving' | 'dispatched' | 'completed' | 'latency' | 'orders';
+    label: string;
+    value: string;
+    unit?: string;
+    tone: 'cyan' | 'sky' | 'green' | 'amber' | 'ice';
+  }> = [
+    { key: 'moving', label: '在飞架次', value: String(movingCount), tone: 'cyan' },
+    { key: 'dispatched', label: '已派单', value: String(snap?.dispatched ?? 0), tone: 'sky' },
+    { key: 'completed', label: '已完成', value: String(snap?.completed ?? 0), tone: 'green' },
+    { key: 'latency', label: '撮合耗时', value: String(mm.lastElapsedMs), unit: 'ms', tone: 'amber' },
+    { key: 'orders', label: '订单数', value: String(ordersLen), tone: 'ice' },
   ];
 
+  const liveTone = isMelt || conflictCount > 0 ? 'bad' : movingCount > 0 ? 'info' : 'ok';
+  const liveLabel = isMelt ? '气象熔断' : conflictCount > 0 ? `冲突 ${conflictCount}` : movingCount > 0 ? '调度执行' : '态势平稳';
+
   return createPortal(
-    <>
-      {stats.map(([k, v]) => (
-        <div key={k} className="bstat">
-          <b>{String(v)}</b>
-          <span>{k}</span>
+    <div className="c-kpi-dock" role="region" aria-label="C 岗实时调度指标">
+      <div className="c-kpi-live">
+        <span className={`b-dock-dot tone-${liveTone}`} />
+        <div className="c-kpi-live-txt">
+          <b>{liveLabel}</b>
+          <span>实时遥测</span>
         </div>
+      </div>
+
+      {stats.map((s) => (
+        <React.Fragment key={s.key}>
+          <div className="c-kpi-sep" aria-hidden="true" />
+          <div className={`c-kpi-item tone-${s.tone}`}>
+            <span className="c-kpi-ico">
+              <KpiIcon kind={s.key} />
+            </span>
+            <div className="c-kpi-meta">
+              <b className="c-kpi-val">
+                {s.value}
+                {s.unit && <em>{s.unit}</em>}
+              </b>
+              <span className="c-kpi-lbl">{s.label}</span>
+            </div>
+          </div>
+        </React.Fragment>
       ))}
-    </>,
+    </div>,
     slotEl
   );
 }
