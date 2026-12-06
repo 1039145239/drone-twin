@@ -268,22 +268,15 @@ const postRoutes = {
   },
 
   // 人工确认派单（支持 mode: 'auto' 自动飞行 | 'confirm_b' B岗确认）
-  '/api/orders/dispatch': async (body, req) => {
+  '/api/orders/dispatch': async (body) => {
     const orderId = body.orderId;
-    const r = await sim.dispatchManual(orderId, body.droneId || null, body.mode || 'auto', { businessOverride: body.businessOverride });
-    await writeAuditLog(r.businessOverride ? {
-      query,
-      actor: 'C岗调度',
-      actionType: 'order_dispatch_business_override',
-      targetId: orderId,
-      summary: `订单 ${orderId} 经营特批派给 ${r.drone}（${r.mode}）`,
-      meta: { operatorId: req.userId, taskId: r.taskId, droneId: r.drone, mode: r.mode, estimatedMargin: r.estimatedMargin },
-    } : {
+    const r = await sim.dispatchManual(orderId, body.droneId || null, body.mode || 'auto');
+    await writeAuditLog({
       query,
       actor: 'C岗调度',
       actionType: 'order_dispatch',
       targetId: orderId,
-      summary: `订单 ${orderId} 手动派给 ${r.droneId || body.droneId || '优选机'}（${body.mode || 'auto'}）`,
+      summary: `订单 ${orderId} 手动派给 ${r.drone || body.droneId || '优选机'}（${body.mode || 'auto'}）`,
     });
     return { ok: true, ...r };
   },

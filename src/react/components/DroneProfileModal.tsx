@@ -1,5 +1,11 @@
 import React, { useEffect, useState, type FormEvent } from 'react';
-import { deviceModels, profileFieldError, profileNumbers, profileText } from '../../droneProfileFields.mjs';
+import {
+  deviceModels,
+  defaultUnitCostForModel,
+  profileFieldError,
+  profileNumbers,
+  profileText,
+} from '../../droneProfileFields.mjs';
 import {
   clockMinutes,
   formatRosterTime,
@@ -84,12 +90,14 @@ interface FormDraft {
 
 function initDraft(existing: LedgerDevice | null, defaultPort: string): FormDraft {
   const existingSvcs = String(existing?.serviceTypes ?? 'lift,spray,spread').split(/[,，、\s]+/);
+  const modelName = existing?.model ?? deviceModels[0].name;
+  const payload = existing?.maxPayloadKg ?? deviceModels[0].payload;
   return {
     pilotName: existing?.pilotName ?? '',
     pilotPhone: existing?.pilotPhone ?? '',
     droneId: existing?.droneId ?? '',
-    model: existing?.model ?? deviceModels[0].name,
-    maxPayloadKg: String(existing?.maxPayloadKg ?? 50),
+    model: modelName,
+    maxPayloadKg: String(payload),
     radiusKm: String(existing?.radiusKm ?? 3.5),
     homePort: existing ? (existing.homePort ?? '') : defaultPort,
     airspaceZone: existing?.airspaceZone ?? UNRESTRICTED,
@@ -97,7 +105,7 @@ function initDraft(existing: LedgerDevice | null, defaultPort: string): FormDraf
     insuranceExpiry: existing?.insuranceExpiry ?? '',
     lastMaint: existing?.lastMaint ?? '',
     preferredRoutes: existing?.preferredRoutes ?? '',
-    unitCost: String(existing?.unitCost ?? 22),
+    unitCost: String(existing?.unitCost ?? defaultUnitCostForModel(modelName, payload)),
     serviceTypes: SERVICES.filter(([id, label]) => existingSvcs.includes(id) || existingSvcs.includes(label)).map(([id]) => id),
   };
 }
@@ -153,6 +161,7 @@ export function DroneProfileModal() {
   function handleModelChange(nextModel: string) {
     const prior = deviceModels.find((item) => item.name === draft.model);
     const next = deviceModels.find((item) => item.name === nextModel);
+    const priorDefaultCost = prior?.unitCost ?? defaultUnitCostForModel(draft.model, Number(draft.maxPayloadKg));
     setDraft((prev) => ({
       ...prev,
       model: nextModel,
@@ -160,6 +169,10 @@ export function DroneProfileModal() {
         next && (!prev.maxPayloadKg || Number(prev.maxPayloadKg) === prior?.payload)
           ? String(next.payload)
           : prev.maxPayloadKg,
+      unitCost:
+        next && (!prev.unitCost || Number(prev.unitCost) === priorDefaultCost)
+          ? String(next.unitCost)
+          : prev.unitCost,
     }));
     setError('');
   }
@@ -254,6 +267,7 @@ export function DroneProfileModal() {
       }
       twinStore.closeProfileModal();
       window.dispatchEvent(new CustomEvent('twin:a-refresh'));
+      window.dispatchEvent(new CustomEvent('twin:refresh-open-match'));
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败');
     } finally {
@@ -443,7 +457,10 @@ export function DroneProfileModal() {
               />
             </label>
             <label>
-              {profileNumbers.unitCost.label} (元) *
+              {profileNumbers.unitCost.label} (元) *{' '}
+              <span className="muted" style={{ fontWeight: 400, fontSize: 11 }}>
+                （该机型默认 ¥{defaultUnitCostForModel(draft.model, Number(draft.maxPayloadKg))}，供 C 岗撮合与盈利核算）
+              </span>
               <input
                 type="number"
                 min={profileNumbers.unitCost.min}

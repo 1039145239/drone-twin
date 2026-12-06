@@ -88,6 +88,10 @@ test('gateway validates nested bodies and preserves existing flight-control inpu
   for (const cmd of ['return', 'land', 'pause', 'resume', 'estop', 'reset', 'reroute']) {
     assert.equal(postSchemas['/api/drone/cmd'].parse({ droneId: 'D01', cmd }).cmd, cmd);
   }
+  assert.deepEqual(
+    postSchemas['/api/drone/cmd'].parse({ droneId: 'D01', cmd: 'reroute', source: 'B', toPort: 'P05' }),
+    { droneId: 'D01', cmd: 'reroute', source: 'B', toPort: 'P05' }
+  );
 });
 
 test('static serving negotiates compression and preserves validators across encodings', async () => {

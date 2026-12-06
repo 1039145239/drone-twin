@@ -1,34 +1,21 @@
-import * as THREE from 'three';
 import { planSafePath, segmentHitsNoFlyZones } from '../../shared/nofly_path.mjs';
 import { resolveManualFlightTarget } from '../geo/manualFlightLeg.mjs';
 import { buildGuidanceProfile } from '../geo/guidanceProfile.mjs';
-import { ROUTE_RADIUS, ROUTE_RADIAL_SEGMENTS } from './routes.js';
+import {
+  computePolylineArcLengths,
+  computeRouteDashMetrics,
+  smoothRouteCurvePoints,
+} from '../geo/manualRouteGeometry.mjs';
+import {
+  ROUTE_PALETTES,
+  createCorridorMaterialSet,
+  buildCorridorVisualGroup,
+  disposeCorridorGroup,
+} from './routeVisualKit.js';
+import { ROUTE_RADIUS } from './routes.js';
 
-const routeVertex = /* glsl */ `
-  varying float vProgress;
-  void main() {
-    vProgress = uv.x;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const routeFragment = /* glsl */ `
-  uniform vec3 uColor;
-  uniform float uTime;
-  uniform float uLength;
-  uniform float uDashCycles;
-  varying float vProgress;
-  void main() {
-    float dashPhase = fract(vProgress * uDashCycles);
-    float dash = 1.0 - smoothstep(0.60, 0.67, dashPhase);
-    if (dash < 0.01) discard;
-    float flow = fract((vProgress * uLength - uTime * 40.0) / 144.0);
-    float pulse = smoothstep(0.0, 0.4, flow) * (1.0 - smoothstep(0.4, 0.7, flow));
-    vec3 color = mix(uColor * 0.76, vec3(0.56, 1.0, 0.74), pulse * 0.66);
-    gl_FragColor = vec4(color, dash * (0.76 + pulse * 0.24));
-    #include <colorspace_fragment>
-  }
-`;
+const CORE_RADIUS = ROUTE_RADIUS * 0.92;
+const HALO_RADIUS = CORE_RADIUS * 1.98;
 
 export function createManualFlightRoutes(scene, vertiports, terrain) {
   const ports = new Map();
@@ -38,29 +25,19 @@ export function createManualFlightRoutes(scene, vertiports, terrain) {
     ports.set(port.id, point);
     portNames.set(port.name, portNames.has(port.name) ? null : point);
   }
-  const material = new THREE.ShaderMaterial({
-    uniforms: {
-      uColor: { value: new THREE.Color(0x2be08a) },
-      uTime: { value: 0 },
-      uLength: { value: 0 },
-      uDashCycles: { value: 0 },
-    },
-    vertexShader: routeVertex,
-    fragmentShader: routeFragment,
-    transparent: true,
-    depthWrite: false,
-  });
+
+  const materials = createCorridorMaterialSet(ROUTE_PALETTES.manual);
 
   const targets = new Map();
   const guides = new Map();
   let zones = null;
   let zoneKey = '';
-  let visibleMesh = null;
+  let visibleGroup = null;
 
   function removeGuide(id, guide) {
-    if (guide.mesh) {
-      scene.remove(guide.mesh);
-      guide.mesh.geometry.dispose();
+    if (guide.group) {
+      scene.remove(guide.group);
+      disposeCorridorGroup(guide.group);
     }
     guides.delete(id);
   }
@@ -92,20 +69,37 @@ export function createManualFlightRoutes(scene, vertiports, terrain) {
     const waypoints = plan.path.map(({ lon, lat }) => terrain.project(lon, lat));
     waypoints[0] = { x: pos.x, z: pos.z };
     const end = waypoints.at(-1);
-    const profile = buildGuidanceProfile(waypoints, pos.y, terrain.sampleHeight(end.x, end.z) + 2, terrain.sampleHeight);
-    const points = profile.map(({ x, y, z }) => new THREE.Vector3(x, y, z));
-    const curve = new THREE.CurvePath();
-    for (let i = 1; i < points.length; i++) {
-      if (points[i - 1].distanceToSquared(points[i]) > 1e-6) curve.add(new THREE.LineCurve3(points[i - 1], points[i]));
-    }
-    const length = curve.getLength();
-    const guide = { key: target.key, start, zoneKey, path: plan.path, length, blocked: false };
-    if (length <= 0.001) return guide;
+    const endGroundY = terrain.sampleHeight(end.x, end.z);
+    const profile = buildGuidanceProfile(waypoints, pos.y, endGroundY + 2, terrain.sampleHeight);
+    const smoothed = smoothRouteCurvePoints(profile, terrain.sampleHeight, {
+      sampleStepM: 5.5,
+      controlStepM: 22,
+      cornerFilletPasses: waypoints.length > 2 ? 2 : 1,
+      elevationPasses: 68,
+      minClearance: 20,
+      lateralArcM: 0,
+    });
+    const { points, distances, totalLength, horizontalLength } = computePolylineArcLengths(smoothed);
 
-    const geometry = new THREE.TubeGeometry(curve, Math.max(24, Math.ceil(length / 4)), ROUTE_RADIUS, ROUTE_RADIAL_SEGMENTS, false);
-    guide.mesh = new THREE.Mesh(geometry, material);
-    guide.mesh.renderOrder = 5;
-    scene.add(guide.mesh);
+    const guide = { key: target.key, start, zoneKey, path: plan.path, length: totalLength, blocked: false };
+    if (totalLength <= 0.001 || points.length < 2) return guide;
+
+    const group = buildCorridorVisualGroup({
+      points,
+      distances,
+      totalLength,
+      horizontalLength,
+      waypoints,
+      endPos: end,
+      endGroundY,
+      groundAt: terrain.sampleHeight,
+      materials,
+      coreRadius: CORE_RADIUS,
+      haloRadius: HALO_RADIUS,
+    });
+    group.visible = false;
+    scene.add(group);
+    guide.group = group;
     return guide;
   }
 
@@ -128,8 +122,8 @@ export function createManualFlightRoutes(scene, vertiports, terrain) {
 
   function update(drone, elapsed) {
     const target = targets.get(drone?.id);
-    if (visibleMesh) visibleMesh.visible = false;
-    visibleMesh = null;
+    if (visibleGroup) visibleGroup.visible = false;
+    visibleGroup = null;
     if (!target || !zones) return false;
 
     let guide = guides.get(drone.id);
@@ -138,12 +132,15 @@ export function createManualFlightRoutes(scene, vertiports, terrain) {
       guide = buildGuide(drone.pos, target);
       guides.set(drone.id, guide);
     }
-    if (guide.mesh) {
-      visibleMesh = guide.mesh;
-      visibleMesh.visible = true;
-      material.uniforms.uLength.value = guide.length;
-      material.uniforms.uDashCycles.value = Math.max(2, Math.round(guide.length / 36)) - 0.4;
-      material.uniforms.uTime.value = elapsed;
+    if (guide.group) {
+      const { dashPeriod, wavePeriod, waveSpeed } = computeRouteDashMetrics(guide.length);
+      visibleGroup = guide.group;
+      visibleGroup.visible = true;
+      materials.uniforms.uDashPeriod.value = dashPeriod;
+      materials.uniforms.uWavePeriod.value = wavePeriod;
+      materials.uniforms.uWaveSpeed.value = waveSpeed;
+      materials.uniforms.uSplitDist.value = -1.0;
+      materials.uniforms.uTime.value = elapsed;
     }
     return guide.blocked;
   }

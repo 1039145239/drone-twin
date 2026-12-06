@@ -264,8 +264,12 @@ export interface AnalyticsComparePoint {
   label: string;
   predOrders: number;
   actualOrders: number;
+  deliveredSorties?: number;
   predProfit: number;
-  actualProfit: number;
+  actualCost?: number | null;
+  liCost?: number | null;
+  actualProfit: number | null;
+  liProfit?: number | null;
   undatedSorties?: boolean;
 }
 
@@ -274,6 +278,7 @@ export interface AnalyticsPayload {
   perTripBattery: number;
   trips: number;
   perTripCost: number;
+  platformAvgUnitCost?: number;
   revenueTrip: number;
   suggestedPriceRange?: [number, number];
   costBreakdown?: Array<{ label: string; value: number; color: string }>;
@@ -288,7 +293,17 @@ export interface AnalyticsPayload {
     flightCost: number;
     undatedSorties?: number;
     fixedShare: number;
+    avgUnitCost?: number;
     profit: number | null;
+  };
+  liComparison?: {
+    liPerTripCost: number;
+    platformPerTripCost: number;
+    savingPerTrip: number;
+    savingPct: number;
+    liMonthlyFlightCost: number;
+    liMonthlyProfit: number | null;
+    monthlyProfitDiff: number | null;
   };
   compare?: {
     daily?: AnalyticsComparePoint[];
@@ -473,7 +488,7 @@ export interface MatchGateResult {
 
 export interface MatchCandidate {
   drone: string;
-  businessOverrideEligible?: boolean;
+  model?: string;
   reject?: string;
   is_aged?: boolean;
   dist_m?: number;

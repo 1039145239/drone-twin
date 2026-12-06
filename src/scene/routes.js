@@ -1,51 +1,44 @@
 ﻿import * as THREE from 'three';
 import { buildClearanceProfile } from '../geo/routeProfile.js';
+import {
+  computePolylineArcLengths,
+  computeParallelTransportFrames,
+  smoothRouteCurvePoints,
+} from '../geo/manualRouteGeometry.mjs';
+import {
+  buildCorridorTubeGeometry,
+  createBackboneMaterial,
+} from './routeVisualKit.js';
 
 export const ROUTE_RADIUS = 1.4;
 export const ROUTE_RADIAL_SEGMENTS = 6;
 
-/** 航线：密集采样地形并提前抬升越过山脊，保证不被山体遮挡 */
-function buildCurve(a, b, rng, groundAt) {
+/** 航线：密集采样地形并做宽核高程与向心三次样条平滑，保证越山圆润无僵硬折角 */
+function buildCurveAndSamples(a, b, groundAt) {
   const prof = buildClearanceProfile(a.x, a.z, b.x, b.z, 40, groundAt, 98);
-  const pts = [];
+  const rawPts = [];
   for (let i = 0; i <= prof.steps; i++) {
-    pts.push(new THREE.Vector3(prof.xs[i], prof.ys[i], prof.zs[i]));
+    rawPts.push({ x: prof.xs[i], y: prof.ys[i], z: prof.zs[i] });
   }
-  return new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
+  const sampled = smoothRouteCurvePoints(rawPts, groundAt, {
+    sampleStepM: 7.5,
+    maxSamples: 190,
+    controlStepM: 28,
+    cornerFilletPasses: 1,
+    elevationPasses: 72,
+    minClearance: 24,
+    lateralArcM: 0,
+  });
+  const curve = new THREE.CatmullRomCurve3(
+    sampled.map((p) => new THREE.Vector3(p.x, p.y, p.z)),
+    false,
+    'centripetal',
+    0.5
+  );
+  return { curve, sampled };
 }
 
-const routeVertex = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const routeFragment = /* glsl */ `
-  uniform float uTime;
-  uniform vec3  uColor;
-  uniform float uOpacity;
-  varying vec2 vUv;
-
-  void main() {
-    float flow  = fract(vUv.x * 5.0 - uTime * 0.30);
-    float pulse = smoothstep(0.0, 0.05, flow) * (1.0 - smoothstep(0.16, 0.40, flow));
-    float base  = 0.20;
-    float a = (base + pulse * 0.95) * uOpacity;
-    gl_FragColor = vec4(uColor, a);
-  }
-`;
-
 export function createNetwork(scene, vertiports, groundAt) {
-  const rng = (() => {
-    let s = 90210;
-    return () => {
-      s = (s * 1664525 + 1013904223) >>> 0;
-      return s / 4294967296;
-    };
-  })();
-
   const group = new THREE.Group();
   scene.add(group);
   const routeGroup = new THREE.Group();
@@ -114,29 +107,19 @@ export function createNetwork(scene, vertiports, groundAt) {
     if (near) addEdge(i, near.j);
   });
 
+  const sharedTime = { value: 0 };
+  const sharedBackboneMat = createBackboneMaterial(sharedTime, { wavePeriod: 280, waveSpeed: 46 });
   const routes = [];
-  const materials = [];
 
   for (const [i, j] of edges.slice(0, 26)) {
-    const curve = buildCurve(vertiports[i], vertiports[j], rng, groundAt);
-    const geo = new THREE.TubeGeometry(curve, 160, ROUTE_RADIUS, ROUTE_RADIAL_SEGMENTS, false);
+    const { curve, sampled } = buildCurveAndSamples(vertiports[i], vertiports[j], groundAt);
+    const { points, distances } = computePolylineArcLengths(sampled);
+    const frames = computeParallelTransportFrames(points);
+    const geo = buildCorridorTubeGeometry(points, distances, frames, ROUTE_RADIUS * 0.74, 12);
 
-    const mat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uColor: { value: new THREE.Color(0x0a6e94) },
-        uOpacity: { value: 1.0 },
-      },
-      vertexShader: routeVertex,
-      fragmentShader: routeFragment,
-      transparent: true,
-      depthWrite: false,
-    });
-
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(geo, sharedBackboneMat);
     mesh.renderOrder = 2;
     routeGroup.add(mesh);
-    materials.push(mat);
 
     routes.push({ curve, mesh, from: i, to: j });
   }
@@ -147,11 +130,7 @@ export function createNetwork(scene, vertiports, groundAt) {
     routes,
     vertiports,
     update(elapsed) {
-      for (const m of materials) m.uniforms.uTime.value = elapsed;
+      sharedTime.value = elapsed;
     },
   };
 }
-
-
-
-

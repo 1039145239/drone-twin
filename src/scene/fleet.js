@@ -553,6 +553,17 @@ export function createFleet(scene, max = 64) {
     let planSegN = 0;
     let destN = 0;
 
+    // 同一停靠点停放多架地面待命机时，按槽位做轻微错位停放，避免多机送达驻留后重叠穿模
+    const padSlots = new Map();
+    const groundedStatuses = new Set(['idle', 'charging', 'awaiting_b', 'landed', 'fault']);
+    for (let i = 0; i < n; i++) {
+      const d = list[i];
+      if (!groundedStatuses.has(d.status)) continue;
+      const key = `${Math.round(Number(d.lon) * 2000)}:${Math.round(Number(d.lat) * 2000)}`;
+      if (!padSlots.has(key)) padSlots.set(key, []);
+      padSlots.get(key).push(d.id);
+    }
+
     for (let i = 0; i < n; i++) {
       const b = list[i];
       const a = A.drones.find((d) => d.id === b.id) || b;
@@ -560,15 +571,30 @@ export function createFleet(scene, max = 64) {
       const moving = b.status === 'enroute' || b.status === 'returning';
       const isManual = b.status === 'manual';
       const hasLeg = (moving || b.status === 'loading' || b.status === 'takeoff' || b.status === 'awaiting_b') && b.legFrom && b.legTo;
-      // 巡航、返航与 B 岗人工接管且同阶段时均启用有界速度矢量外推，消除帧间顿挫
-      const canExtrap = (moving || isManual) && a.status === b.status;
+      const sameLeg = a.toId === b.toId && a.fromId === b.fromId;
+      // 巡航、返航与 B 岗人工接管且同阶段同航段时才启用有界速度矢量外推，切航线瞬间绝不越界外推抖动
+      const canExtrap = (moving || isManual) && a.status === b.status && sameLeg;
       const t = canExtrap ? Math.max(0, rawT) : Math.max(0, Math.min(1, rawT));
 
       const lon = lerp(a.lon, b.lon, t);
       const lat = lerp(a.lat, b.lat, t);
       const alt = Math.max(0, lerp(a.alt ?? 0, b.alt ?? 0, Math.min(1, t)));
 
-      const p = project(lon, lat);
+      const pRaw = project(lon, lat);
+      let px = pRaw.x;
+      let pz = pRaw.z;
+      if (groundedStatuses.has(b.status) && alt < 1) {
+        const key = `${Math.round(Number(b.lon) * 2000)}:${Math.round(Number(b.lat) * 2000)}`;
+        const group = padSlots.get(key);
+        if (group && group.length > 1) {
+          const slotIdx = group.indexOf(b.id);
+          const ang = (slotIdx / group.length) * Math.PI * 2;
+          const spreadR = Math.min(18, 9 + group.length * 1.4);
+          px += Math.cos(ang) * spreadR;
+          pz += Math.sin(ang) * spreadR;
+        }
+      }
+      const p = { x: px, z: pz };
       const ground = groundAt(p.x, p.z);
       const st = getAnim(b.id, i);
 
@@ -579,8 +605,9 @@ export function createFleet(scene, max = 64) {
         if (st.legKey !== key || !st.legProf) {
           const sPt = project(b.legFrom[0], b.legFrom[1]);
           const ePt = project(b.legTo[0], b.legTo[1]);
+          const startClearAlt = st.sy !== null && alt > 4 ? Math.max(alt, st.sy - ground) : Math.max(26, alt);
           st.legKey = key;
-          st.legProf = buildClearanceProfile(sPt.x, sPt.z, ePt.x, ePt.z, LEG_SEGS, groundAt, Math.max(alt, 98));
+          st.legProf = buildClearanceProfile(sPt.x, sPt.z, ePt.x, ePt.z, LEG_SEGS, groundAt, Math.max(alt, 98), startClearAlt);
         }
         const prof = st.legProf;
         const dxL = prof.xs[LEG_SEGS] - prof.xs[0];
@@ -646,14 +673,15 @@ export function createFleet(scene, max = 64) {
         targetPitch = 0.02 + swayPitch;
       }
 
-      const omegaYaw = dH / Math.max(dt, 0.016);
+      const rawYawRate = dH / Math.max(dt, 0.016);
+      const omegaYaw = THREE.MathUtils.clamp(rawYawRate, -1.8, 1.8);
       const targetRoll = isManual
         ? THREE.MathUtils.clamp(-0.24 * bankNorm - omegaYaw * 0.22 + swayRoll, -0.42, 0.42)
         : moving
-        ? THREE.MathUtils.clamp(-omegaYaw * 0.28 + swayRoll, -0.42, 0.42)
+        ? THREE.MathUtils.clamp(-omegaYaw * 0.22 + swayRoll, -0.34, 0.34)
         : swayRoll;
-      st.pitch += (targetPitch - st.pitch) * Math.min(1, dt * 5.2);
-      st.roll += (targetRoll - st.roll) * Math.min(1, dt * 5.8);
+      st.pitch += (targetPitch - st.pitch) * Math.min(1, dt * 4.8);
+      st.roll += (targetRoll - st.roll) * Math.min(1, dt * 5.0);
 
       attEuler.set(st.pitch, -st.heading, st.roll, 'YXZ');
       qDrone.setFromEuler(attEuler);
@@ -724,7 +752,7 @@ export function createFleet(scene, max = 64) {
         pos: pos.clone(),
         x: pos.x,
         z: pos.z,
-        heading: b.heading ?? 0,
+        heading: ((THREE.MathUtils.radToDeg(st.heading ?? 0) % 360) + 360) % 360,
       });
     }
 

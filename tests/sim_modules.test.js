@@ -63,6 +63,57 @@ describe('Sim Modular Architecture & Facade Compatibility', () => {
     assert.ok(pathfinding.legAlt(drone, 0.5) >= 20);
   });
 
+  it('supports explicit target port selection in droneCommand reroute and rejects unknown ports', async () => {
+    const prevPorts = new Map(state.ports);
+    const prevDrones = new Map(state.drones);
+    try {
+      state.noflyZones = [];
+      const p4 = { id: 'P04', name: '彭城镇场镇', lon: 106.013346, lat: 31.464543, role: 'daily' };
+      const p5 = { id: 'P05', name: '五谷台村驿站', lon: 106.009483, lat: 31.469302, role: 'daily' };
+      const p10 = { id: 'P10', name: '王家山中继台', lon: 105.998111, lat: 31.473328, role: 'standby' };
+      state.ports = new Map([[p4.id, p4], [p5.id, p5], [p10.id, p10]]);
+      const d = {
+        id: 'D99', model: 'DJI T100S', phase: 'idle', stage: null,
+        lon: p4.lon, lat: p4.lat, alt: 0, battery: 95,
+        home: p4, parkPort: p4, fromId: null, toId: null, from: null, to: null,
+        manual: false, manualHolder: null, paused: false,
+      };
+      state.drones = new Map([[d.id, d]]);
+
+      const res = await sim.droneCommand('D99', 'reroute', { source: 'B', toPort: 'P05' });
+      assert.equal(res.ok, true);
+      assert.equal(res.toPort, 'P05');
+      assert.equal(res.phase, 'returning');
+      assert.equal(d.toId, 'P05');
+      assert.equal(d.parkPort.id, 'P05');
+      assert.ok(Array.isArray(d.waypoints) && d.waypoints.length >= 2);
+      assert.ok(d.legM > 500);
+
+      // 飞行中改航应保持当前高度与航向连续，不瞬跳 180°
+      d.alt = 58;
+      d.heading = 15;
+      d.simSpeedCur = 12;
+      const midRes = await sim.droneCommand('D99', 'reroute', { source: 'B', toPort: 'P04' });
+      assert.equal(midRes.ok, true);
+      assert.equal(d.toId, 'P04');
+      assert.equal(d.midAirReroute, true);
+      assert.equal(d.heading, 15);
+      assert.equal(d.altStart, 58);
+
+      await assert.rejects(
+        () => sim.droneCommand('D99', 'reroute', { source: 'B', toPort: 'P10' }),
+        { statusCode: 400 }
+      );
+      await assert.rejects(
+        () => sim.droneCommand('D99', 'reroute', { source: 'B', toPort: 'P999' }),
+        { statusCode: 400 }
+      );
+    } finally {
+      state.ports = prevPorts;
+      state.drones = prevDrones;
+    }
+  });
+
   it('builds a valid snapshot object matching downstream Three.js / API contract', () => {
     const snap = sim.snapshot();
     assert.equal(typeof snap.ts, 'number');

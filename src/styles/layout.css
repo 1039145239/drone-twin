@@ -222,17 +222,12 @@
     box-shadow: 0 0 8px #28d7ff;
   }
 
-  .label-village {
+  .label-village,
+  .label-landmark {
     font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.06em;
     color: #eaf5ff;
-  }
-
-  .label-landmark {
-    font-size: 11px;
-    letter-spacing: 0.08em;
-    color: #9be0ff;
   }
 
   .label-port {

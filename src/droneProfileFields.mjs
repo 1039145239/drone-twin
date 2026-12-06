@@ -1,8 +1,23 @@
 export const deviceModels = [
-  { name: 'DJI T100S', payload: 50 },
-  { name: 'DJI FlyCart 30', payload: 30 },
-  { name: 'XAG P150', payload: 60 },
+  { name: 'DJI T100S', payload: 50, unitCost: 24 },
+  { name: 'DJI FlyCart 30', payload: 30, unitCost: 18 },
+  { name: 'XAG P150', payload: 60, unitCost: 30 },
 ];
+
+export function defaultUnitCostForModel(model, maxPayloadKg = 50) {
+  const key = String(model || '').trim().toLowerCase();
+  const matched = deviceModels.find((m) => m.name.toLowerCase() === key);
+  if (matched) return matched.unitCost;
+  if (key.includes('flycart') || key.includes('fc30')) return 18;
+  if (key.includes('p150') || key.includes('xag')) return 30;
+  if (key.includes('t100')) return 24;
+  const payload = Number(maxPayloadKg);
+  if (Number.isFinite(payload)) {
+    if (payload <= 35) return 18;
+    if (payload >= 55) return 30;
+  }
+  return 24;
+}
 
 export const profileNumbers = {
   maxPayloadKg: { label: '最大载重', min: 5, max: 120, decimals: 1 },

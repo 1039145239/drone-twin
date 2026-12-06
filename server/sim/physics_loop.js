@@ -29,6 +29,7 @@ const {
   haversine,
   bearing,
   pointInActiveNoFly,
+  planSafePath,
   smoothstep01,
   slewAngleDeg,
   clearManualNfzState,
@@ -44,9 +45,73 @@ const {
   updatePendingControl,
 } = require('./dispatch_engine');
 
+const LOW_BATTERY_RETURN_PCT = 35;
+const MANUAL_ARRIVE_RADIUS_M = 28;
+const MANUAL_PICKUP_MAX_ALT_M = 18;
+const MANUAL_DELIVER_MAX_ALT_M = 15;
+
+function findNearestPort(lat, lon, maxDistM = 90) {
+  let best = null;
+  let bestDist = maxDistM;
+  for (const port of state.ports.values()) {
+    const dist = haversine(lat, lon, port.lat, port.lon);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = port;
+    }
+  }
+  return best;
+}
+
+function resetManualVelocity(d) {
+  d.speedCmd = 0;
+  d.climbCmd = 0;
+  d.manTargetFwd = 0;
+  d.manTargetLat = 0;
+  d.manTargetClimb = 0;
+  d.manTargetYaw = 0;
+  d.manFwd = 0;
+  d.manLat = 0;
+  d.manClimb = 0;
+  d.manYawRate = 0;
+  d.bankNorm = 0;
+}
+
+/**
+ * 送达卸货后的状态转移：
+ * - 电量充足（>= 35%）且无气象熔断时，在送达起降点就地降落待命接下一单，避免空驶返航；
+ * - 电量低于 35% 或处于气象熔断时，自动返航回常驻母巢充电。
+ */
+function transitionAfterDelivery(d, destPort) {
+  d.payloadLoaded = false;
+  d.hatchLocked = true;
+  if (d.battery < LOW_BATTERY_RETURN_PCT || state.weatherMeltdown.active || !destPort) {
+    const back = d.home;
+    d.parkPort = back;
+    d.landedAway = false;
+    d.toId = back.id;
+    setupLeg(d, { lon: d.lon, lat: d.lat }, back, 22);
+    d.speedCur = 2.5;
+    d.phase = 'returning';
+    d.stage = 'returning';
+    return;
+  }
+  d.parkPort = destPort;
+  d.landedAway = false;
+  d.from = null;
+  d.to = null;
+  d.toId = destPort.id;
+  d.stage = null;
+  d.landingAlt0 = Math.max(0.5, d.alt);
+  d.landingDur = d.alt > 2 ? 3.0 : 0.35;
+  d.timer = d.landingDur;
+  d.phase = 'landing';
+}
+
 async function recordDelivery(d, order) {
   if (!d.taskId || d._recordingArrival || (d._arrivalRetryAt || 0) > Date.now()) return;
   const taskId = d.taskId;
+  const wasManual = d.phase === 'manual';
   if (d._arrival?.taskId !== taskId) d._arrival = { taskId, at: new Date() };
   const arrivedAt = d._arrival.at;
   d._recordingArrival = true;
@@ -70,8 +135,24 @@ async function recordDelivery(d, order) {
       d.phase = 'delivering';
       d.stage = 'working';
       d.timer = 6;
+    } else if (d.taskId === taskId && (wasManual || d.phase === 'manual')) {
+      const destPort = state.ports.get(order.to_port) || findNearestPort(d.lat, d.lon);
+      d.manual = false;
+      d.manualHolder = null;
+      clearManualNfzState(d);
+      resetManualVelocity(d);
+      transitionAfterDelivery(d, destPort);
+      pushAlert(
+        'info',
+        'MANUAL_DELIVERY_DONE',
+        `B岗手动送达已回单：${d.id}`,
+        `订单 ${order.id} 已送达「${destPort?.name || order.to_port}」并完成回单，已自动交还控制权${d.phase === 'returning' ? '并低电返航充电' : '，就地待命接单'}。`,
+        d.id,
+        order.id,
+        false
+      );
     }
-    logEvent('landing', 1, d.id, { phase: 'delivered', orderId: order.id }, taskId);
+    logEvent('landing', 1, d.id, { phase: 'delivered', orderId: order.id, manual: wasManual }, taskId);
     if (updated.affectedRows) void invalidateReports();
     delete d._arrival;
     delete d._arrivalRetryAt;
@@ -116,10 +197,10 @@ function step(d, dt) {
       if (Math.abs(d.manYawRate) < 0.1 && tgtYaw === 0) d.manYawRate = 0;
 
       if (d.manYawRate) {
-        d.heading = (((d.heading + d.manYawRate * dt) % 360) + 360) % 360;
+        d.heading = ((((d.heading || 0) + d.manYawRate * dt) % 360) + 360) % 360;
       }
 
-      const rad = (d.heading * Math.PI) / 180;
+      const rad = ((d.heading || 0) * Math.PI) / 180;
       const northM = (d.manFwd * Math.cos(rad) - d.manLat * Math.sin(rad)) * dt;
       const eastM = (d.manFwd * Math.sin(rad) + d.manLat * Math.cos(rad)) * dt;
       const { lat, lon } = d;
@@ -157,14 +238,55 @@ function step(d, dt) {
       if (d.alt <= 0.25 && tgtClb <= 0) {
         d.alt = 0;
       }
+
+      // B 岗手动操控订单履约闭环：飞抵取货点低空自动装货，飞抵送达点低空自动签收回单并交还控制权
+      if (d.orderId) {
+        const activeOrder = state.orders.find((o) => o.id === d.orderId);
+        if (activeOrder && (activeOrder.status === 'assigned' || activeOrder.status === 'in_flight')) {
+          if (d.stage === 'to_pickup') {
+            const pickup = state.ports.get(activeOrder.from_port);
+            const dest = state.ports.get(activeOrder.to_port);
+            if (pickup && dest && haversine(d.lat, d.lon, pickup.lat, pickup.lon) <= MANUAL_ARRIVE_RADIUS_M && d.alt <= MANUAL_PICKUP_MAX_ALT_M) {
+              d.payloadLoaded = true;
+              d.stage = 'to_dest';
+              d.fromId = pickup.id;
+              d.toId = dest.id;
+              d.from = pickup;
+              d.to = dest;
+              d.dirty = true;
+              if (activeOrder.status === 'assigned') {
+                activeOrder.status = 'in_flight';
+                query("UPDATE delivery_order SET status='in_flight' WHERE id=? AND status='assigned'", [activeOrder.id]).catch(reportStateWriteFailure);
+              }
+              pushAlert(
+                'info',
+                'MANUAL_PICKUP_DONE',
+                `B岗手动取货完成：${d.id}`,
+                `已抵达「${pickup.name}」并完成装货，请继续飞往「${dest.name}」送达。`,
+                d.id,
+                activeOrder.id,
+                false
+              );
+            }
+          } else if (d.stage === 'to_dest') {
+            const dest = state.ports.get(activeOrder.to_port);
+            if (dest && haversine(d.lat, d.lon, dest.lat, dest.lon) <= MANUAL_ARRIVE_RADIUS_M && d.alt <= MANUAL_DELIVER_MAX_ALT_M) {
+              void recordDelivery(d, activeOrder);
+            }
+          }
+        }
+      }
       break;
     }
     case 'idle':
     case 'awaiting_b':
     case 'fault':
       if (d.phase === 'idle' || d.phase === 'awaiting_b') {
-        d.lon = d.home.lon;
-        d.lat = d.home.lat;
+        const anchor = d.parkPort || d.home;
+        if (anchor) {
+          d.lon = anchor.lon;
+          d.lat = anchor.lat;
+        }
         d.alt = 0;
       }
       if (d.phase === 'fault') {
@@ -267,14 +389,32 @@ function step(d, dt) {
       const distRem = Math.max(0, (1 - d.prog) * legM);
       const accelDist = Math.min(legM * 0.25, 110);
       const brakeDist = Math.min(legM * 0.28, 130);
-      const fAcc = distDone < accelDist ? 0.24 + 0.76 * smoothstep01(distDone / Math.max(1, accelDist)) : 1;
+      if (d.midAirReroute && distDone >= accelDist) d.midAirReroute = false;
+      const fAcc = d.midAirReroute
+        ? 1
+        : distDone < accelDist
+          ? 0.24 + 0.76 * smoothstep01(distDone / Math.max(1, accelDist))
+          : 1;
       const fBrk = distRem < brakeDist ? 0.16 + 0.84 * smoothstep01(distRem / Math.max(1, brakeDist)) : 1;
-      const targetSimSpeed = CRUISE_MPS * Math.min(fAcc, fBrk);
+      const ptPreview = legPoint(d, d.prog);
+      const lookProgPreview = Math.min(1, d.prog + Math.min(0.035, 22 / legM));
+      const lookPtPreview = legPoint(d, lookProgPreview);
+      let fTurn = 1;
+      if (d.midAirReroute && lookProgPreview > d.prog + 1e-5) {
+        const tgtBrg0 = bearing(ptPreview.lat, ptPreview.lon, lookPtPreview.lat, lookPtPreview.lon);
+        const errDeg = Math.abs((((tgtBrg0 - (d.heading || 0)) + 540) % 360) - 180);
+        // 空中大角度改航时平滑减速压弯，避免猛刹后仰或横滑抖动
+        fTurn = 0.42 + 0.58 * Math.max(0, Math.cos((errDeg * Math.PI) / 180));
+      }
+      const targetSimSpeed = CRUISE_MPS * Math.min(fAcc, fBrk) * fTurn;
       const prevSimSpeed = d.simSpeedCur || 0;
-      const curSimSpeed = prevSimSpeed + (targetSimSpeed - prevSimSpeed) * Math.min(1, scaled * 6.5);
+      const speedRate = d.midAirReroute ? 3.2 : 6.5;
+      const curSimSpeed = prevSimSpeed + (targetSimSpeed - prevSimSpeed) * Math.min(1, scaled * speedRate);
       d.simSpeedCur = curSimSpeed;
       d.speedCur = curSimSpeed * ts;
-      d.accelNorm = Math.max(-1, Math.min(1, ((targetSimSpeed - prevSimSpeed) / CRUISE_MPS) * 2.4 + (fBrk < 0.96 ? -(1 - fBrk) * 0.9 : fAcc < 0.96 ? (1 - fAcc) * 0.65 : 0)));
+      const rawAccel = ((targetSimSpeed - prevSimSpeed) / CRUISE_MPS) * (d.midAirReroute ? 1.1 : 2.4)
+        + (fBrk < 0.96 ? -(1 - fBrk) * 0.9 : fAcc < 0.96 ? (1 - fAcc) * 0.65 : 0);
+      d.accelNorm = Math.max(-1, Math.min(1, rawAccel));
       d.bankNorm = 0;
 
       const stepM = curSimSpeed * scaled;
@@ -287,7 +427,8 @@ function step(d, dt) {
       const lookPt = legPoint(d, lookProg);
       if (lookProg > d.prog + 1e-5) {
         const tgtBrg = bearing(pt.lat, pt.lon, lookPt.lat, lookPt.lon);
-        d.heading = slewAngleDeg(d.heading, tgtBrg, 220 * scaled);
+        const turnRate = d.midAirReroute ? 150 : 220;
+        d.heading = slewAngleDeg(d.heading, tgtBrg, turnRate * scaled);
       }
       const { lat, lon } = d;
       d.lon = pt.lon;
@@ -359,14 +500,9 @@ function step(d, dt) {
         d.alt = nextAlt;
       }
       if (d.timer <= 0) {
-        const back = d.home;
-        d.toId = back.id;
-        d.payloadLoaded = false;
-        d.hatchLocked = true;
-        setupLeg(d, { lon: d.lon, lat: d.lat }, back, 22);
-        d.speedCur = 2.5;
-        d.phase = 'returning';
-        d.stage = 'returning';
+        const order = d.orderId ? state.orders.find((o) => o.id === d.orderId) : null;
+        const destPort = (order && state.ports.get(order.to_port)) || state.ports.get(d.toId) || findNearestPort(d.lat, d.lon);
+        transitionAfterDelivery(d, destPort);
       }
       break;
 
@@ -387,11 +523,6 @@ function step(d, dt) {
         d.battery = Math.max(5, d.battery - 2);
         d.payloadLoaded = false;
         d.hatchLocked = true;
-        if (d.landedAway) {
-          d.phase = 'landed';
-        } else {
-          d.phase = d.battery < 50 ? 'charging' : 'idle';
-        }
         if (d.taskId) {
           query('UPDATE task SET status=? WHERE id=?', ['done', d.taskId]).catch(reportStateWriteFailure);
           query('UPDATE drone SET total_flights = total_flights + 1, current_task_id = NULL WHERE id=? AND current_task_id=?',
@@ -410,6 +541,24 @@ function step(d, dt) {
         d.toId = null;
         d.from = null;
         d.to = null;
+        if (d.landedAway) {
+          d.phase = 'landed';
+        } else if (d.parkPort && d.home && d.parkPort.id !== d.home.id) {
+          if (d.battery < LOW_BATTERY_RETURN_PCT || state.weatherMeltdown.active) {
+            d.parkPort = d.home;
+            d.toId = d.home.id;
+            setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22);
+            d.phase = 'returning';
+            d.stage = 'returning';
+          } else {
+            d.lon = d.parkPort.lon;
+            d.lat = d.parkPort.lat;
+            d.phase = 'idle';
+          }
+        } else {
+          d.parkPort = d.home;
+          d.phase = d.battery < 50 ? 'charging' : 'idle';
+        }
         d.dirty = true;
       }
       break;
@@ -429,6 +578,7 @@ function step(d, dt) {
       break;
 
     case 'charging':
+      d.parkPort = d.home;
       d.battery = Math.min(100, d.battery + CHARGE_PCT_PER_S * scaled);
       d.lon = d.home.lon;
       d.lat = d.home.lat;
@@ -724,7 +874,8 @@ async function droneCommand(droneId, cmd, opts = {}) {
   };
 
   if (cmd === 'return') {
-    if (d.phase === 'idle' || d.phase === 'charging') {
+    const atHome = !d.parkPort || !d.home || d.parkPort.id === d.home.id;
+    if ((d.phase === 'idle' && atHome) || d.phase === 'charging') {
       return { ok: true, note: '已在机巢' };
     }
     const waitingForB = d.phase === 'awaiting_b';
@@ -750,9 +901,11 @@ async function droneCommand(droneId, cmd, opts = {}) {
       d.stage = null;
       return { ok: true, phase: 'idle', note: '已撤回待安检任务' };
     }
+    d.parkPort = d.home;
     d.toId = d.home.id;
     setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22);
     d.phase = 'returning';
+    d.stage = 'returning';
     d.landedAway = false;
     logEvent('reroute', 1, d.id, { cmd: 'return' });
     return { ok: true, phase: 'returning' };
@@ -843,18 +996,68 @@ async function droneCommand(droneId, cmd, opts = {}) {
   }
 
   if (cmd === 'reroute') {
-    const ports = [...state.ports.values()].filter((p) => p.role !== 'standby' && p.id !== d.toId);
-    const target = ports[Math.floor(Math.random() * ports.length)];
-    if (!target) throw new AppError('无可切换航线', 409);
-    d.from = { lon: d.lon, lat: d.lat };
-    d.to = { lon: target.lon, lat: target.lat };
+    const requestedId = typeof opts?.toPort === 'string' ? opts.toPort.trim() : '';
+    let target = null;
+    if (requestedId) {
+      target = state.ports.get(requestedId) || null;
+      if (!target || target.role === 'standby') {
+        throw new AppError(`目标航线站点不可用: ${requestedId}`, 400);
+      }
+      const distToTarget = haversine(d.lat, d.lon, target.lat, target.lon);
+      if (distToTarget < 15 && d.alt <= 2 && d.phase === 'idle') {
+        return { ok: true, phase: d.phase, toPort: target.id, toName: target.name, note: `已在 ${target.id} · ${target.name}` };
+      }
+      const plan = planSafePath({ lon: d.lon, lat: d.lat }, target, { allowStartInside: true });
+      if (plan.blocked) {
+        throw new AppError(`目标站点位于禁飞区(${plan.zone?.name || '禁飞空域'})`, 409);
+      }
+      if (!plan.ok) {
+        throw new AppError('当前禁飞区阻断，无可行绕飞航线', 409);
+      }
+    } else {
+      const ports = [...state.ports.values()].filter((p) => p.role !== 'standby' && p.id !== d.toId);
+      const reachable = ports.filter((p) => {
+        const plan = planSafePath({ lon: d.lon, lat: d.lat }, p, { allowStartInside: true });
+        return plan.ok && !plan.blocked;
+      });
+      const pool = reachable.length ? reachable : ports;
+      target = pool[Math.floor(Math.random() * pool.length)] || null;
+      if (!target) throw new AppError('无可切换航线', 409);
+    }
+    const nearPort = findNearestPort(d.lat, d.lon);
+    const fromPortId = nearPort?.id || d.fromId || d.home?.id || null;
+    const wasAirborne = d.alt > 4 && (d.phase === 'enroute' || d.phase === 'returning' || d.phase === 'hovering' || d.phase === 'takeoff');
+    d.fromId = fromPortId;
     d.toId = target.id;
-    d.legM = haversine(d.from.lat, d.from.lon, d.to.lat, d.to.lon);
-    d.prog = 0;
-    d.heading = bearing(d.from.lat, d.from.lon, d.to.lat, d.to.lon);
-    if (d.phase !== 'manual') d.phase = 'returning';
-    logEvent('reroute', 1, d.id, { cmd: 'switch_route', to: target.id });
-    return { ok: true, phase: d.phase, note: '航线已切换到 ' + target.id };
+    d.parkPort = target;
+    d.landedAway = false;
+    d.paused = false;
+    d.midAirReroute = wasAirborne;
+    setupLeg(d, { lon: d.lon, lat: d.lat }, target, 22, { allowStartInside: true, preserveAlt: wasAirborne });
+    const nextWp = d.waypoints?.[1] || target;
+    if (!wasAirborne) {
+      d.heading = bearing(d.lat, d.lon, nextWp.lat, nextWp.lon);
+    }
+    if (d.phase !== 'manual') {
+      d.phase = 'returning';
+      d.stage = 'returning';
+    }
+    logEvent('reroute', 1, d.id, {
+      cmd: 'switch_route',
+      from: fromPortId,
+      to: target.id,
+      toName: target.name,
+      detour: Boolean(d.detourActive),
+    });
+    return {
+      ok: true,
+      phase: d.phase,
+      toPort: target.id,
+      toName: target.name,
+      legM: Math.round(d.legM || 0),
+      detourActive: Boolean(d.detourActive),
+      note: `航线已切换至 ${target.id} · ${target.name}`,
+    };
   }
 
   throw new AppError('未知指令: ' + cmd, 400);

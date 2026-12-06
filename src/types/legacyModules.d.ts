@@ -1,5 +1,6 @@
 declare module '../droneProfileFields.mjs' {
-  export const deviceModels: Array<{ name: string; payload: number }>;
+  export const deviceModels: Array<{ name: string; payload: number; unitCost: number }>;
+  export function defaultUnitCostForModel(model?: string, maxPayloadKg?: number): number;
   export const profileNumbers: Record<string, { label: string; min: number; max: number; decimals: number }>;
   export const profileText: Record<string, { label: string; max: number; required?: boolean }>;
   export function profileNumber(value: unknown): number;

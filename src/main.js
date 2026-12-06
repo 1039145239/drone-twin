@@ -5,6 +5,7 @@ import './streamBus.js';
 import { createTerrain } from './geo/terrain.js';
 import { createNetwork } from './scene/routes.js';
 import { createFleet } from './scene/fleet.js';
+import { createAutoFlightRoutes } from './scene/autoFlightRoutes.js';
 import { createManualFlightRoutes } from './scene/manualFlightRoutes.js';
 import { selectManualFlightDrone } from './geo/manualFlightLeg.mjs';
 import { createLabels } from './scene/labels.js';
@@ -78,6 +79,7 @@ let buildings3d = null;
 let scenery = null;
 let glbBuildings = null;
 let fleet = null;
+let autoFlightRoutes = null;
 let manualFlightRoutes = null;
 let labels = null;
 let panels = null;
@@ -166,6 +168,7 @@ function connectSnapshotStream() {
         clockOffset = clockOffset * 0.92 + offset * 0.08;
       }
       fleet?.push(snap);
+      autoFlightRoutes?.setSnapshot(snap);
       manualFlightRoutes?.setSnapshot(snap);
       setText('stat-drones', snap.moving ?? snap.count ?? 0);
       lastConflicts = snap.conflicts || [];
@@ -177,7 +180,6 @@ function connectSnapshotStream() {
       }
       if (terrain) {
         nfz.updateNoFlyZones(snap.noflyZones || []);
-        nfz.updateDetourRoutes(snap.drones || []);
       }
       const nfzWarnEl = document.getElementById('nfz-warn-banner');
       if (nfzWarnEl) {
@@ -378,10 +380,12 @@ async function init(currentUser) {
 
   // 村名与起降点标签（紧贴真实地面点 + 针脚下锚点，消除高空视差斜偏）
   try {
+    const villageCoords = [];
     for (const v of villages) {
       if (v.lon == null || v.lat == null) continue;
       const p = terrain.project(Number(v.lon), Number(v.lat));
       const gy = terrain.sampleHeight(p.x, p.z);
+      villageCoords.push({ x: p.x, z: p.z });
       labels.add(v.name, new THREE.Vector3(p.x, gy + 4, p.z), {
         cls: v.level === 'landmark' ? 'label-landmark' : 'label-village',
         maxDist: 15000,
@@ -392,8 +396,22 @@ async function init(currentUser) {
         },
       });
     }
+    const extraPortLandmarks = {
+      P01: '彭城坝·砂石码头',
+      P03: '彭城坝·蔬菜大棚',
+      P04: '彭城镇',
+    };
     for (const v of daily) {
       const gy = terrain.sampleHeight(v.x, v.z);
+      const hasNearbyVillage = villageCoords.some((vc) => Math.hypot(vc.x - v.x, vc.z - v.z) < 120);
+      if (extraPortLandmarks[v.id] && !hasNearbyVillage) {
+        labels.add(extraPortLandmarks[v.id], new THREE.Vector3(v.x, gy + 4, v.z), {
+          cls: 'label-village',
+          maxDist: 15000,
+          anchor: '-100%',
+          onClick: () => cam.flyToPoint(v.x, gy + 15, v.z, 260),
+        });
+      }
       labels.add(v.id, new THREE.Vector3(v.x, gy + 2, v.z), {
         cls: 'label-port',
         maxDist: 2200,
@@ -438,6 +456,9 @@ async function init(currentUser) {
 
   // 4. 机队：数量来自数据库
   fleet = createFleet(scene, 64);
+  fleet.routeGroup.visible = false;
+  autoFlightRoutes = createAutoFlightRoutes(scene, terrain);
+  autoFlightRoutes.setSnapshot(twinStore.getState().snapshot);
   manualFlightRoutes = createManualFlightRoutes(scene, projected, terrain);
   manualFlightRoutes.setSnapshot(twinStore.getState().snapshot);
   const droneRes = await fetch('/api/drones', { cache: 'no-store' });
@@ -680,8 +701,9 @@ function renderFrame() {
     const manualDrone = role === 'B' ? selectManualFlightDrone(placed, bManualDroneId, selectedDroneId) : null;
     twinStore.setBManualRouteBlocked(manualFlightRoutes.update(manualDrone, clock.elapsedTime));
     network.routeGroup.visible = !manualDrone;
-    fleet.routeGroup.visible = !manualDrone;
-    nfz.setDetourRoutesVisible(!manualDrone);
+    fleet.routeGroup.visible = false;
+    autoFlightRoutes.update(placed, clock.elapsedTime, { selectedId: selectedDroneId, visible: !manualDrone });
+    nfz.setDetourRoutesVisible(false);
     updateDroneLabels(placed);
 
     // 冲突连线
