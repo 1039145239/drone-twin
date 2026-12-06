@@ -18,6 +18,103 @@ const GATE_DEFS: Array<[string, string]> = [
 const EMPTY_ORDERS: OrderItem[] = [];
 const DEMO_ORDER_SOURCE = 'c_demo';
 
+type RoleCTab = 'dispatch' | 'alerts' | 'drills';
+
+function TabIcon({ tab }: { tab: RoleCTab }) {
+  const props = {
+    width: 13,
+    height: 13,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  };
+  if (tab === 'dispatch') {
+    return (
+      <svg {...props}>
+        <rect x="3" y="4" width="18" height="6" rx="1.5" />
+        <rect x="3" y="14" width="18" height="6" rx="1.5" />
+        <path d="M7 7h.01M7 17h.01" />
+      </svg>
+    );
+  }
+  if (tab === 'alerts') {
+    return (
+      <svg {...props}>
+        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+        <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...props}>
+      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+    </svg>
+  );
+}
+
+function DrillIcon({ kind }: { kind: 'order' | 'split' | 'fault' | 'conflict' | 'abort' | 'weather' }) {
+  const props = {
+    width: 14,
+    height: 14,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  };
+  switch (kind) {
+    case 'order':
+      return (
+        <svg {...props}>
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      );
+    case 'split':
+      return (
+        <svg {...props}>
+          <path d="M16 3h5v5M8 3H3v5" />
+          <path d="M12 22v-8.3a4 4 0 0 0-1.17-2.83L3 3" />
+          <path d="m15 9 6-6" />
+        </svg>
+      );
+    case 'fault':
+      return (
+        <svg {...props}>
+          <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+          <line x1="12" y1="9" x2="12" y2="13" />
+          <line x1="12" y1="17" x2="12.01" y2="17" />
+        </svg>
+      );
+    case 'conflict':
+      return (
+        <svg {...props}>
+          <circle cx="8" cy="12" r="4" />
+          <circle cx="16" cy="12" r="4" />
+        </svg>
+      );
+    case 'abort':
+      return (
+        <svg {...props}>
+          <rect x="2" y="7" width="16" height="10" rx="2" />
+          <line x1="22" y1="11" x2="22" y2="13" />
+          <line x1="6" y1="10" x2="6" y2="14" />
+        </svg>
+      );
+    case 'weather':
+      return (
+        <svg {...props}>
+          <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+        </svg>
+      );
+  }
+}
+
 export function RoleCView() {
   const role = useTwinSelector((s) => s.role);
   const authenticated = useTwinSelector((s) => s.authUser !== null);
@@ -25,6 +122,7 @@ export function RoleCView() {
   const orders = useTwinSelector((s) => s.orders);
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
 
+  const [activeTab, setActiveTab] = useState<RoleCTab>('dispatch');
   const [cDispatchMode, setCDispatchMode] = useState<'auto' | 'confirm_b'>('auto');
   const [switchingDispatchMode, setSwitchingDispatchMode] = useState(false);
   const [userPickedMode, setUserPickedMode] = useState(false);
@@ -33,7 +131,7 @@ export function RoleCView() {
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [gateAnimStep, setGateAnimStep] = useState(5);
   const [creatingDemoOrder, setCreatingDemoOrder] = useState(false);
-  const [demoOrderNotice, setDemoOrderNotice] = useState('');
+  const [drillNotice, setDrillNotice] = useState<{ text: string; targetTab?: RoleCTab } | null>(null);
   const [pendingPreflightIds, setPendingPreflightIds] = useState<string[]>([]);
 
   const leftEl = typeof document !== 'undefined' ? document.getElementById('react-panel-left') : null;
@@ -159,6 +257,7 @@ export function RoleCView() {
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || '撮合请求失败');
       setPending(data as OrderMatchPending);
+      setActiveTab('dispatch');
     } catch (e) {
       window.alert(e instanceof Error ? e.message : '撮合请求失败');
     }
@@ -226,7 +325,7 @@ export function RoleCView() {
 
   async function generateDemoOrder() {
     setCreatingDemoOrder(true);
-    setDemoOrderNotice('');
+    setDrillNotice(null);
     try {
       const response = await fetch('/api/orders/new', {
         method: 'POST',
@@ -235,10 +334,10 @@ export function RoleCView() {
       });
       const data = await response.json() as { order?: { id: string }; error?: string };
       if (!response.ok || !data.order?.id) throw new Error(data.error || '生成模拟订单失败');
-      setDemoOrderNotice(`模拟订单 ${data.order.id} 已生成，可在订单池打开撮合。`);
+      setDrillNotice({ text: `模拟订单 ${data.order.id} 已生成，可前往订单池打开五约束撮合。`, targetTab: 'dispatch' });
       await refreshOrdersAndSnap();
     } catch (error) {
-      setDemoOrderNotice(error instanceof Error ? error.message : '生成模拟订单失败');
+      setDrillNotice({ text: error instanceof Error ? error.message : '生成模拟订单失败' });
     } finally {
       setCreatingDemoOrder(false);
     }
@@ -286,6 +385,19 @@ export function RoleCView() {
     }
   }
 
+  async function toggleWeatherMeltdown() {
+    await fetch('/api/weather/meltdown', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active: !isMelt }),
+    }).catch(() => {});
+    setDrillNotice({
+      text: !isMelt ? '已触发全场气象熔断，在飞任务转返航并启动陆运兜底。' : '已解除气象熔断，空域恢复通航。',
+      targetTab: !isMelt ? 'alerts' : undefined,
+    });
+    await refreshOrdersAndSnap();
+  }
+
   // Merge orders cleanly
   const merged: OrderItem[] = [];
   const seenIds = new Set<string>();
@@ -298,517 +410,703 @@ export function RoleCView() {
   const isMelt = Boolean(snap?.weatherMeltdown?.active);
   const aborted = memOrders.filter((o) => (o as OrderItem & { aborted?: boolean }).aborted && !cancelledIds.has(o.id)) as Array<OrderItem & { reason?: string }>;
   const conflicts = snap?.conflicts || [];
+  const liveAlerts = snap?.alerts || [];
+  const awaitingB = snap?.awaitingBOrders || [];
   const cands = pending?.candidates || [];
   const eligibleCount = cands.filter((c) => !c.reject).length;
   const visibleCandidates = cands.slice(0, 6);
+
+  const pendingOrderCount = merged.filter((o) => {
+    const mem = memOrders.find((x) => x.id === o.id) || o;
+    const st = mem.status || o.status;
+    return st === 'pending' || st === 'awaiting_b';
+  }).length;
+  const urgentAlertCount = conflicts.length + aborted.length + (isMelt ? 1 : 0);
+
+  const urgentParts: string[] = [];
+  if (isMelt) urgentParts.push('气象熔断生效');
+  if (conflicts.length) urgentParts.push(`空域冲突 ${conflicts.length}`);
+  if (aborted.length) urgentParts.push(`低电弃单 ${aborted.length}`);
 
   return (
     <>
       {createPortal(<FleetPool />, leftEl)}
       {createPortal(
-        <>
-          <DroneCard role="C" />
-
-          <h3 className="panel-title">订单确认与派单模式</h3>
-          <div className="seg-row">
-            {([
-              [true, '✓ 自动确认+撮合'],
-              [false, '✋ 手动确认订单'],
-            ] as Array<[boolean, string]>).map(([val, lbl]) => (
+        <div className="c-pane">
+          <div className="c-tab-bar" role="tablist" aria-label="C 岗调度视图切换">
+            {(
+              [
+                ['dispatch', '调度派单', pendingOrderCount > 0 ? String(pendingOrderCount) : null, 'info'],
+                [
+                  'alerts',
+                  '实时告警',
+                  urgentAlertCount > 0 ? String(urgentAlertCount) : liveAlerts.length > 0 ? String(liveAlerts.length) : null,
+                  urgentAlertCount > 0 ? 'bad' : 'muted',
+                ],
+                ['drills', '应急演练', isMelt ? '熔断' : null, isMelt ? 'warn' : 'muted'],
+              ] as Array<[RoleCTab, string, string | null, 'info' | 'bad' | 'warn' | 'muted']>
+            ).map(([tabKey, label, badgeTxt, tone]) => (
               <button
-                key={String(val)}
+                key={tabKey}
                 type="button"
-                className={autoConfirm === val ? 'on' : ''}
-                disabled={dispatchControlsBusy}
-                onClick={() => void changeDispatchControl({ autoConfirm: val })}
+                role="tab"
+                aria-selected={activeTab === tabKey}
+                className={`c-tab-btn${activeTab === tabKey ? ' on' : ''}${tabKey === 'alerts' && urgentAlertCount > 0 ? ' has-urgent' : ''}`}
+                onClick={() => setActiveTab(tabKey)}
               >
-                {lbl}
+                <TabIcon tab={tabKey} />
+                <span>{label}</span>
+                {badgeTxt && <em className={`c-tab-pill tone-${tone}`}>{badgeTxt}</em>}
               </button>
             ))}
           </div>
 
-          <div className="seg-row">
-            {([
-              ['auto', '模式一 · 自动飞行'],
-              ['confirm_b', '模式二 · 派给B岗'],
-            ] as Array<['auto' | 'confirm_b', string]>).map(([m, lbl]) => (
-              <button
-                key={m}
-                type="button"
-                className={cDispatchMode === m ? 'on' : ''}
-                disabled={dispatchControlsBusy}
-                onClick={() => void changeDispatchControl({ defaultDispatchMode: m })}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
-
-          {cDispatchNotice && (
-            <div className="muted small" role="status">
-              {cDispatchNotice}
-            </div>
-          )}
-
-          {pending && canShowMatch && (
-            <div
-              className="match-box"
-              style={{
-                marginTop: 4,
-                marginBottom: 10,
-                padding: '8px 10px',
-                background: 'rgba(18, 36, 56, 0.78)',
-                border: '1px solid rgba(40, 215, 255, 0.45)',
-                borderRadius: 8,
-              }}
+          {activeTab !== 'alerts' && urgentAlertCount > 0 && (
+            <button
+              type="button"
+              className="c-urgent-strip"
+              onClick={() => setActiveTab('alerts')}
             >
-              <div className="panel-head">
-                <div className="match-title">
-                  五约束亮灯撮合 · {pending.order.from_port}→{pending.order.to_port} ({pending.order.weight_kg}kg)
-                </div>
-                <button
-                  type="button"
-                  className="cmd tiny"
-                  onClick={() => setPending(null)}
-                >
-                  收起撮合
-                </button>
-              </div>
-
-              <div className="gate-list">
-                {GATE_DEFS.map(([gKey, gLabel], idx) => {
-                  const lit = idx + 1 <= gateAnimStep;
-                  const passCnt = cands.filter((c) => c.gates?.[gKey]?.ok).length;
-                  const topCand = cands[0];
-                  const detail = lit
-                    ? `${passCnt}/${cands.length} 架达标` + (topCand?.gates?.[gKey]?.detail ? ` · ${topCand.gates[gKey].detail}` : '')
-                    : '校核中...';
-                  return (
-                    <div key={gKey} className="gate-item">
-                      <span className={`gate-lamp ${!lit ? 'wait' : passCnt > 0 ? 'pass' : 'fail'}`} />
-                      <span style={{ color: lit ? (passCnt > 0 ? '#cfe6ff' : '#ff9ca6') : '#8fb6cf' }}>
-                        {gLabel}：{detail}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {gateAnimStep >= 5 && (
-                <>
-                  <div className={eligibleCount ? 'muted small' : 'bad small'}>
-                    {eligibleCount ? `${eligibleCount} 架设备通过全部五项约束` : '当前没有设备同时通过五项约束'}
-                  </div>
-                  {visibleCandidates.map((c) => (
-                    <div key={c.drone} role="group" aria-label={`${c.drone} 派单校核`}
-                      className={`match-row${c.reject ? ' rejected' : ''}`}>
-                      <span className="m-id">{c.drone}</span>
-                      <div className="m-meta">
-                        <div className="match-gates">
-                          {GATE_DEFS.map(([key, label]) => {
-                            const gate = c.gates?.[key];
-                            const description = `${label}${gate?.detail ? `：${gate.detail}` : ''}`;
-                            return (
-                              <span key={key} className={`gate-lamp ${gate?.ok ? 'pass' : 'fail'}`} role="img"
-                                title={description} aria-label={`${label} ${gate?.ok ? '达标' : '未达标'}`} />
-                            );
-                          })}
-                        </div>
-                        {c.reject
-                          ? `${(c.model || '').replace(/^DJI\s+/i, '')} · ${c.reject}`
-                          : `${(c.model || '').replace(/^DJI\s+/i, '')} · ${c.dist_m}m · ${c.battery}% · 成本¥${c.unit_cost}/利¥${c.est_margin}${c.is_aged ? ' [老年机降权]' : ''}`}
-                      </div>
-                      <b className="m-score">{c.reject ? '—' : c.score.toFixed(3)}</b>
-                      <div className="match-actions">
-                        {!c.reject && (
-                          <button
-                            type="button"
-                            className="cmd tiny"
-                            disabled={dispatchControlsBusy || isMelt}
-                            onClick={() => sendDispatchAction('/api/orders/dispatch', pending.order.id, { droneId: c.drone, mode: cDispatchMode })}
-                          >
-                            {dispatchToB ? '派给 B 岗' : '自动飞行派单'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </>
-              )}
-            </div>
+              <span className="c-urgent-dot" />
+              <span className="c-urgent-txt">{urgentParts.join(' · ')}</span>
+              <span className="c-urgent-go">处置 →</span>
+            </button>
           )}
 
-          <div className="panel-head">
-            <h3 className="panel-title">订单池</h3>
-          </div>
+          {activeTab === 'dispatch' && (
+            <div className="c-tab-body">
+              <DroneCard role="C" />
 
-          {!merged.length && (
-            <div className="muted small">当前暂无订单，请通过小程序下单。</div>
-          )}
-
-          {merged.slice(0, 6).map((o) => {
-            const mem = memOrders.find((x) => x.id === o.id) || o;
-            const st = mem.status || o.status;
-            let ex: Record<string, unknown> = {};
-            try {
-              ex = o.extra ? (typeof o.extra === 'string' ? JSON.parse(o.extra) : o.extra) : {};
-            } catch {
-              ex = {};
-            }
-            const svc = ex.serviceType === 'spray' ? '打药' : ex.serviceType === 'spread' ? '撒肥' : '吊运';
-            const isDemo = ex.source === DEMO_ORDER_SOURCE;
-            const src = isDemo ? '模拟' : ex.source === 'miniapp' ? '小程序' : ex.source === 'd_live' ? 'D岗直播' : '调度';
-            const srcCls = ex.source === 'miniapp' ? 'info' : ex.source === 'd_live' ? 'warn' : 'ok';
-            const receiver = String(ex.farmerName || ex.receiverName || '彭城坝农户');
-            const phone = String(ex.farmerPhone || '180****6521');
-            const cargo = String(ex.cargoName || ex.material || ex.crop || svc);
-            const scaleTxt = ex.acreage ? `${ex.acreage}亩` : `${o.weight_kg}kg`;
-            const plotTxt = String(ex.plotName || mem.toName || o.toName || o.to_port);
-            const fromTxt = String(mem.fromName || o.fromName || o.from_port);
-            const chainTxt =
-              mem.taskChainStage ||
-              o.taskChainStage ||
-              (st === 'delivered'
-                ? '已回单'
-                : st === 'in_flight'
-                  ? '作业中'
-                  : st === 'awaiting_b'
-                    ? '已派单（待B确认）'
-                    : st === 'assigned'
-                      ? '已派单'
-                      : '待撮合');
-            const isUnconfirmed = st === 'pending' && (mem.confirmStatus ?? o.confirmStatus) === 'unconfirmed';
-            const matchFailure = st === 'pending' && !isUnconfirmed && chainTxt.startsWith(MATCH_FAILED_PREFIX)
-              ? chainTxt.slice(MATCH_FAILED_PREFIX.length)
-              : null;
-            const manualMatching = !autoConfirm || isDemo;
-            const needsPayment = ex.paymentRequired === true && (mem.paymentStatus ?? o.paymentStatus) !== 'succeeded';
-            const canRelease = !needsPayment && (mem.hold ?? o.hold) && (!dispatchToB || !manualMatching);
-            const canCancel = isUnconfirmed || Boolean(matchFailure);
-            const stCls =
-              matchFailure ? 'bad' : st === 'delivered' ? 'ok' : isUnconfirmed || st === 'awaiting_b' || st === 'land_transfer' ? 'warn' : 'info';
-
-            const groupSibs = ex.splitGroupId
-              ? merged.filter((m) => m.extra?.splitGroupId === ex.splitGroupId)
-              : [o];
-            const activeDronesForOrder = (snap?.drones || []).filter((d) =>
-              groupSibs.some((s) => s.id === d.orderId)
-            );
-
-            return (
-              <div
-                key={o.id}
-                className="order-card"
-                title="点击定位地图锚点 / 跟随执飞无人机"
-                onClick={() => {
-                  const dr = activeDronesForOrder[0] || (snap?.drones || []).find((d) => d.orderId === o.id);
-                  if (dr) twinStore.pickDrone(dr.id);
-                  else window.dispatchEvent(new CustomEvent('twin:fly-port', { detail: { portId: o.to_port || o.from_port } }));
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <span className={`badge ${srcCls}`}>{src}</span>
-                  <b>{o.id}</b>
-                  <span className={`badge ${stCls}`} style={{ marginLeft: 'auto' }}>
-                    {matchFailure ? '撮合失败' : isUnconfirmed ? '待人工确认' : chainTxt}
+              <div className="c-mode-card">
+                <div className="c-mode-head">
+                  <span className="c-mode-title">订单确认与派单策略</span>
+                  <span className={`badge ${autoConfirm ? 'ok' : 'warn'}`}>
+                    {autoConfirm ? '自动撮合' : '人工审单'}
                   </span>
                 </div>
-                <div className="muted" style={{ fontSize: 10, marginTop: 3 }}>
-                  {receiver}{!isDemo && ` (${phone})`} · {cargo} {scaleTxt}
+                <div className="seg-row c-seg">
+                  {([
+                    [true, '✓ 自动确认+撮合'],
+                    [false, '✋ 手动确认订单'],
+                  ] as Array<[boolean, string]>).map(([val, lbl]) => (
+                    <button
+                      key={String(val)}
+                      type="button"
+                      className={autoConfirm === val ? 'on' : ''}
+                      disabled={dispatchControlsBusy}
+                      onClick={() => void changeDispatchControl({ autoConfirm: val })}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
                 </div>
-                {matchFailure && <div className="bad small">{matchFailure}</div>}
-                <div style={{ fontSize: 10.5, color: '#cfe6ff', marginTop: 2 }}>
-                  起运: {fromTxt} → 目的: {plotTxt}
-                </div>
-                {ex.schedule && ex.schedule !== '立即出发' ? (
-                  <div className="muted small">预约 {String(ex.schedule)}</div>
-                ) : null}
 
-                {activeDronesForOrder.length > 1 && (
-                  <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
-                    {activeDronesForOrder.map((dr, idx) => (
-                      <button
-                        key={dr.id}
-                        type="button"
-                        className={`cmd tiny${selectedDroneId === dr.id ? ' on' : ''}`}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          twinStore.pickDrone(dr.id);
-                        }}
-                      >
-                        架次{idx + 1}:{dr.id}
-                      </button>
-                    ))}
+                <div className="seg-row c-seg" style={{ marginBottom: 0 }}>
+                  {([
+                    ['auto', '模式一 · 自动飞行'],
+                    ['confirm_b', '模式二 · 派给B岗'],
+                  ] as Array<['auto' | 'confirm_b', string]>).map(([m, lbl]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={cDispatchMode === m ? 'on' : ''}
+                      disabled={dispatchControlsBusy}
+                      onClick={() => void changeDispatchControl({ defaultDispatchMode: m })}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+
+                {cDispatchNotice && (
+                  <div className="c-notice-bar" role="status">
+                    {cDispatchNotice}
                   </div>
                 )}
+              </div>
 
-                {st === 'pending' && (canCancel || manualMatching || canRelease) && (
-                  <div style={{ display: 'flex', gap: 5, marginTop: 5, flexWrap: 'wrap' }}>
-                    {isUnconfirmed ? (
-                      <button
-                        type="button"
-                        className="cmd tiny"
-                        disabled={dispatchControlsBusy}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          if (manualMatching) {
-                            void openOrderMatch('/api/orders/confirm', {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ orderId: o.id, action: 'match', mode: cDispatchMode }),
-                            });
-                          } else {
-                            void confirmForAutomaticMatching(o.id, needsPayment);
-                          }
-                        }}
-                      >
-                        {manualMatching ? '确认并撮合' : '确认订单'}
-                      </button>
-                    ) : (
-                      <>
-                        {manualMatching && (
+              {pending && canShowMatch && (
+                <div className="c-match-card">
+                  <div className="panel-head" style={{ marginBottom: 6 }}>
+                    <div className="match-title" style={{ marginBottom: 0 }}>
+                      五约束亮灯撮合 · {pending.order.from_port}→{pending.order.to_port} ({pending.order.weight_kg}kg)
+                    </div>
+                    <button
+                      type="button"
+                      className="cmd tiny"
+                      onClick={() => setPending(null)}
+                    >
+                      收起撮合
+                    </button>
+                  </div>
+
+                  <div className="gate-list">
+                    {GATE_DEFS.map(([gKey, gLabel], idx) => {
+                      const lit = idx + 1 <= gateAnimStep;
+                      const passCnt = cands.filter((c) => c.gates?.[gKey]?.ok).length;
+                      const topCand = cands[0];
+                      const detail = lit
+                        ? `${passCnt}/${cands.length} 架达标` + (topCand?.gates?.[gKey]?.detail ? ` · ${topCand.gates[gKey].detail}` : '')
+                        : '校核中...';
+                      return (
+                        <div key={gKey} className="gate-item">
+                          <span className={`gate-lamp ${!lit ? 'wait' : passCnt > 0 ? 'pass' : 'fail'}`} />
+                          <span style={{ color: lit ? (passCnt > 0 ? '#cfe6ff' : '#ff9ca6') : '#8fb6cf' }}>
+                            {gLabel}：{detail}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {gateAnimStep >= 5 && (
+                    <>
+                      <div className={eligibleCount ? 'muted small' : 'bad small'} style={{ marginBottom: 4 }}>
+                        {eligibleCount ? `${eligibleCount} 架设备通过全部五项约束` : '当前没有设备同时通过五项约束'}
+                      </div>
+                      {visibleCandidates.map((c) => (
+                        <div
+                          key={c.drone}
+                          role="group"
+                          aria-label={`${c.drone} 派单校核`}
+                          className={`match-row${c.reject ? ' rejected' : ''}`}
+                        >
+                          <span className="m-id">{c.drone}</span>
+                          <div className="m-meta">
+                            <div className="match-gates">
+                              {GATE_DEFS.map(([key, label]) => {
+                                const gate = c.gates?.[key];
+                                const description = `${label}${gate?.detail ? `：${gate.detail}` : ''}`;
+                                return (
+                                  <span
+                                    key={key}
+                                    className={`gate-lamp ${gate?.ok ? 'pass' : 'fail'}`}
+                                    role="img"
+                                    title={description}
+                                    aria-label={`${label} ${gate?.ok ? '达标' : '未达标'}`}
+                                  />
+                                );
+                              })}
+                            </div>
+                            {c.reject
+                              ? `${(c.model || '').replace(/^DJI\s+/i, '')} · ${c.reject}`
+                              : `${(c.model || '').replace(/^DJI\s+/i, '')} · ${c.dist_m}m · ${c.battery}% · 成本¥${c.unit_cost}/利¥${c.est_margin}${c.is_aged ? ' [老年机降权]' : ''}`}
+                          </div>
+                          <b className="m-score">{c.reject ? '—' : c.score.toFixed(3)}</b>
+                          <div className="match-actions">
+                            {!c.reject && (
+                              <button
+                                type="button"
+                                className="cmd tiny"
+                                disabled={dispatchControlsBusy || isMelt}
+                                onClick={() => sendDispatchAction('/api/orders/dispatch', pending.order.id, { droneId: c.drone, mode: cDispatchMode })}
+                              >
+                                {dispatchToB ? '派给 B 岗' : '自动飞行派单'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {awaitingB.map((bo) => {
+                const key = String(bo.taskId ?? bo.id);
+                const isBusy = pendingPreflightIds.includes(key);
+                return (
+                  <div key={key} className={`b-confirm-card${bo.timedOut ? ' urgent' : ''}`}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <b style={{ color: '#ffd18a', fontSize: 11.5 }}>
+                        {bo.id} · 待 {bo.droneId} B岗确认
+                      </b>
+                      <span className={`badge ${bo.timedOut ? 'bad' : 'warn'}`}>
+                        {bo.timedOut ? '超时告警!' : `${bo.remainSec}s`}
+                      </span>
+                    </div>
+                    <div className="muted" style={{ fontSize: 10, marginBottom: 6 }}>
+                      {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} · 若B岗未响应可接管为自动飞
+                    </div>
+                    <button
+                      type="button"
+                      className="cmd tiny"
+                      disabled={isBusy || bo.preflightOk === false}
+                      title={bo.preflightBlockers?.join('、')}
+                      onClick={() => handleTakeoverToAuto(bo.id, bo.taskId)}
+                    >
+                      {isBusy ? '安检放行中…' : '改为立即自动起飞'}
+                    </button>
+                  </div>
+                );
+              })}
+
+              <div className="c-section-head">
+                <h3 className="panel-title" style={{ margin: 0 }}>订单池</h3>
+                <span className="c-section-meta">
+                  {pendingOrderCount > 0 ? `待处理 ${pendingOrderCount} · ` : ''}共 {merged.length} 单
+                </span>
+              </div>
+
+              {!merged.length && (
+                <div className="c-empty-card">
+                  <b>当前暂无订单</b>
+                  <span>可通过农户微信小程序下单，或切至「应急演练」生成模拟单。</span>
+                </div>
+              )}
+
+              {merged.slice(0, 8).map((o) => {
+                const mem = memOrders.find((x) => x.id === o.id) || o;
+                const st = mem.status || o.status;
+                let ex: Record<string, unknown> = {};
+                try {
+                  ex = o.extra ? (typeof o.extra === 'string' ? JSON.parse(o.extra) : o.extra) : {};
+                } catch {
+                  ex = {};
+                }
+                const svc = ex.serviceType === 'spray' ? '打药' : ex.serviceType === 'spread' ? '撒肥' : '吊运';
+                const isDemo = ex.source === DEMO_ORDER_SOURCE;
+                const src = isDemo ? '模拟' : ex.source === 'miniapp' ? '小程序' : ex.source === 'd_live' ? 'D岗直播' : '调度';
+                const srcCls = ex.source === 'miniapp' ? 'info' : ex.source === 'd_live' ? 'warn' : 'ok';
+                const receiver = String(ex.farmerName || ex.receiverName || '彭城坝农户');
+                const phone = String(ex.farmerPhone || '180****6521');
+                const cargo = String(ex.cargoName || ex.material || ex.crop || svc);
+                const scaleTxt = ex.acreage ? `${ex.acreage}亩` : `${o.weight_kg}kg`;
+                const plotTxt = String(ex.plotName || mem.toName || o.toName || o.to_port);
+                const fromTxt = String(mem.fromName || o.fromName || o.from_port);
+                const chainTxt =
+                  mem.taskChainStage ||
+                  o.taskChainStage ||
+                  (st === 'delivered'
+                    ? '已回单'
+                    : st === 'in_flight'
+                      ? '作业中'
+                      : st === 'awaiting_b'
+                        ? '已派单（待B确认）'
+                        : st === 'assigned'
+                          ? '已派单'
+                          : '待撮合');
+                const isUnconfirmed = st === 'pending' && (mem.confirmStatus ?? o.confirmStatus) === 'unconfirmed';
+                const matchFailure = st === 'pending' && !isUnconfirmed && chainTxt.startsWith(MATCH_FAILED_PREFIX)
+                  ? chainTxt.slice(MATCH_FAILED_PREFIX.length)
+                  : null;
+                const manualMatching = !autoConfirm || isDemo;
+                const needsPayment = ex.paymentRequired === true && (mem.paymentStatus ?? o.paymentStatus) !== 'succeeded';
+                const canRelease = !needsPayment && (mem.hold ?? o.hold) && (!dispatchToB || !manualMatching);
+                const canCancel = isUnconfirmed || Boolean(matchFailure);
+                const stCls =
+                  matchFailure ? 'bad' : st === 'delivered' ? 'ok' : isUnconfirmed || st === 'awaiting_b' || st === 'land_transfer' ? 'warn' : 'info';
+
+                const groupSibs = ex.splitGroupId
+                  ? merged.filter((m) => m.extra?.splitGroupId === ex.splitGroupId)
+                  : [o];
+                const activeDronesForOrder = (snap?.drones || []).filter((d) =>
+                  groupSibs.some((s) => s.id === d.orderId)
+                );
+
+                return (
+                  <div
+                    key={o.id}
+                    className={`order-card c-order-card tone-${stCls}`}
+                    title="点击定位地图锚点 / 跟随执飞无人机"
+                    onClick={() => {
+                      const dr = activeDronesForOrder[0] || (snap?.drones || []).find((d) => d.orderId === o.id);
+                      if (dr) twinStore.pickDrone(dr.id);
+                      else window.dispatchEvent(new CustomEvent('twin:fly-port', { detail: { portId: o.to_port || o.from_port } }));
+                    }}
+                  >
+                    <div className="c-order-top">
+                      <span className={`badge ${srcCls}`}>{src}</span>
+                      <b className="c-order-id">{o.id}</b>
+                      <span className={`badge ${stCls}`} style={{ marginLeft: 'auto' }}>
+                        {matchFailure ? '撮合失败' : isUnconfirmed ? '待人工确认' : chainTxt}
+                      </span>
+                    </div>
+                    <div className="c-order-route">
+                      <span>{fromTxt}</span>
+                      <i className="c-route-arrow">→</i>
+                      <span>{plotTxt}</span>
+                    </div>
+                    <div className="c-order-meta">
+                      <span>{receiver}{!isDemo && ` (${phone})`}</span>
+                      <b>{cargo} · {scaleTxt}</b>
+                    </div>
+                    {matchFailure && <div className="bad small" style={{ marginTop: 4 }}>{matchFailure}</div>}
+                    {ex.schedule && ex.schedule !== '立即出发' ? (
+                      <div className="muted small" style={{ marginTop: 3 }}>预约 {String(ex.schedule)}</div>
+                    ) : null}
+
+                    {activeDronesForOrder.length > 1 && (
+                      <div className="c-order-actions">
+                        {activeDronesForOrder.map((dr, idx) => (
                           <button
+                            key={dr.id}
                             type="button"
-                            className="cmd tiny"
+                            className={`cmd tiny${selectedDroneId === dr.id ? ' on' : ''}`}
                             onClick={(ev) => {
                               ev.stopPropagation();
-                              void openOrderMatch(
-                                '/api/orders/score?' + new URLSearchParams({ orderId: o.id, mode: cDispatchMode }),
-                                { cache: 'no-store' }
-                              );
+                              twinStore.pickDrone(dr.id);
                             }}
                           >
-                            五约束亮灯撮合
+                            架次{idx + 1}:{dr.id}
                           </button>
-                        )}
-                        {canRelease && (
+                        ))}
+                      </div>
+                    )}
+
+                    {st === 'pending' && (canCancel || manualMatching || canRelease) && (
+                      <div className="c-order-actions">
+                        {isUnconfirmed ? (
                           <button
                             type="button"
                             className="cmd tiny"
                             disabled={dispatchControlsBusy}
                             onClick={(ev) => {
                               ev.stopPropagation();
-                              void releaseOrder(o.id);
+                              if (manualMatching) {
+                                void openOrderMatch('/api/orders/confirm', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ orderId: o.id, action: 'match', mode: cDispatchMode }),
+                                });
+                              } else {
+                                void confirmForAutomaticMatching(o.id, needsPayment);
+                              }
                             }}
                           >
-                            放行入队
+                            {manualMatching ? '确认并撮合' : '确认订单'}
+                          </button>
+                        ) : (
+                          <>
+                            {manualMatching && (
+                              <button
+                                type="button"
+                                className="cmd tiny"
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  void openOrderMatch(
+                                    '/api/orders/score?' + new URLSearchParams({ orderId: o.id, mode: cDispatchMode }),
+                                    { cache: 'no-store' }
+                                  );
+                                }}
+                              >
+                                五约束亮灯撮合
+                              </button>
+                            )}
+                            {canRelease && (
+                              <button
+                                type="button"
+                                className="cmd tiny"
+                                disabled={dispatchControlsBusy}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  void releaseOrder(o.id);
+                                }}
+                              >
+                                放行入队
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {dispatchToB && manualMatching && (
+                          <button
+                            type="button"
+                            className="cmd tiny warn"
+                            disabled={dispatchControlsBusy}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              void sendDispatchAction('/api/orders/confirm', o.id, { action: 'to_b' });
+                            }}
+                          >
+                            直接派给 B 岗
                           </button>
                         )}
-                      </>
+                        {canCancel && (
+                          <button
+                            type="button"
+                            className="cmd tiny warn"
+                            disabled={dispatchControlsBusy}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              void cancelPendingOrder(o.id, Boolean(ex.splitGroupId));
+                            }}
+                          >
+                            {cancellingOrderId === o.id ? '取消中…' : '取消订单'}
+                          </button>
+                        )}
+                      </div>
                     )}
-                    {dispatchToB && manualMatching && (
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {activeTab === 'alerts' && (
+            <div className="c-tab-body">
+              <div className="c-alert-summary">
+                <div className={`c-stat-tile${conflicts.length ? ' bad' : ''}`}>
+                  <b>{conflicts.length}</b>
+                  <span>空域冲突</span>
+                </div>
+                <div className={`c-stat-tile${aborted.length ? ' warn' : ''}`}>
+                  <b>{aborted.length}</b>
+                  <span>低电弃单</span>
+                </div>
+                <div className={`c-stat-tile${isMelt ? ' bad' : ' ok'}`}>
+                  <b>{isMelt ? '熔断' : '正常'}</b>
+                  <span>空域气象</span>
+                </div>
+              </div>
+
+              {isMelt && (
+                <div className="c-alert-block">
+                  <div className="c-section-head">
+                    <h3 className="panel-title" style={{ margin: 0, color: '#ff9aa6' }}>气象熔断 · 陆运兜底</h3>
+                    <button
+                      type="button"
+                      className="cmd tiny"
+                      onClick={() => void toggleWeatherMeltdown()}
+                    >
+                      解除熔断
+                    </button>
+                  </div>
+                  {(snap?.weatherMeltdown?.landBatches || []).length === 0 ? (
+                    <div className="alert-card warn">
+                      <b>⛈ 全场气象熔断生效中</b>
+                      <span>已暂停新单起飞，在飞架次已按预案返航。</span>
+                    </div>
+                  ) : (
+                    (snap?.weatherMeltdown?.landBatches || []).map((lb, idx) => {
+                      const pct = lb.total ? Math.round((lb.done / lb.total) * 100) : 100;
+                      return (
+                        <div key={idx} className="alert-card warn">
+                          <b>🚚 改道转陆运 · {lb.batchNo}</b>
+                          <span>
+                            进度 {lb.done}/{lb.total} 单 · 预估发运清零倒计时 {lb.remainSec}s
+                          </span>
+                          <div className="pbar">
+                            <i style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {conflicts.length > 0 && (
+                <div className="c-alert-block">
+                  <div className="c-section-head">
+                    <h3 className="panel-title" style={{ margin: 0, color: '#ff9aa6' }}>空域冲突 · {conflicts.length}</h3>
+                  </div>
+                  {conflicts.map((c) => (
+                    <div key={`${c.a}-${c.b}`} className="c-conflict-row">
+                      <span className="m-id">{c.a}</span>
+                      <span className="m-meta">
+                        ↔ {c.b} · 水平 {c.dist}m · 高差 {c.dv}m
+                      </span>
                       <button
                         type="button"
                         className="cmd tiny warn"
-                        disabled={dispatchControlsBusy}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          void sendDispatchAction('/api/orders/confirm', o.id, { action: 'to_b' });
+                        onClick={async () => {
+                          await fetch('/api/conflict/resolve', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ a: c.a, b: c.b, action: 'descend' }),
+                          }).catch(() => {});
+                          await refreshOrdersAndSnap();
                         }}
                       >
-                        直接派给 B 岗
+                        降高分离
                       </button>
-                    )}
-                    {canCancel && (
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {aborted.length > 0 && (
+                <div className="c-alert-block">
+                  <div className="c-section-head">
+                    <h3 className="panel-title" style={{ margin: 0, color: '#ffd27a' }}>低电弃单 · {aborted.length}</h3>
+                  </div>
+                  {aborted.map((o) => (
+                    <div key={o.id} className="c-conflict-row warn">
+                      <span className="m-id">{o.id}</span>
+                      <span className="m-meta">
+                        {o.from_port} → {o.to_port} · {o.reason || '低电放弃'}
+                      </span>
                       <button
                         type="button"
-                        className="cmd tiny warn"
-                        disabled={dispatchControlsBusy}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          void cancelPendingOrder(o.id, Boolean(ex.splitGroupId));
+                        className="cmd tiny"
+                        onClick={async () => {
+                          await fetch('/api/orders/redispatch', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ orderId: o.id }),
+                          }).catch(() => {});
+                          await refreshOrdersAndSnap();
                         }}
                       >
-                        {cancellingOrderId === o.id ? '取消中…' : '取消订单'}
+                        改派
                       </button>
-                    )}
-                  </div>
-                )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="c-section-head">
+                <h3 className="panel-title" style={{ margin: 0 }}>实时告警流</h3>
+                <span className="c-section-meta">最近 {Math.min(liveAlerts.length, 8)} 条</span>
               </div>
-            );
-          })}
 
-          {(snap?.awaitingBOrders || []).map((bo) => {
-            const key = String(bo.taskId ?? bo.id);
-            const isBusy = pendingPreflightIds.includes(key);
-            return (
-              <div key={key} className={`b-confirm-card${bo.timedOut ? ' urgent' : ''}`}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                  <b style={{ color: '#ffd18a', fontSize: 11.5 }}>
-                    {bo.id} · 已派单（待 {bo.droneId} B岗确认）
-                  </b>
-                  <span className={`badge ${bo.timedOut ? 'bad' : 'warn'}`}>
-                    {bo.timedOut ? '超时告警!' : `${bo.remainSec}s`}
-                  </span>
+              {liveAlerts.length === 0 ? (
+                <div className="c-empty-card ok">
+                  <b>✓ 运行态势平稳</b>
+                  <span>当前空域无冲突、无故障告警，可在「应急演练」触发模拟场景。</span>
                 </div>
-                <div className="muted" style={{ fontSize: 10, marginBottom: 6 }}>
-                  {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} · 若B岗未响应可接管为自动飞
-                </div>
-                <button
-                  type="button"
-                  className="cmd tiny"
-                  disabled={isBusy || bo.preflightOk === false}
-                  title={bo.preflightBlockers?.join('、')}
-                  onClick={() => handleTakeoverToAuto(bo.id, bo.taskId)}
-                >
-                  {isBusy ? '安检放行中…' : '改为立即自动起飞'}
-                </button>
-              </div>
-            );
-          })}
-
-          <h3 className="panel-title">异常应急处置与演练</h3>
-          <div className="ctrl-row">
-            <button
-              type="button"
-              className="ctrl small"
-              disabled={creatingDemoOrder || dispatchControlsBusy}
-              onClick={() => void generateDemoOrder()}
-            >
-              生成模拟订单
-            </button>
-          </div>
-          {demoOrderNotice && <div className="muted small" role="status">{demoOrderNotice}</div>}
-          <div className="ctrl-row">
-            <button
-              type="button"
-              className="ctrl small warn"
-              onClick={async () => {
-                await fetch('/api/demo/fault', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-                await refreshOrdersAndSnap();
-              }}
-            >
-              故障3s补派
-            </button>
-            <button
-              type="button"
-              className="ctrl small"
-              onClick={async () => {
-                await fetch('/api/orders/split-demo', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ totalKg: 80 }),
-                });
-                await refreshOrdersAndSnap();
-              }}
-            >
-              80kg拆单合运
-            </button>
-          </div>
-
-          <button
-            type="button"
-            className={`ctrl small ${isMelt ? 'go' : 'danger'}`}
-            style={{ width: '100%', marginBottom: 8 }}
-            onClick={async () => {
-              await fetch('/api/weather/meltdown', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ active: !isMelt }),
-              });
-              await refreshOrdersAndSnap();
-            }}
-          >
-            {isMelt ? '✓ 解除气象熔断 · 恢复通航' : '⛈ 注入大风预警 · 全场气象熔断'}
-          </button>
-
-          {isMelt &&
-            (snap?.weatherMeltdown?.landBatches || []).map((lb, idx) => {
-              const pct = lb.total ? Math.round((lb.done / lb.total) * 100) : 100;
-              return (
-                <div key={idx} className="alert-card warn">
-                  <b>🚚 改道转陆运 · {lb.batchNo}</b>
-                  <span>
-                    进度 {lb.done}/{lb.total} 单 · 预估发运清零倒计时 {lb.remainSec}s
-                  </span>
-                  <div className="pbar">
-                    <i style={{ width: `${pct}%` }} />
+              ) : (
+                liveAlerts.slice(0, 8).map((a, idx) => (
+                  <div key={a.id || idx} className={`alert-card ${a.level || 'info'}`}>
+                    <b>{a.title}</b>
+                    <span>{a.detail || ''}</span>
                   </div>
-                </div>
-              );
-            })}
+                ))
+              )}
+            </div>
+          )}
 
-          {aborted.length > 0 && (
-            <>
-              <h3 className="panel-title">低电弃单 · {aborted.length}</h3>
-              {aborted.map((o) => (
-                <div key={o.id} className="match-row rejected">
-                  <span className="m-id">{o.id}</span>
-                  <span className="m-meta">
-                    {o.from_port} → {o.to_port} · {o.reason || '放弃'}
-                  </span>
+          {activeTab === 'drills' && (
+            <div className="c-tab-body">
+              <div className="c-drill-card">
+                <div className="c-drill-head">
+                  <b>订单与合运演练</b>
+                  <span>演示撮合亮灯与超载拆单</span>
+                </div>
+                <div className="c-drill-grid">
                   <button
                     type="button"
-                    className="cmd tiny"
+                    className="c-drill-btn"
+                    disabled={creatingDemoOrder || dispatchControlsBusy}
+                    onClick={() => void generateDemoOrder()}
+                  >
+                    <span className="c-drill-ico"><DrillIcon kind="order" /></span>
+                    <span className="c-drill-copy">
+                      <b>{creatingDemoOrder ? '生成中…' : '生成模拟订单'}</b>
+                      <small>入池后可演示五约束撮合</small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="c-drill-btn"
                     onClick={async () => {
-                      await fetch('/api/orders/redispatch', {
+                      await fetch('/api/orders/split-demo', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ orderId: o.id }),
+                        body: JSON.stringify({ totalKg: 80 }),
                       }).catch(() => {});
+                      setDrillNotice({ text: '已创建 80kg 双机拆单合运任务。', targetTab: 'dispatch' });
                       await refreshOrdersAndSnap();
                     }}
                   >
-                    改派
+                    <span className="c-drill-ico"><DrillIcon kind="split" /></span>
+                    <span className="c-drill-copy">
+                      <b>80kg 拆单合运</b>
+                      <small>超载自动拆分为多架次协同</small>
+                    </span>
                   </button>
                 </div>
-              ))}
-            </>
+              </div>
+
+              <div className="c-drill-card">
+                <div className="c-drill-head">
+                  <b>故障与空域异常注入</b>
+                  <span>验证 3 秒补派与冲突处置</span>
+                </div>
+                <div className="c-drill-grid">
+                  <button
+                    type="button"
+                    className="c-drill-btn warn"
+                    onClick={async () => {
+                      await fetch('/api/demo/fault', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+                      setDrillNotice({ text: '已注入机体故障，系统将触发 3s 自动补派。', targetTab: 'alerts' });
+                      await refreshOrdersAndSnap();
+                    }}
+                  >
+                    <span className="c-drill-ico"><DrillIcon kind="fault" /></span>
+                    <span className="c-drill-copy">
+                      <b>故障 3s 补派</b>
+                      <small>模拟迫降并自动切换备机接力</small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="c-drill-btn warn"
+                    onClick={async () => {
+                      await fetch('/api/demo/conflict', { method: 'POST' }).catch(() => {});
+                      setDrillNotice({ text: '已注入双机接近冲突，可在「实时告警」降高分离。', targetTab: 'alerts' });
+                      await refreshOrdersAndSnap();
+                    }}
+                  >
+                    <span className="c-drill-ico"><DrillIcon kind="conflict" /></span>
+                    <span className="c-drill-copy">
+                      <b>注入空域冲突</b>
+                      <small>触发防撞预警与高度分层处置</small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="c-drill-btn warn"
+                    onClick={async () => {
+                      await fetch('/api/demo/abort', { method: 'POST' }).catch(() => {});
+                      setDrillNotice({ text: '已注入低电弃单，可在「实时告警」一键改派。', targetTab: 'alerts' });
+                      await refreshOrdersAndSnap();
+                    }}
+                  >
+                    <span className="c-drill-ico"><DrillIcon kind="abort" /></span>
+                    <span className="c-drill-copy">
+                      <b>注入低电弃单</b>
+                      <small>模拟低电返航并进入待改派队列</small>
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className={`c-drill-card${isMelt ? ' is-melt' : ''}`}>
+                <div className="c-drill-head">
+                  <b>全场气象熔断预案</b>
+                  <span className={`badge ${isMelt ? 'bad' : 'ok'}`}>{isMelt ? '熔断生效中' : '空域正常'}</span>
+                </div>
+                <div className="muted small" style={{ marginBottom: 8 }}>
+                  模拟突发大风/暴雨预警：暂停全区起飞、在飞架次返航并自动切换陆运兜底。
+                </div>
+                <button
+                  type="button"
+                  className={`c-melt-btn ${isMelt ? 'go' : 'danger'}`}
+                  onClick={() => void toggleWeatherMeltdown()}
+                >
+                  <DrillIcon kind="weather" />
+                  <span>{isMelt ? '✓ 解除气象熔断 · 恢复通航' : '⛈ 注入大风预警 · 全场气象熔断'}</span>
+                </button>
+              </div>
+
+              {drillNotice && (
+                <div className="c-drill-toast" role="status">
+                  <span>{drillNotice.text}</span>
+                  {drillNotice.targetTab && (
+                    <button
+                      type="button"
+                      className="cmd tiny"
+                      onClick={() => setActiveTab(drillNotice.targetTab!)}
+                    >
+                      {drillNotice.targetTab === 'dispatch' ? '查看订单池 →' : '查看告警 →'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           )}
-
-          <div className="panel-head">
-            <h3 className="panel-title">实时告警{conflicts.length ? ` · 冲突 ${conflicts.length}` : ''}</h3>
-            <button
-              type="button"
-              className="cmd tiny"
-              onClick={() => {
-                void fetch('/api/demo/conflict', { method: 'POST' }).catch(() => {});
-              }}
-            >
-              注冲突
-            </button>
-            <button
-              type="button"
-              className="cmd tiny"
-              onClick={async () => {
-                await fetch('/api/demo/abort', { method: 'POST' }).catch(() => {});
-                await refreshOrdersAndSnap();
-              }}
-            >
-              低电弃单
-            </button>
-          </div>
-
-          {conflicts.map((c) => (
-            <div key={`${c.a}-${c.b}`} className="match-row">
-              <span className="m-id">{c.a}</span>
-              <span className="m-meta">
-                ↔ {c.b} 水平{c.dist}m 高差{c.dv}m
-              </span>
-              <button
-                type="button"
-                className="cmd tiny"
-                onClick={async () => {
-                  await fetch('/api/conflict/resolve', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ a: c.a, b: c.b, action: 'descend' }),
-                  }).catch(() => {});
-                  await refreshOrdersAndSnap();
-                }}
-              >
-                降高分离
-              </button>
-            </div>
-          ))}
-
-          {(snap?.alerts || []).slice(0, 3).map((a, idx) => (
-            <div key={a.id || idx} className={`alert-card ${a.level || 'info'}`}>
-              <b>{a.title}</b>
-              <span>{a.detail || ''}</span>
-            </div>
-          ))}
-        </>,
+        </div>,
         rightEl
       )}
       <ConsoleBottomBar slotEl={bottomEl} />
