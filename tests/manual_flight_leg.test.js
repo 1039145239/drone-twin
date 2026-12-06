@@ -80,3 +80,69 @@ test('the manual guidance profile supports a vertical approach to the destinatio
 
   assert.deepEqual(points.map(({ x, y, z }) => [x, y, z]), [[60, 24, 40], [60, 2, 40]]);
 });
+
+test('parallel transport frames stay orthonormal on detours and purely vertical descents', async () => {
+  const {
+    computePolylineArcLengths,
+    computeParallelTransportFrames,
+  } = await import('../src/geo/manualRouteGeometry.mjs');
+
+  const detourPts = [
+    { x: 0, y: 40, z: 0 },
+    { x: 0, y: 40, z: 0 }, // duplicate point should be dropped
+    { x: 60, y: 68, z: 40 },
+    { x: 180, y: 50, z: 40 },
+  ];
+  const { points, distances, totalLength, horizontalLength } = computePolylineArcLengths(detourPts);
+  assert.equal(points.length, 3);
+  assert.equal(distances[0], 0);
+  assert.ok(totalLength > horizontalLength && horizontalLength > 190);
+
+  for (const series of [points, [{ x: 10, y: 30, z: 20 }, { x: 10, y: 2, z: 20 }]]) {
+    const { tangents, normals, binormals } = computeParallelTransportFrames(series);
+    assert.equal(tangents.length, series.length);
+    for (let i = 0; i < series.length; i++) {
+      const t = tangents[i];
+      const n = normals[i];
+      const b = binormals[i];
+      assert.ok(Math.abs(Math.hypot(t.x, t.y, t.z) - 1) < 1e-6);
+      assert.ok(Math.abs(Math.hypot(n.x, n.y, n.z) - 1) < 1e-6);
+      assert.ok(Math.abs(Math.hypot(b.x, b.y, b.z) - 1) < 1e-6);
+      assert.ok(Math.abs(t.x * n.x + t.y * n.y + t.z * n.z) < 1e-5);
+      assert.ok(Math.abs(t.x * b.x + t.y * b.y + t.z * b.z) < 1e-5);
+      assert.ok(Math.abs(n.x * b.x + n.y * b.y + n.z * b.z) < 1e-5);
+    }
+  }
+});
+
+test('manual route chevrons, dash metrics, and detour corners align with the flight direction', async () => {
+  const { buildGuidanceProfile } = await import('../src/geo/guidanceProfile.mjs');
+  const {
+    computePolylineArcLengths,
+    computeRouteDashMetrics,
+    sampleChevronPlacements,
+    findDetourCornerPoints,
+  } = await import('../src/geo/manualRouteGeometry.mjs');
+
+  const waypoints = [{ x: 0, z: 0 }, { x: 120, z: 80 }, { x: 320, z: 80 }];
+  const profile = buildGuidanceProfile(waypoints, 35, 10, () => 0);
+  const { points, distances, totalLength } = computePolylineArcLengths(profile);
+
+  const metrics = computeRouteDashMetrics(totalLength);
+  assert.ok(metrics.dashPeriod > 10 && metrics.dashPeriod <= 40);
+  assert.ok(metrics.wavePeriod >= 96 && metrics.waveSpeed >= 54);
+
+  const chevrons = sampleChevronPlacements(points, distances, totalLength);
+  assert.ok(chevrons.length >= 3);
+  for (let i = 1; i < chevrons.length; i++) {
+    assert.ok(chevrons[i].distance > chevrons[i - 1].distance);
+  }
+  assert.ok(chevrons[0].tangent.x > 0 && chevrons[0].tangent.z > 0);
+  assert.ok(chevrons.at(-1).tangent.x > 0.8);
+
+  const corners = findDetourCornerPoints(points, distances, waypoints);
+  assert.equal(corners.length, 1);
+  assert.equal(corners[0].pos.x, 120);
+  assert.equal(corners[0].pos.z, 80);
+  assert.ok(corners[0].distance > 0 && corners[0].distance < totalLength);
+});
