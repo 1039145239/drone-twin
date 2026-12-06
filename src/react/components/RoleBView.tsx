@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
+import { showAlert } from '../utils/dialog';
 import { FleetPool } from './FleetPool';
 import { DualJoystick } from './DualJoystick';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
@@ -195,7 +196,7 @@ export function RoleBView() {
       });
       const j = (await r.json()) as { error?: string };
       if (!r.ok || j.error) {
-        window.alert(j.error || '接管受互斥锁保护');
+        await showAlert(j.error || '接管受互斥锁保护', { title: '手动接管受限', tone: 'warn' });
         return;
       }
       joyLeftRef.current = { x: 0, y: 0 };
@@ -205,7 +206,7 @@ export function RoleBView() {
       setManualId(droneId);
       await refreshSnapshot();
     } catch {
-      window.alert('接管失败');
+      await showAlert('接管请求失败，请检查本地服务连接后重试。', { title: '接管失败', tone: 'bad' });
     }
   }
 
@@ -238,7 +239,7 @@ export function RoleBView() {
       const data = (await res.json()) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) throw new Error(data.error || '安检放行失败');
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : '安检放行失败');
+      await showAlert(error instanceof Error ? error.message : '安检放行失败', { title: '安检放行失败', tone: 'bad' });
     } finally {
       setPendingPreflightIds((p) => p.filter((k) => k !== key));
       await refreshSnapshot();

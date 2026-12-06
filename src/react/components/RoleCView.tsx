@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
+import { showAlert, showConfirm } from '../utils/dialog';
 import { FleetPool } from './FleetPool';
 import { DroneCard } from './DroneCard';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
@@ -297,7 +298,7 @@ export function RoleCView() {
       setPending(data as OrderMatchPending);
       setActiveTab('dispatch');
     } catch (e) {
-      window.alert(e instanceof Error ? e.message : '撮合请求失败');
+      await showAlert(e instanceof Error ? e.message : '撮合请求失败', { title: '撮合请求失败', tone: 'bad' });
     }
     await refreshOrdersAndSnap();
   }
@@ -327,7 +328,7 @@ export function RoleCView() {
         setCDispatchNotice(`${orderId} · ${count} 架次已入队，${stage}${data.waitingReason ? `。${data.waitingReason}` : ''}`);
       }
     } catch (e) {
-      window.alert(e instanceof Error ? e.message : '派单失败');
+      await showAlert(e instanceof Error ? e.message : '派单失败', { title: '派单失败', tone: 'bad' });
     } finally {
       if (isOverride) setBusinessDispatching(false);
     }
@@ -350,8 +351,15 @@ export function RoleCView() {
   }
 
   async function cancelPendingOrder(orderId: string, isGroup: boolean) {
+    if (dispatchControlsBusy) return;
     const confirmText = isGroup ? `确认取消订单 ${orderId} 所属的整笔合运订单？` : `确认取消订单 ${orderId}？`;
-    if (dispatchControlsBusy || !window.confirm(confirmText)) return;
+    const ok = await showConfirm(confirmText, {
+      title: '确认取消订单',
+      detail: isGroup ? '合运拆单的关联架次将一并取消，已付款项将自动执行模拟退款。' : '取消后订单将移出待派单池，如已付款将自动执行模拟退款。',
+      tone: 'bad',
+      confirmText: '确认取消',
+    });
+    if (!ok) return;
     setCancellingOrderId(orderId);
     try {
       const res = await fetch('/api/orders/cancel', {
@@ -365,7 +373,7 @@ export function RoleCView() {
       const refund = data.refundStatus === 'succeeded' ? `，已模拟退款 ¥${Number(data.refundAmount).toFixed(2)}` : '';
       setCDispatchNotice(`订单 ${orderId} 已取消${refund}`);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : '取消订单失败');
+      await showAlert(error instanceof Error ? error.message : '取消订单失败', { title: '取消订单失败', tone: 'bad' });
     } finally {
       await refreshOrdersAndSnap();
       setCancellingOrderId(null);
@@ -414,7 +422,7 @@ export function RoleCView() {
       setCDispatchNotice('');
       await refreshOrdersAndSnap();
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : '派单模式切换失败');
+      await showAlert(err instanceof Error ? err.message : '派单模式切换失败', { title: '切换模式失败', tone: 'bad' });
     } finally {
       setSwitchingDispatchMode(false);
     }
@@ -433,7 +441,7 @@ export function RoleCView() {
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || '安检放行失败');
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : '安检放行失败');
+      await showAlert(err instanceof Error ? err.message : '安检放行失败', { title: '安检放行失败', tone: 'bad' });
     } finally {
       setPendingPreflightIds((p) => p.filter((x) => x !== key));
       await refreshOrdersAndSnap();

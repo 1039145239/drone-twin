@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
 import { createAAnalyticsRefresh } from '../api/aAnalyticsRefresh.mjs';
+import { showAlert, showPrompt } from '../utils/dialog';
 import { BatteryCurveSvg, DonutSvg, DroneScaleCompareSvg, RadarSvg, SensitivitySvg, fmt } from './ChartsSvg';
 import { FarmerAuditSection } from './FarmerAuditSection';
 import type {
@@ -282,7 +283,12 @@ export function RoleAView() {
   async function handleJudge(droneId: string, decision: 'approved' | 'rejected') {
     let reason = '';
     if (decision === 'rejected') {
-      const r = window.prompt(`请填写驳回 ${droneId} 准入申请的原因：`, '保险或电池循环未达准入要求');
+      const r = await showPrompt(`请填写驳回 ${droneId} 准入申请的原因：`, {
+        title: `驳回设备准入 · ${droneId}`,
+        defaultValue: '保险或电池循环未达准入要求',
+        tone: 'warn',
+        confirmText: '确认驳回',
+      });
       if (r === null) return;
       reason = r;
     }
@@ -297,7 +303,7 @@ export function RoleAView() {
       await Promise.all([loadExtras(), loadMonitor()]);
       if (selectedDroneId === droneId) await loadHealth(droneId);
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : '审核失败');
+      await showAlert(err instanceof Error ? err.message : '审核失败', { title: '审核操作失败', tone: 'bad' });
     }
   }
 

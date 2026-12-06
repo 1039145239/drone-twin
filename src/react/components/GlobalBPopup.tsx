@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useTwinSelector } from '../store/twinStore';
+import { showAlert } from '../utils/dialog';
 import type { AwaitingBOrder } from '../../types/twin';
 
 const EMPTY_LIST: AwaitingBOrder[] = [];
@@ -40,7 +41,7 @@ export function GlobalBPopup() {
       if (!res.ok || !data.ok) throw new Error(data.error || '安检放行失败');
       window.dispatchEvent(new CustomEvent('twin:refresh-panel'));
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : '安检放行失败');
+      await showAlert(err instanceof Error ? err.message : '安检放行失败', { title: '安检放行失败', tone: 'bad' });
     } finally {
       setPendingKeys((prev) => prev.filter((k) => k !== key));
     }

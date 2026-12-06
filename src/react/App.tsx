@@ -11,6 +11,7 @@ import { RoleBView } from './components/RoleBView';
 import { RoleAView } from './components/RoleAView';
 import { RoleDView } from './components/RoleDView';
 import { DroneProfileModal } from './components/DroneProfileModal';
+import { AppDialogHost } from './components/AppDialogHost';
 
 interface BoundaryState {
   hasError: boolean;
@@ -83,6 +84,7 @@ export function App() {
       <PasswordModal />
       <RbacModal />
       <AuthGate />
+      <AppDialogHost />
     </ReactErrorBoundary>
   );
 }

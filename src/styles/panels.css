@@ -3154,6 +3154,97 @@
     opacity: 0.55;
     cursor: not-allowed;
   }
+
+  /* 全局自定义暗色毛玻璃弹窗（替代浏览器原生 alert / confirm / prompt） */
+  .app-dialog-backdrop {
+    z-index: 2600;
+  }
+  .app-dialog-box {
+    max-width: 440px;
+    padding: 16px 18px;
+    border-color: rgba(56, 189, 248, 0.38);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+  }
+  .app-dialog-box.tone-warn {
+    border-color: rgba(255, 176, 32, 0.45);
+  }
+  .app-dialog-box.tone-bad {
+    border-color: rgba(255, 90, 107, 0.48);
+  }
+  .app-dialog-box.tone-ok {
+    border-color: rgba(43, 224, 138, 0.45);
+  }
+  .app-dialog-msg {
+    font-size: 13px;
+    line-height: 1.55;
+    color: #eaf6ff;
+    margin-bottom: 10px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .app-dialog-detail {
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: #93b3ce;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: rgba(12, 26, 44, 0.78);
+    border: 1px solid rgba(86, 165, 220, 0.18);
+    margin-bottom: 12px;
+  }
+  .app-dialog-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: rgba(12, 26, 44, 0.94);
+    border: 1px solid rgba(86, 165, 220, 0.42);
+    color: #eaf6ff;
+    font-family: inherit;
+    font-size: 13px;
+    margin-bottom: 12px;
+  }
+  .app-dialog-input:focus {
+    outline: none;
+    border-color: rgba(40, 215, 255, 0.8);
+    box-shadow: 0 0 0 2px rgba(40, 215, 255, 0.18);
+  }
+  .app-dialog-foot {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .app-dialog-btn {
+    padding: 7px 16px;
+    border-radius: 7px;
+    border: 1px solid rgba(56, 189, 248, 0.6);
+    background: linear-gradient(135deg, #28d7ff, #38bdf8);
+    color: #04101a;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: filter 0.18s ease, transform 0.15s ease;
+  }
+  .app-dialog-btn.tone-warn {
+    border-color: rgba(255, 192, 72, 0.7);
+    background: linear-gradient(135deg, rgba(255, 176, 32, 0.94), rgba(245, 130, 32, 0.94));
+    color: #1a0f00;
+  }
+  .app-dialog-btn.tone-bad {
+    border-color: rgba(255, 110, 125, 0.7);
+    background: linear-gradient(135deg, rgba(255, 86, 104, 0.94), rgba(224, 54, 76, 0.94));
+    color: #fff;
+  }
+  .app-dialog-btn.tone-ok {
+    border-color: rgba(66, 232, 152, 0.7);
+    background: linear-gradient(135deg, #2be08a, #18c273);
+    color: #031a0f;
+  }
+  .app-dialog-btn:hover { filter: brightness(1.07); }
+  .app-dialog-btn:active { transform: scale(0.97); }
   .a-sens-controls {
     display: flex;
     flex-direction: column;
