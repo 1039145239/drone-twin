@@ -1,5 +1,5 @@
 import React from 'react';
-import type { AnalyticsComparePoint, DFunnelItem, DHourlyItem } from '../../types/twin';
+import type { AnalyticsComparePoint, DFunnelItem, DHourlyItem, DroneEconomicsItem } from '../../types/twin';
 
 export const fmt = (n: number | null | undefined, d = 0): string =>
   Number(n || 0).toLocaleString('zh-CN', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -295,6 +295,197 @@ export function CompareChartSvg({
   );
 }
 
+export function DroneScaleCompareSvg({
+  drone,
+  farmerPerTripCost,
+  farmerTrips,
+  farmerAnnualTotal,
+  revenuePerTrip,
+  mode = 'unit_cost',
+  w = 240,
+  h = 136,
+}: {
+  drone: DroneEconomicsItem;
+  farmerPerTripCost: number;
+  farmerTrips: number;
+  farmerAnnualTotal: number;
+  revenuePerTrip: number;
+  mode?: 'unit_cost' | 'profit';
+  w?: number;
+  h?: number;
+}) {
+  const padL = 46;
+  const padR = 14;
+  const padT = 14;
+  const padB = 24;
+  const cw = w - padL - padR;
+  const ch = h - padT - padB;
+  const maxTrips = Math.max(400, Math.ceil(Math.max(drone.yearSorties, farmerTrips) / 100) * 100 + 100);
+  const tickFormat = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
+
+  if (mode === 'unit_cost') {
+    const minTrips = 20;
+    const sampleCounts: number[] = [];
+    for (let i = 0; i <= 24; i++) {
+      sampleCounts.push(Math.round(minTrips + ((maxTrips - minTrips) * i) / 24));
+    }
+    const costAt = (n: number) => drone.annualFixed / Math.max(1, n) + drone.perTripBattery;
+    const curvePts = sampleCounts.map((n) => ({ n, v: costAt(n) }));
+    const yCap = Math.max(farmerPerTripCost * 1.45, costAt(Math.max(minTrips, Math.min(40, farmerTrips))) * 1.08, 1200);
+    const xAt = (n: number) => padL + (Math.max(0, Math.min(maxTrips, n) - minTrips) / Math.max(1, maxTrips - minTrips)) * cw;
+    const yAt = (v: number) => padT + (1 - Math.max(0, Math.min(yCap, v)) / Math.max(1, yCap)) * ch;
+
+    const pathD = curvePts
+      .map((pt, idx) => `${idx === 0 ? 'M' : 'L'}${xAt(pt.n).toFixed(1)},${yAt(pt.v).toFixed(1)}`)
+      .join(' ');
+    const areaD = `${pathD} L${xAt(maxTrips).toFixed(1)},${(padT + ch).toFixed(1)} L${xAt(minTrips).toFixed(1)},${(padT + ch).toFixed(1)} Z`;
+    const farmerY = yAt(farmerPerTripCost);
+    const farmerX = xAt(Math.max(minTrips, Math.min(maxTrips, farmerTrips)));
+    const curCost = drone.perTripCost ?? drone.nextSortieCost;
+    const curX = xAt(Math.max(minTrips, Math.min(maxTrips, drone.yearSorties || minTrips)));
+    const curY = yAt(curCost);
+    const at365 = costAt(365);
+    const save365Pct = farmerPerTripCost > 0 ? Math.round(((farmerPerTripCost - at365) / farmerPerTripCost) * 100) : 0;
+
+    return (
+      <>
+        <div className="small" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+          <b>单次成本随架次下降（元/架次）</b>
+          <span style={{ color: '#6ee7ff', fontSize: 10 }}>365次降本 {save365Pct}%</span>
+        </div>
+        <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`${drone.droneId} 单次成本规模下降曲线`}>
+          <defs>
+            <linearGradient id="dt-cost-area" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#28d7ff" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#28d7ff" stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
+          {[0, 0.33, 0.67, 1].map((ratio) => {
+            const val = yCap * ratio;
+            const y = yAt(val).toFixed(1);
+            return (
+              <g key={ratio}>
+                <line x1={padL} x2={w - padR} y1={y} y2={y} stroke={ratio === 0 ? 'rgba(120,165,205,0.45)' : 'rgba(70,115,155,0.28)'} />
+                <text x={padL - 5} y={y} dominantBaseline="middle" textAnchor="end" fill="#8eaac4" fontSize="8.5">
+                  ¥{tickFormat.format(Math.round(val))}
+                </text>
+              </g>
+            );
+          })}
+          <path fill="url(#dt-cost-area)" d={areaD} />
+          <line
+            x1={padL}
+            x2={w - padR}
+            y1={farmerY.toFixed(1)}
+            y2={farmerY.toFixed(1)}
+            stroke="#ffb020"
+            strokeWidth="1.6"
+            strokeDasharray="4 3"
+          />
+          <circle cx={farmerX.toFixed(1)} cy={farmerY.toFixed(1)} r="3.2" fill="#ffb020">
+            <title>{`农户单机基准：${farmerTrips} 架次/年 · ¥${fmt(farmerPerTripCost, 2)}/架次`}</title>
+          </circle>
+          <path fill="none" stroke="#28d7ff" strokeWidth="2.3" d={pathD} />
+          <circle cx={curX.toFixed(1)} cy={curY.toFixed(1)} r="4" fill="#28d7ff" stroke="#fff" strokeWidth="1.2">
+            <title>{`${drone.droneId} 当前 ${drone.yearSorties} 架次 · ${drone.perTripCost != null ? `¥${fmt(drone.perTripCost, 2)}` : `下1单 ¥${fmt(drone.nextSortieCost, 2)}`}/架次`}</title>
+          </circle>
+          {[minTrips, Math.round(maxTrips * 0.5), maxTrips].map((n) => (
+            <text key={n} x={xAt(n).toFixed(1)} y={h - 5} textAnchor="middle" fill="#849bb0" fontSize="8.5">
+              {n}次
+            </text>
+          ))}
+        </svg>
+        <div className="muted small" style={{ fontSize: 10.5 }}>
+          <span style={{ color: '#ffb020' }}>— 农户基准 ¥{fmt(farmerPerTripCost, 2)}</span> ·{' '}
+          <span style={{ color: '#28d7ff' }}>
+            ● {drone.droneId} 365次 ¥{fmt(at365, 2)}/次
+          </span>
+        </div>
+      </>
+    );
+  }
+
+  // mode === 'profit'
+  const unitRev = Math.max(1, revenuePerTrip || 260);
+  const profitAt = (n: number) => n * unitRev - (drone.annualFixed + n * drone.perTripBattery);
+  const farmerAnnualProfit = farmerTrips * unitRev - farmerAnnualTotal;
+  const pMin = Math.min(-drone.annualFixed, farmerAnnualProfit, 0);
+  const pMax = Math.max(profitAt(maxTrips), 10000);
+  const xAt = (n: number) => padL + (Math.max(0, Math.min(maxTrips, n)) / Math.max(1, maxTrips)) * cw;
+  const yAt = (v: number) => padT + (1 - (v - pMin) / Math.max(1, pMax - pMin)) * ch;
+
+  const zeroY = yAt(0);
+  const farmerY = yAt(farmerAnnualProfit);
+  const netPerSortie = unitRev - drone.perTripBattery;
+  const breakevenSorties = netPerSortie > 0 ? Math.ceil(drone.annualFixed / netPerSortie) : null;
+  const curX = xAt(drone.yearSorties);
+  const curY = yAt(drone.yearProfit);
+  const profitAreaD = `M${xAt(0).toFixed(1)},${yAt(profitAt(0)).toFixed(1)} L${xAt(maxTrips).toFixed(1)},${yAt(profitAt(maxTrips)).toFixed(1)} L${xAt(maxTrips).toFixed(1)},${zeroY.toFixed(1)} L${xAt(0).toFixed(1)},${zeroY.toFixed(1)} Z`;
+
+  return (
+    <>
+      <div className="small" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+        <b>单机年毛利随架次爬坡（元/年）</b>
+        <span style={{ color: '#2be08a', fontSize: 10 }}>
+          {breakevenSorties != null ? `保本 ${breakevenSorties} 架次` : '单价不足'}
+        </span>
+      </div>
+      <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`${drone.droneId} 年毛利爬坡曲线`}>
+        <defs>
+          <linearGradient id="dt-profit-area" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#2be08a" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="#2be08a" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+        {[pMin, 0, pMax].map((val, i) => {
+          const y = yAt(val).toFixed(1);
+          return (
+            <g key={i}>
+              <line x1={padL} x2={w - padR} y1={y} y2={y} stroke={val === 0 ? 'rgba(135,180,220,0.5)' : 'rgba(70,115,155,0.28)'} />
+              <text x={padL - 5} y={y} dominantBaseline="middle" textAnchor="end" fill="#8eaac4" fontSize="8.5">
+                {val < 0 ? '−' : ''}¥{tickFormat.format(Math.abs(Math.round(val)))}
+              </text>
+            </g>
+          );
+        })}
+        <path fill="url(#dt-profit-area)" d={profitAreaD} />
+        <line
+          x1={padL}
+          x2={w - padR}
+          y1={farmerY.toFixed(1)}
+          y2={farmerY.toFixed(1)}
+          stroke="#ffb020"
+          strokeWidth="1.6"
+          strokeDasharray="4 3"
+        />
+        <line x1={xAt(0).toFixed(1)} y1={yAt(profitAt(0)).toFixed(1)} x2={xAt(maxTrips).toFixed(1)} y2={yAt(profitAt(maxTrips)).toFixed(1)} stroke="#2be08a" strokeWidth="2.3" />
+        {breakevenSorties != null && breakevenSorties <= maxTrips && (
+          <circle cx={xAt(breakevenSorties).toFixed(1)} cy={zeroY.toFixed(1)} r="3.2" fill="#2be08a">
+            <title>{`保本点：${breakevenSorties} 架次/年（按单次收入 ¥${unitRev}）`}</title>
+          </circle>
+        )}
+        <circle cx={curX.toFixed(1)} cy={curY.toFixed(1)} r="4" fill="#28d7ff" stroke="#fff" strokeWidth="1.2">
+          <title>{`${drone.droneId} 当前实际：${drone.yearSorties} 架次 · 毛利 ¥${fmt(drone.yearProfit, 2)}`}</title>
+        </circle>
+        {[0, Math.round(maxTrips * 0.5), maxTrips].map((n) => (
+          <text key={n} x={xAt(n).toFixed(1)} y={h - 5} textAnchor="middle" fill="#849bb0" fontSize="8.5">
+            {n}次
+          </text>
+        ))}
+      </svg>
+      <div className="muted small" style={{ fontSize: 10.5 }}>
+        <span style={{ color: '#ffb020' }}>
+          — 农户基准 {farmerAnnualProfit < 0 ? '−' : ''}¥{fmt(Math.abs(farmerAnnualProfit), 0)}
+        </span>{' '}
+        ·{' '}
+        <span style={{ color: '#2be08a' }}>
+          ● {drone.droneId} 当前 {drone.yearSorties} 次
+        </span>
+      </div>
+    </>
+  );
+}
+
 export function SensitivitySvg({
   points,
   w = 420,
@@ -324,15 +515,31 @@ export function SensitivitySvg({
 
   return (
     <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`}>
-      <polyline fill="none" stroke="#ffb020" strokeWidth="2.2" points={dPts} />
-      <polyline fill="none" stroke="#2be08a" strokeWidth="2.4" points={pPts} />
-      <text x={padL} y={h - 6} fill="#849bb0" fontSize="9">
+      <defs>
+        <linearGradient id="dt-sens-profit" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#2be08a" stopOpacity="0.22" />
+          <stop offset="100%" stopColor="#2be08a" stopOpacity="0.01" />
+        </linearGradient>
+      </defs>
+      {[0, 0.5, 1].map((r) => {
+        const y = (padT + r * ch).toFixed(1);
+        return <line key={r} x1={padL} x2={w - padR} y1={y} y2={y} stroke="rgba(75,120,160,0.28)" />;
+      })}
+      <polygon
+        fill="url(#dt-sens-profit)"
+        points={`${pPts} ${(w - padR).toFixed(1)},${(padT + ch).toFixed(1)} ${padL.toFixed(1)},${(padT + ch).toFixed(1)}`}
+      />
+      <polyline fill="none" stroke="#ffb020" strokeWidth="2.1" points={dPts} />
+      <polyline fill="none" stroke="#2be08a" strokeWidth="2.3" points={pPts} />
+      <text x={padL} y={10} fill="#ffb020" fontSize="8.5">● 需求量</text>
+      <text x={padL + 46} y={10} fill="#2be08a" fontSize="8.5">● 预估毛利</text>
+      <text x={padL} y={h - 5} fill="#849bb0" fontSize="8.5">
         0.7×低价引流
       </text>
-      <text x={w / 2} y={h - 6} textAnchor="middle" fill="#2be08a" fontSize="9">
+      <text x={w / 2} y={h - 5} textAnchor="middle" fill="#2be08a" fontSize="8.5">
         1.0×基准点
       </text>
-      <text x={w - padR} y={h - 6} textAnchor="end" fill="#849bb0" fontSize="9">
+      <text x={w - padR} y={h - 5} textAnchor="end" fill="#849bb0" fontSize="8.5">
         1.35×溢价
       </text>
     </svg>

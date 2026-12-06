@@ -128,14 +128,22 @@ export function FleetPool({ onPick }: { onPick?: (id: string) => void }) {
                   </b>
                   {isLocked ? (
                     <span className="badge warn">🔒 B岗驾驶中·锁定</span>
-                  ) : d.isAged ? (
-                    <span className="badge warn">老年机 {d.batteryCycles}/300</span>
                   ) : (
-                    <span className={`badge ${bucket === 'red' ? 'bad' : bucket === 'blue' ? 'info' : 'ok'}`}>
+                    <span className={`badge ${bucket === 'red' ? 'bad' : bucket === 'blue' ? 'info' : d.isAged ? 'warn' : 'ok'}`}>
                       {KIND_STATUS[d.status] || d.status}
                     </span>
                   )}
                 </div>
+                {d.isAged && (
+                  <div className="unit-sub" style={{ marginTop: 3 }}>
+                    <span className="badge warn" style={{ fontSize: 10, padding: '1px 6px' }}>
+                      ⚠ 老年机 · 远距离降权
+                    </span>
+                    <span style={{ color: '#ffd27a', fontSize: 10.5 }}>
+                      电池循环 <b>{d.batteryCycles}/300</b>（&gt;60%）
+                    </span>
+                  </div>
+                )}
                 <div className="unit-sub">
                   <span>
                     载重 <b>{d.maxPayloadKg || 50}kg</b>

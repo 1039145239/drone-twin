@@ -65,6 +65,7 @@
     latestState = {
       autoConfirmOrders: snap.autoConfirmOrders,
       defaultDispatchMode: snap.defaultDispatchMode,
+      fleetPolicy: snap.fleetPolicy,
       orders: snap.orders || [],
       awaitingBOrders: snap.awaitingBOrders || [],
       orderStats: snap.orderStats,

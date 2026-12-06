@@ -188,6 +188,28 @@ function Wait-OwnedPort($Process, [int]$Port, [string]$Label, [string]$Log) {
   throw "等待 $Label 监听 $Port 超时，日志：$Log"
 }
 
+function Test-FrontendBuildNeeded {
+  if (-not (Test-Path -LiteralPath 'dist/index.html') -or
+      -not @(Get-ChildItem -LiteralPath 'dist/assets' -Filter 'main-*.js' -File -ErrorAction SilentlyContinue).Count) {
+    return $true
+  }
+  $distTime = (Get-Item -LiteralPath 'dist/index.html').LastWriteTimeUtc
+  $watchFiles = @('package.json', 'vite.config.mjs', 'index.html', 'miniapp.html', 'debug.html')
+  foreach ($rel in $watchFiles) {
+    if ((Test-Path -LiteralPath $rel -PathType Leaf) -and (Get-Item -LiteralPath $rel).LastWriteTimeUtc -gt $distTime) {
+      return $true
+    }
+  }
+  foreach ($dir in @('src', 'shared')) {
+    if (Test-Path -LiteralPath $dir -PathType Container) {
+      $newer = Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTimeUtc -gt $distTime } | Select-Object -First 1
+      if ($newer) { return $true }
+    }
+  }
+  return $false
+}
+
 function Test-Application([string]$BaseUrl) {
   $health = Invoke-RestMethod -Uri "$BaseUrl/api/health" -TimeoutSec 5
   if ($health.ok -ne $true -or -not $health.mysql) { throw '应用健康检查未通过。' }
@@ -222,11 +244,16 @@ try {
     if ($LASTEXITCODE -ne 0) { throw '服务端依赖安装失败，请查看上方 npm 输出。' }
     Set-Content -LiteralPath $stamp -Value $serverHash -Encoding Ascii
   }
-  if (-not (Test-Path -LiteralPath 'dist/index.html') -or
-      -not @(Get-ChildItem -LiteralPath 'dist/assets' -Filter 'main-*.js' -File -ErrorAction SilentlyContinue).Count) {
+  if (Test-FrontendBuildNeeded) {
     Write-Host '正在构建大屏资源…' -ForegroundColor Cyan
-    & $Npm ci --no-fund --no-audit
-    if ($LASTEXITCODE -ne 0) { throw '前端依赖安装失败，请查看上方 npm 输出。' }
+    $webHash = Get-LauncherFileHash 'package-lock.json'
+    $webStamp = Join-Path $Runtime 'web-dependencies.sha256'
+    if (-not (Test-Path -LiteralPath 'node_modules/vite') -or
+        -not (Test-Path -LiteralPath $webStamp) -or (Get-Content -LiteralPath $webStamp -Raw).Trim() -ne $webHash) {
+      & $Npm ci --no-fund --no-audit
+      if ($LASTEXITCODE -ne 0) { throw '前端依赖安装失败，请查看上方 npm 输出。' }
+      Set-Content -LiteralPath $webStamp -Value $webHash -Encoding Ascii
+    }
     & $Npm run build
     if ($LASTEXITCODE -ne 0) { throw '前端构建失败，请查看上方 npm 输出。' }
   }

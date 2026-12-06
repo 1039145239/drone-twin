@@ -1,4 +1,5 @@
 import React from 'react';
+import { showAlert, showPrompt } from '../utils/dialog';
 import type { FarmerListResponse } from '../../types/twin';
 
 const CERT_BADGE: Record<string, [string, string]> = {
@@ -39,7 +40,12 @@ export function FarmerAuditSection({
   async function judgeFarmer(userId: string, decision: 'approved' | 'rejected') {
     let reason = '';
     if (decision === 'rejected') {
-      const promptRes = window.prompt('请填写驳回该农户实名与挂账申请的原因：', '身份证号或所属村社信息核验未通过');
+      const promptRes = await showPrompt('请填写驳回该农户实名与挂账申请的原因：', {
+        title: '驳回农户实名申请',
+        defaultValue: '身份证号或所属村社信息核验未通过',
+        tone: 'warn',
+        confirmText: '确认驳回',
+      });
       if (promptRes === null) return;
       reason = promptRes;
     }
@@ -53,7 +59,7 @@ export function FarmerAuditSection({
       if (!res.ok || result.error) throw new Error(result.error || '审核失败');
       await onJudged();
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : '审核失败');
+      await showAlert(err instanceof Error ? err.message : '审核失败', { title: '审核操作失败', tone: 'bad' });
     }
   }
 

@@ -2,6 +2,7 @@ const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { query, pool } = require('../server/db');
 const { calcCostModel, getFullAnalytics } = require('../server/analytics');
+const { DEFAULT_MODEL_COSTS, calcDroneDynamicCost, resolveModelCostParam } = require('../server/model_costs');
 const { dayKey, getPortsMap, getBillingOrders, summarizeOrderMonth } = require('../server/order_reporting');
 
 const API_BASE = process.env.API_BASE_URL || 'http://127.0.0.1:5180';
@@ -54,6 +55,34 @@ describe('Monthly Analytics & Village Drilldown Consistency', () => {
     assert.equal(adjusted.perTripCost, 148.69);
   });
 
+  it('computes per-model dynamic drone cost starting from 0 real sorties across T100S, FlyCart 30, and XAG P150', () => {
+    const t100 = calcDroneDynamicCost(resolveModelCostParam('DJI T100S'), 0);
+    assert.equal(t100.depreciation, 9800);
+    assert.equal(t100.perTripBattery, 34.67);
+    assert.equal(t100.annualFixed, 28800);
+    assert.equal(t100.annualTotalCost, 28800);
+    assert.equal(t100.perTripCost, null);
+    assert.equal(t100.nextSortieCost, 28834.67);
+
+    const t100After100 = calcDroneDynamicCost(resolveModelCostParam('DJI T100S'), 100);
+    assert.equal(t100After100.annualBattery, 3466.67);
+    assert.equal(t100After100.annualTotalCost, 32266.67);
+    assert.equal(t100After100.perTripCost, 322.67);
+
+    const fc30 = calcDroneDynamicCost(resolveModelCostParam('DJI FlyCart30'), 0);
+    assert.equal(fc30.depreciation, 25000);
+    assert.equal(fc30.perTripBattery, 48);
+    assert.equal(fc30.annualFixed, 49200);
+    assert.equal(fc30.nextSortieCost, 49248);
+
+    const p150 = calcDroneDynamicCost(resolveModelCostParam('XAG P150'), 0);
+    assert.equal(p150.depreciation, 8800);
+    assert.equal(p150.perTripBattery, 32);
+    assert.equal(p150.annualFixed, 26700);
+    assert.equal(p150.nextSortieCost, 26732);
+    assert.equal(DEFAULT_MODEL_COSTS.length, 3);
+  });
+
   it('matches getFullAnalytics monthly and village drilldown totals against order_reporting ledger', async () => {
     const portById = await getPortsMap(query);
     const orders = await getBillingOrders(query, portById);
@@ -70,6 +99,15 @@ describe('Monthly Analytics & Village Drilldown Consistency', () => {
     assert.ok(an.liComparison && Number.isFinite(an.liComparison.liPerTripCost) && Number.isFinite(an.liComparison.platformPerTripCost));
     assert.ok(Number.isFinite(an.breakeven));
     assert.ok(an.monthlySummary && typeof an.monthlySummary === 'object');
+    assert.ok(an.platformAnnualSummary && Number.isFinite(an.platformAnnualSummary.totalCost));
+    assert.ok(Array.isArray(an.modelCosts) && an.modelCosts.length >= 3);
+    assert.ok(Array.isArray(an.droneEconomics) && an.droneEconomics.length > 0);
+    const sumDroneCosts = Number(an.droneEconomics.reduce((s, d) => s + d.annualTotalCost, 0).toFixed(2));
+    assert.equal(an.platformAnnualSummary.totalCost, sumDroneCosts);
+    assert.equal(
+      an.platformAnnualSummary.totalProfit,
+      Number((an.platformAnnualSummary.totalRevenue - an.platformAnnualSummary.totalCost).toFixed(2))
+    );
     assert.ok(Array.isArray(an.villageStats) && an.villageStats.length === villages.length);
     assert.ok(Array.isArray(an.compare?.daily) && an.compare.daily.length === 7);
     assert.ok(Array.isArray(an.compare?.weekly) && an.compare.weekly.length === 4);
@@ -174,6 +212,41 @@ describe('Monthly Analytics & Village Drilldown Consistency', () => {
       assert.equal(report.sensitivity.model.perTripBattery, Number((batteryCost * 1.1).toFixed(2)));
     } finally {
       assert.equal((await save(restore)).status, 200);
+    }
+  });
+
+  it('reads and updates dedicated drone_model_cost rows via /api/a/model-costs', async () => {
+    cookieA ??= await loginRoleA();
+    const res = await fetch(`${API_BASE}/api/a/model-costs`, { headers: { Cookie: cookieA } });
+    assert.equal(res.status, 200);
+    const { models } = await res.json();
+    const p150 = models.find((m) => m.model === 'XAG P150');
+    assert.ok(p150);
+    assert.equal(p150.purchase_price, 44000);
+    assert.equal(p150.annualFixed, 26700);
+    assert.equal(p150.perTripBattery, 32);
+
+    try {
+      const upd = await fetch(`${API_BASE}/api/a/model-costs`, {
+        method: 'POST',
+        headers: { Cookie: cookieA, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'XAG P150', purchase_price: 45000, insurance_year: 1100 }),
+      });
+      assert.equal(upd.status, 200);
+      const updated = await upd.json();
+      assert.equal(updated.ok, true);
+      assert.equal(updated.model.depreciation, 9000);
+      assert.equal(updated.model.annualFixed, 27100);
+    } finally {
+      await fetch(`${API_BASE}/api/a/model-costs`, {
+        method: 'POST',
+        headers: { Cookie: cookieA, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'XAG P150',
+          purchase_price: p150.purchase_price,
+          insurance_year: p150.insurance_year,
+        }),
+      });
     }
   });
 });

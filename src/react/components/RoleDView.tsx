@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
+import { showAlert, showConfirm } from '../utils/dialog';
 import { DonutSvg, FunnelSvg, HourlyChartSvg, Trend7dSvg, fmt } from './ChartsSvg';
 import { FarmerAuditSection } from './FarmerAuditSection';
 import type {
@@ -1166,7 +1167,13 @@ export function RoleDView() {
                         type="button"
                         className="cmd tiny warn"
                         onClick={async () => {
-                          if (!window.confirm(`确认删除管控空域「${z.name}」(${z.id})？`)) return;
+                          const ok = await showConfirm(`确认删除管控空域「${z.name}」(${z.id})？`, {
+                            title: '删除管控空域',
+                            detail: '删除后该空域限制将立即从三维地图和 MySQL zone 表移除，航线将重新规划。',
+                            tone: 'bad',
+                            confirmText: '确认删除',
+                          });
+                          if (!ok) return;
                           try {
                             const res = await fetch('/api/zones/remove', {
                               method: 'POST',
@@ -1178,7 +1185,7 @@ export function RoleDView() {
                             await refreshSnapshot();
                             showNotice(`✓ 已删除管控空域「${z.name}」(${z.id})`);
                           } catch (err) {
-                            window.alert(err instanceof Error ? err.message : '删除失败');
+                            await showAlert(err instanceof Error ? err.message : '删除失败', { title: '删除空域失败', tone: 'bad' });
                           }
                         }}
                       >

@@ -1,6 +1,6 @@
 {
   "name": "drone-twin",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "无人机低空物流数字孪生系统（彭城坝）",
   "scripts": {

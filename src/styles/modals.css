@@ -13,28 +13,59 @@
     pointer-events: none;
     transition: opacity 0.26s ease, visibility 0s linear 0.26s;
   }
+  @keyframes wbBackdropIn {
+    0% { opacity: 0; }
+    100% { opacity: 1; }
+  }
+  @keyframes wbBackdropOut {
+    0% { opacity: 1; }
+    100% { opacity: 0; }
+  }
+  @keyframes wbBoxIn {
+    0% { opacity: 0; transform: translateY(18px) scale(0.94); }
+    65% { opacity: 1; }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes wbBoxOut {
+    0% { opacity: 1; transform: translateY(0) scale(1); }
+    100% { opacity: 0; transform: translateY(10px) scale(0.96); }
+  }
   .wb-modal.open {
     opacity: 1;
     visibility: visible;
     pointer-events: auto;
-    transition: opacity 0.24s ease, visibility 0s linear 0s;
+    animation: wbBackdropIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+    transition: opacity 0.22s ease, visibility 0s linear 0s;
+  }
+  .wb-modal.closing {
+    pointer-events: none;
+    animation: wbBackdropOut 0.17s ease forwards;
   }
   .wb-box {
     width: min(1160px, 92vw);
     max-height: 88vh;
-    background: rgba(9, 19, 32, 0.96);
+    background: linear-gradient(165deg, rgba(12, 25, 42, 0.97), rgba(7, 15, 27, 0.97));
     border: 1px solid rgba(40, 215, 255, 0.35);
     border-radius: 12px;
     padding: 18px 22px;
     overflow-y: auto;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(160, 225, 255, 0.08);
     opacity: 0;
     transform: translateY(16px) scale(0.96);
-    transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease;
   }
   .wb-modal.open .wb-box {
     opacity: 1;
     transform: translateY(0) scale(1);
+    animation: wbBoxIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .wb-modal.closing .wb-box {
+    animation: wbBoxOut 0.17s cubic-bezier(0.4, 0, 1, 1) forwards;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wb-modal.open, .wb-modal.closing, .wb-modal.open .wb-box, .wb-modal.closing .wb-box {
+      animation: none !important;
+    }
   }
   .wb-head {
     display: flex;
@@ -202,7 +233,8 @@
   body.nfz-drawing-overlay .panel-left,
   body.nfz-drawing-overlay .panel-right,
   body.nfz-drawing-overlay .panel-bottom,
-  body.nfz-drawing-overlay .role-tabs {
+  body.nfz-drawing-overlay .role-tabs,
+  body.nfz-drawing-overlay .c-drone-float {
     opacity: 0 !important;
     visibility: hidden !important;
     pointer-events: none !important;
@@ -220,13 +252,13 @@
       radial-gradient(ellipse at 24% 20%, rgba(40, 215, 255, 0.14), transparent 55%),
       radial-gradient(ellipse at 78% 78%, rgba(56, 189, 248, 0.12), transparent 55%),
       linear-gradient(155deg, #040912 0%, #081526 55%, #040b15 100%);
-    transition: opacity 0.34s ease, visibility 0s linear 0s;
+    transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
   }
   .auth-gate.hidden {
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
-    transition: opacity 0.3s ease, visibility 0s linear 0.32s;
+    transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.42s;
   }
   .auth-card {
     width: min(470px, 94vw);
@@ -237,6 +269,12 @@
     border: 1px solid rgba(56, 189, 248, 0.38);
     box-shadow: 0 28px 72px rgba(0, 0, 0, 0.65), 0 0 36px rgba(40, 215, 255, 0.12);
     color: #eaf6ff;
+    transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.34s ease, filter 0.34s ease;
+  }
+  .auth-gate.hidden .auth-card {
+    opacity: 0;
+    transform: scale(0.96) translateY(-10px);
+    filter: blur(6px);
   }
   .auth-brand h2 { font-size: 20px; font-weight: 700; letter-spacing: 0.08em; margin-bottom: 4px; }
   .auth-brand h2 span { color: #28d7ff; }

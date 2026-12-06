@@ -13,17 +13,15 @@ function Resolve-Exe([string[]]$Candidates, [string]$CommandName) {
   return $null
 }
 
-$Node = Resolve-Exe @(
-  (Join-Path $LocalTools 'node-v24.9.0-win-x64\node.exe'),
-  (Join-Path $ParentTools 'node-v24.9.0-win-x64\node.exe'),
-  'C:\Program Files\nodejs\node.exe'
-) 'node'
+$Runtime = Join-Path $Root '.runtime'
+$NodeDirs = @(
+  (Get-ChildItem -LiteralPath $Runtime -Directory -Filter 'node-v*-win-x64' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }),
+  (Get-ChildItem -LiteralPath $LocalTools -Directory -Filter 'node-v*-win-x64' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }),
+  (Get-ChildItem -LiteralPath $ParentTools -Directory -Filter 'node-v*-win-x64' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+) | ForEach-Object { $_ } | Where-Object { $_ }
 
-$NpmCmd = Resolve-Exe @(
-  (Join-Path $LocalTools 'node-v24.9.0-win-x64\npm.cmd'),
-  (Join-Path $ParentTools 'node-v24.9.0-win-x64\npm.cmd'),
-  'C:\Program Files\nodejs\npm.cmd'
-) 'npm.cmd'
+$Node = Resolve-Exe (@($NodeDirs | ForEach-Object { Join-Path $_ 'node.exe' }) + @('C:\Program Files\nodejs\node.exe')) 'node'
+$NpmCmd = Resolve-Exe (@($NodeDirs | ForEach-Object { Join-Path $_ 'npm.cmd' }) + @('C:\Program Files\nodejs\npm.cmd')) 'npm.cmd'
 
 $Git = Resolve-Exe @(
   (Join-Path $LocalTools 'mingit\cmd\git.exe'),
@@ -57,7 +55,7 @@ try {
   Write-Host '[5/5] 执行语法及类型检查 (npm run check)...' -ForegroundColor Cyan
   & $NpmCmd run check
   if ($LASTEXITCODE -ne 0) { throw 'npm run check 执行失败' }
-  Write-Host '更新与检查完成。' -ForegroundColor Green
+  Write-Host '更新与检查完成。重启大屏时会自动执行 db/migrations/ 新增数据库迁移（也可手动运行 npm run db:migrate）。' -ForegroundColor Green
 } finally {
   Pop-Location
   $env:Path = $OriginalPath

@@ -100,6 +100,68 @@ function bindChoiceGroup(selector, key) {
 }
 
 
+function confirmMiniappSheet(title, message, confirmLabel = '确认支付') {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.style.cssText =
+      'position:fixed;inset:0;z-index:9999;background:rgba(15,28,22,0.52);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:20px;opacity:0;transition:opacity 0.2s ease;';
+    const card = document.createElement('div');
+    card.style.cssText =
+      'width:100%;max-width:340px;background:#fff;border-radius:18px;padding:20px 18px 16px;box-shadow:0 20px 50px rgba(0,0,0,0.24);border:1px solid rgba(25,84,56,0.12);font-family:inherit;opacity:0;transform:translateY(16px) scale(0.95);transition:transform 0.26s cubic-bezier(0.16,1,0.3,1),opacity 0.2s ease;';
+
+    const titleEl = document.createElement('div');
+    titleEl.style.cssText = 'font-size:16px;font-weight:700;color:#173d2b;margin-bottom:8px;';
+    titleEl.textContent = title;
+
+    const msgEl = document.createElement('div');
+    msgEl.style.cssText = 'font-size:13.5px;color:#4d6558;line-height:1.55;margin-bottom:18px;';
+    msgEl.textContent = message;
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.style.cssText =
+      'flex:1;padding:10px 0;border-radius:11px;border:1px solid #d5e2da;background:#f5f9f6;color:#3f594b;font-size:14px;font-weight:600;cursor:pointer;';
+    cancelBtn.textContent = '取消';
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.style.cssText =
+      'flex:1.2;padding:10px 0;border-radius:11px;border:none;background:linear-gradient(135deg,#1d8f56,#157347);color:#fff;font-size:14px;font-weight:700;cursor:pointer;';
+    okBtn.textContent = confirmLabel;
+
+    actions.append(cancelBtn, okBtn);
+    card.append(titleEl, msgEl, actions);
+
+    let settled = false;
+    const close = (val) => {
+      if (settled) return;
+      settled = true;
+      overlay.style.opacity = '0';
+      card.style.opacity = '0';
+      card.style.transform = 'translateY(10px) scale(0.96)';
+      setTimeout(() => {
+        overlay.remove();
+        resolve(val);
+      }, 170);
+    };
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) close(false);
+    });
+    cancelBtn.addEventListener('click', () => close(false));
+    okBtn.addEventListener('click', () => close(true));
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => {
+      overlay.style.opacity = '1';
+      card.style.opacity = '1';
+      card.style.transform = 'translateY(0) scale(1)';
+    });
+  });
+}
+
 export async function payMiniappOrder(orderId) {
   const pending = await api('/api/miniapp/order/pay', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId }),
@@ -108,7 +170,12 @@ export async function payMiniappOrder(orderId) {
     toast('该订单已付款');
     return true;
   }
-  if (!window.confirm(`确认模拟支付 ¥${Number(pending.amount).toFixed(2)}？`)) return false;
+  const ok = await confirmMiniappSheet(
+    '模拟支付确认',
+    `确认对订单 ${orderId} 完成模拟微信支付 ¥${Number(pending.amount).toFixed(2)}？`,
+    `支付 ¥${Number(pending.amount).toFixed(2)}`
+  );
+  if (!ok) return false;
   const result = await api('/api/miniapp/payment/confirm', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paymentId: pending.paymentId }),
   });

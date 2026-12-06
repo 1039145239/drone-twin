@@ -33,7 +33,7 @@ export function DroneCard({ role }: { role: AdminRole }) {
   const rows: Array<[string, string]> = [
     [
       '系统状态',
-      (d.manual ? '🔒 B岗驾驶中·锁定' : KIND_STATUS[d.status] || d.status) + (d.isAged ? ' (老年机)' : ''),
+      (d.manual ? '🔒 B岗驾驶中·锁定' : KIND_STATUS[d.status] || d.status) + (d.isAged ? ' (老年机·远距离降权)' : ''),
     ],
     [
       '剩余电量 / 续航',
@@ -42,7 +42,10 @@ export function DroneCard({ role }: { role: AdminRole }) {
     ['电池循环 / 载重', `${d.batteryCycles ?? 80}/300 次 · ${d.maxPayloadKg} kg`],
     ['累计航程 / 飞行速度', `${d.cumDistM ?? 0} m · ${(spd * 3.6).toFixed(1)} km/h`],
     ['当前定位', `${d.locationName || '巡检空域'} (${d.airspaceZone || '全区'})`],
-    ['单次成本 / 档期', `${Number.isFinite(d.unitCost) ? `¥${d.unitCost}` : '—'} · ${d.weeklySlots || '全周'}`],
+    [
+      '动态单次成本 / 档期',
+      `${Number.isFinite(d.unitCost) ? `¥${Number(d.unitCost).toFixed(2)}` : '—'} (本年${d.yearSorties ?? 0}+1架次) · ${d.weeklySlots || '全周'}`,
+    ],
   ];
 
   if (d.planMeta || d.orderId) {

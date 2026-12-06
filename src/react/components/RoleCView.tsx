@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
+import { showAlert, showConfirm } from '../utils/dialog';
 import { FleetPool } from './FleetPool';
 import { DroneCard } from './DroneCard';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
@@ -128,6 +129,22 @@ export function RoleCView() {
   const [userPickedMode, setUserPickedMode] = useState(false);
   const [cDispatchNotice, setCDispatchNotice] = useState('');
   const [pending, setPending] = useState<OrderMatchPending | null>(null);
+  const [verifiedMatch, setVerifiedMatch] = useState<string | null>(null);
+  const [businessDispatching, setBusinessDispatching] = useState(false);
+  const [overrideConfirm, setOverrideConfirm] = useState<{
+    orderId: string;
+    fromPort: string;
+    toPort: string;
+    weightKg: number;
+    droneId: string;
+    model: string;
+    yearSorties: number;
+    estRevenue?: number | null;
+    unitCost?: number;
+    estMargin?: number | null;
+    mode: 'auto' | 'confirm_b';
+  } | null>(null);
+  const [overrideClosing, setOverrideClosing] = useState(false);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [gateAnimStep, setGateAnimStep] = useState(5);
   const [creatingDemoOrder, setCreatingDemoOrder] = useState(false);
@@ -137,6 +154,7 @@ export function RoleCView() {
   const leftEl = typeof document !== 'undefined' ? document.getElementById('react-panel-left') : null;
   const rightEl = typeof document !== 'undefined' ? document.getElementById('react-panel-right') : null;
   const bottomEl = typeof document !== 'undefined' ? document.getElementById('react-panel-bottom') : null;
+  const consoleEl = typeof document !== 'undefined' ? document.getElementById('console') : null;
 
   // Refresh orders when switching back to Role C
   useEffect(() => {
@@ -195,11 +213,22 @@ export function RoleCView() {
   }
 
   const autoConfirm = snap?.autoConfirmOrders ?? true;
-  const canShowMatch = pending !== null && (!autoConfirm || pending.order.extra?.source === DEMO_ORDER_SOURCE);
+  const memOrders = snap?.orders ?? EMPTY_ORDERS;
+  const combinedOrderRows = [...memOrders, ...orders];
+  const cancelledIds = new Set(combinedOrderRows.filter((o) => o?.status === 'cancelled').map((o) => o.id));
+  const previewRow = pending ? combinedOrderRows.find((o) => o?.id === pending.order.id) : null;
+  const pendingMatchFailed = Boolean(previewRow?.taskChainStage?.startsWith(MATCH_FAILED_PREFIX))
+    || Boolean(pending?.candidates?.some((c) => c.businessOverrideEligible));
+  const canShowMatch = pending !== null && (
+    !autoConfirm
+    || pending.order.extra?.source === DEMO_ORDER_SOURCE
+    || pendingMatchFailed
+  );
   const matchOrderId = canShowMatch ? pending?.order.id : undefined;
+  const matchKey = matchOrderId ? `${matchOrderId}:${cDispatchMode}` : null;
 
   useEffect(() => {
-    if (role !== 'C' || !authenticated || !matchOrderId || cancellingOrderId) return;
+    if (role !== 'C' || !authenticated || !matchOrderId || cancellingOrderId || businessDispatching) return;
     const controller = new AbortController();
     const url = '/api/orders/score?' + new URLSearchParams({ orderId: matchOrderId, mode: cDispatchMode });
     let inFlight = false;
@@ -211,17 +240,19 @@ export function RoleCView() {
         const res = await fetch(url, { cache: 'no-store', signal });
         const updated = res.ok ? (await res.json()) as OrderMatchPending : null;
         if (controller.signal.aborted || document.visibilityState !== 'visible') return;
+        setVerifiedMatch(updated ? matchKey : null);
         if (updated || res.status === 404 || res.status === 409) {
           setPending((current) => current?.order.id === matchOrderId ? updated : current);
         }
       } catch {
-        /* ignore */
+        if (!controller.signal.aborted) setVerifiedMatch(null);
       } finally {
         inFlight = false;
       }
     };
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') void refresh();
+      if (document.visibilityState !== 'visible') setVerifiedMatch(null);
+      else void refresh();
     };
     void refresh();
     const interval = window.setInterval(refresh, 1000);
@@ -233,38 +264,60 @@ export function RoleCView() {
       window.removeEventListener('twin:refresh-open-match', refresh);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [role, authenticated, matchOrderId, cDispatchMode, cancellingOrderId]);
+  }, [role, authenticated, matchOrderId, cDispatchMode, matchKey, cancellingOrderId, businessDispatching]);
+
+  function closeOverrideModal(onDone?: () => void) {
+    if (overrideClosing) return;
+    setOverrideClosing(true);
+    window.setTimeout(() => {
+      setOverrideConfirm(null);
+      setOverrideClosing(false);
+      onDone?.();
+    }, 170);
+  }
+
+  // Close override confirmation modal on Escape
+  useEffect(() => {
+    if (!overrideConfirm) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !businessDispatching) closeOverrideModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [overrideConfirm, businessDispatching, overrideClosing]);
 
   // Clear open match if order cancelled or no longer pending
-  const memOrders = snap?.orders ?? EMPTY_ORDERS;
-  const combinedOrderRows = [...memOrders, ...orders];
-  const cancelledIds = new Set(combinedOrderRows.filter((o) => o?.status === 'cancelled').map((o) => o.id));
-  const previewRow = pending ? combinedOrderRows.find((o) => o?.id === pending.order.id) : null;
   useEffect(() => {
     if (pending && (!canShowMatch || cancelledIds.has(pending.order.id) || (previewRow && previewRow.status !== 'pending'))) {
       setPending(null);
+      setVerifiedMatch(null);
+      setOverrideConfirm((cur) => (cur?.orderId === pending.order.id ? null : cur));
     }
   }, [pending?.order.id, canShowMatch, previewRow?.status, cancelledIds.size]);
 
   if (role !== 'C' || !leftEl || !rightEl) return null;
 
   const dispatchToB = cDispatchMode === 'confirm_b';
-  const dispatchControlsBusy = switchingDispatchMode || cancellingOrderId !== null;
+  const dispatchControlsBusy = switchingDispatchMode || cancellingOrderId !== null || businessDispatching;
+  const matchVerified = Boolean(matchKey && verifiedMatch === matchKey);
 
   async function openOrderMatch(url: string, options: RequestInit) {
     try {
       const r = await fetch(url, options);
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || '撮合请求失败');
+      setVerifiedMatch(null);
       setPending(data as OrderMatchPending);
       setActiveTab('dispatch');
     } catch (e) {
-      window.alert(e instanceof Error ? e.message : '撮合请求失败');
+      await showAlert(e instanceof Error ? e.message : '撮合请求失败', { title: '撮合请求失败', tone: 'bad' });
     }
     await refreshOrdersAndSnap();
   }
 
   async function sendDispatchAction(url: string, orderId: string, values: Record<string, unknown>, confirmationNotice?: string) {
+    const isOverride = Boolean(values.businessOverride);
+    if (isOverride) setBusinessDispatching(true);
     try {
       const res = await fetch(url, {
         method: 'POST',
@@ -274,20 +327,36 @@ export function RoleCView() {
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || '派单失败');
       setPending((current) => current?.order.id === orderId ? null : current);
+      setVerifiedMatch(null);
       const count = data.queuedCount ?? 0;
       if (confirmationNotice) {
         setCDispatchNotice(confirmationNotice);
       } else if (data.taskId) {
         const stage = data.mode === 'confirm_b' ? '等待 B 岗安检' : '按指令自动飞行';
-        setCDispatchNotice(`${orderId} 已派给 ${data.drone}，${stage}${count ? `。同组另有 ${count} 个架次已入队` : ''}`);
+        const verb = data.businessOverride ? '已经营特批派给' : '已派给';
+        setCDispatchNotice(`${orderId} ${verb} ${data.drone}，${stage}${count ? `。同组另有 ${count} 个架次已入队` : ''}`);
       } else {
         const stage = data.mode === 'confirm_b' ? '等待派给 B 岗' : '等待自动派单';
         setCDispatchNotice(`${orderId} · ${count} 架次已入队，${stage}${data.waitingReason ? `。${data.waitingReason}` : ''}`);
       }
     } catch (e) {
-      window.alert(e instanceof Error ? e.message : '派单失败');
+      await showAlert(e instanceof Error ? e.message : '派单失败', { title: '派单失败', tone: 'bad' });
+    } finally {
+      if (isOverride) setBusinessDispatching(false);
     }
     await refreshOrdersAndSnap();
+  }
+
+  function confirmBusinessOverrideDispatch() {
+    if (!overrideConfirm || businessDispatching || overrideClosing) return;
+    const target = overrideConfirm;
+    closeOverrideModal(() => {
+      void sendDispatchAction('/api/orders/dispatch', target.orderId, {
+        droneId: target.droneId,
+        mode: target.mode,
+        businessOverride: true,
+      });
+    });
   }
 
   function releaseOrder(orderId: string) {
@@ -295,8 +364,15 @@ export function RoleCView() {
   }
 
   async function cancelPendingOrder(orderId: string, isGroup: boolean) {
+    if (dispatchControlsBusy) return;
     const confirmText = isGroup ? `确认取消订单 ${orderId} 所属的整笔合运订单？` : `确认取消订单 ${orderId}？`;
-    if (dispatchControlsBusy || !window.confirm(confirmText)) return;
+    const ok = await showConfirm(confirmText, {
+      title: '确认取消订单',
+      detail: isGroup ? '合运拆单的关联架次将一并取消，已付款项将自动执行模拟退款。' : '取消后订单将移出待派单池，如已付款将自动执行模拟退款。',
+      tone: 'bad',
+      confirmText: '确认取消',
+    });
+    if (!ok) return;
     setCancellingOrderId(orderId);
     try {
       const res = await fetch('/api/orders/cancel', {
@@ -310,7 +386,7 @@ export function RoleCView() {
       const refund = data.refundStatus === 'succeeded' ? `，已模拟退款 ¥${Number(data.refundAmount).toFixed(2)}` : '';
       setCDispatchNotice(`订单 ${orderId} 已取消${refund}`);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : '取消订单失败');
+      await showAlert(error instanceof Error ? error.message : '取消订单失败', { title: '取消订单失败', tone: 'bad' });
     } finally {
       await refreshOrdersAndSnap();
       setCancellingOrderId(null);
@@ -359,7 +435,7 @@ export function RoleCView() {
       setCDispatchNotice('');
       await refreshOrdersAndSnap();
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : '派单模式切换失败');
+      await showAlert(err instanceof Error ? err.message : '派单模式切换失败', { title: '切换模式失败', tone: 'bad' });
     } finally {
       setSwitchingDispatchMode(false);
     }
@@ -378,7 +454,7 @@ export function RoleCView() {
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || '安检放行失败');
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : '安检放行失败');
+      await showAlert(err instanceof Error ? err.message : '安检放行失败', { title: '安检放行失败', tone: 'bad' });
     } finally {
       setPendingPreflightIds((p) => p.filter((x) => x !== key));
       await refreshOrdersAndSnap();
@@ -414,6 +490,7 @@ export function RoleCView() {
   const awaitingB = snap?.awaitingBOrders || [];
   const cands = pending?.candidates || [];
   const eligibleCount = cands.filter((c) => !c.reject).length;
+  const overrideEligibleCount = cands.filter((c) => c.businessOverrideEligible).length;
   const visibleCandidates = cands.slice(0, 6);
 
   const pendingOrderCount = merged.filter((o) => {
@@ -428,9 +505,17 @@ export function RoleCView() {
   if (conflicts.length) urgentParts.push(`空域冲突 ${conflicts.length}`);
   if (aborted.length) urgentParts.push(`低电弃单 ${aborted.length}`);
 
+  const hasSelectedDrone = Boolean(selectedDroneId && (snap?.drones || []).some((d) => d.id === selectedDroneId));
+
   return (
     <>
       {createPortal(<FleetPool />, leftEl)}
+      {consoleEl && hasSelectedDrone && createPortal(
+        <div className="c-drone-float">
+          <DroneCard role="C" />
+        </div>,
+        consoleEl
+      )}
       {createPortal(
         <div className="c-pane">
           <div className="c-tab-bar" role="tablist" aria-label="C 岗调度视图切换">
@@ -475,8 +560,6 @@ export function RoleCView() {
 
           {activeTab === 'dispatch' && (
             <div className="c-tab-body">
-              <DroneCard role="C" />
-
               <div className="c-mode-card">
                 <div className="c-mode-head">
                   <span className="c-mode-title">订单确认与派单策略</span>
@@ -561,15 +644,19 @@ export function RoleCView() {
 
                   {gateAnimStep >= 5 && (
                     <>
-                      <div className={eligibleCount ? 'muted small' : 'bad small'} style={{ marginBottom: 4 }}>
-                        {eligibleCount ? `${eligibleCount} 架设备通过全部五项约束` : '当前没有设备同时通过五项约束'}
+                      <div className={eligibleCount ? 'muted small' : overrideEligibleCount ? 'warn small' : 'bad small'} style={{ marginBottom: 4 }}>
+                        {eligibleCount
+                          ? `${eligibleCount} 架设备通过全部五项约束`
+                          : overrideEligibleCount
+                            ? `前四项达标 ${overrideEligibleCount} 架 · 第⑤项毛利未达标，可启用【经营特批派单】`
+                            : '当前没有设备同时通过五项约束'}
                       </div>
                       {visibleCandidates.map((c) => (
                         <div
                           key={c.drone}
                           role="group"
                           aria-label={`${c.drone} 派单校核`}
-                          className={`match-row${c.reject ? ' rejected' : ''}`}
+                          className={`match-row${c.reject && !c.businessOverrideEligible ? ' rejected' : ''}`}
                         >
                           <span className="m-id">{c.drone}</span>
                           <div className="m-meta">
@@ -589,8 +676,8 @@ export function RoleCView() {
                               })}
                             </div>
                             {c.reject
-                              ? `${(c.model || '').replace(/^DJI\s+/i, '')} · ${c.reject}`
-                              : `${(c.model || '').replace(/^DJI\s+/i, '')} · ${c.dist_m}m · ${c.battery}% · 成本¥${c.unit_cost}/利¥${c.est_margin}${c.is_aged ? ' [老年机降权]' : ''}`}
+                              ? `${(c.model || '').replace(/^DJI\s+/i, '')} · ${c.reject}${c.businessOverrideEligible && Number.isFinite(c.unit_cost) ? ` · 动态成本¥${Number(c.unit_cost).toFixed(2)}` : ''}${c.is_aged ? ' [老年机·远距离降权]' : ''}`
+                              : `${(c.model || '').replace(/^DJI\s+/i, '')} · ${c.dist_m}m · ${c.battery}% · 成本¥${Number(c.unit_cost ?? 0).toFixed(2)}/利¥${Number(c.est_margin ?? 0).toFixed(2)}${c.is_aged ? ' [老年机·远距离降权]' : ''}`}
                           </div>
                           <b className="m-score">{c.reject ? '—' : c.score.toFixed(3)}</b>
                           <div className="match-actions">
@@ -602,6 +689,31 @@ export function RoleCView() {
                                 onClick={() => sendDispatchAction('/api/orders/dispatch', pending.order.id, { droneId: c.drone, mode: cDispatchMode })}
                               >
                                 {dispatchToB ? '派给 B 岗' : '自动飞行派单'}
+                              </button>
+                            )}
+                            {c.businessOverrideEligible && (
+                              <button
+                                type="button"
+                                className="cmd tiny warn business-override"
+                                disabled={dispatchControlsBusy || isMelt || !matchVerified}
+                                title={matchVerified ? '前四项约束全部达标，点击可经营特批放行第⑤项毛利约束' : '正在同步最新五约束校核…'}
+                                onClick={() =>
+                                  setOverrideConfirm({
+                                    orderId: pending.order.id,
+                                    fromPort: pending.order.from_port,
+                                    toPort: pending.order.to_port,
+                                    weightKg: pending.order.weight_kg,
+                                    droneId: c.drone,
+                                    model: c.model || 'DJI T100S',
+                                    yearSorties: Number(c.year_sorties ?? 0),
+                                    estRevenue: c.est_revenue,
+                                    unitCost: c.unit_cost,
+                                    estMargin: c.est_margin,
+                                    mode: cDispatchMode,
+                                  })
+                                }
+                              >
+                                经营特批派单
                               </button>
                             )}
                           </div>
@@ -778,10 +890,10 @@ export function RoleCView() {
                           </button>
                         ) : (
                           <>
-                            {manualMatching && (
+                            {(manualMatching || Boolean(matchFailure)) && (
                               <button
                                 type="button"
-                                className="cmd tiny"
+                                className={`cmd tiny${!manualMatching && matchFailure ? ' warn' : ''}`}
                                 onClick={(ev) => {
                                   ev.stopPropagation();
                                   void openOrderMatch(
@@ -790,7 +902,7 @@ export function RoleCView() {
                                   );
                                 }}
                               >
-                                五约束亮灯撮合
+                                {!manualMatching && matchFailure ? '五约束撮合 / 经营特批' : '五约束亮灯撮合'}
                               </button>
                             )}
                             {canRelease && (
@@ -1110,6 +1222,99 @@ export function RoleCView() {
         rightEl
       )}
       <ConsoleBottomBar slotEl={bottomEl} />
+      {overrideConfirm && typeof document !== 'undefined' && createPortal(
+        <div
+          className={`wb-modal open${overrideClosing ? ' closing' : ''}`}
+          id="business-override-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="business-override-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !businessDispatching) closeOverrideModal();
+          }}
+        >
+          <div className="wb-box c-override-dialog">
+            <div className="wb-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="badge warn">⚠ 经营特批</span>
+                <h3 id="business-override-title" style={{ margin: 0, color: '#fff', fontSize: 15 }}>
+                  确认启用经营特批派单
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="cmd tiny"
+                disabled={businessDispatching}
+                onClick={() => closeOverrideModal()}
+              >
+                关闭 ✕
+              </button>
+            </div>
+
+            <div className="c-override-banner">
+              <b>✓ 前四项安全与空域约束全部达标</b>
+              <span>仅放行第⑤项综合毛利约束，派单后将写入经营特批审计日志。</span>
+            </div>
+
+            <div className="c-override-grid">
+              <div className="c-override-cell">
+                <span>订单与航线</span>
+                <b>{overrideConfirm.orderId}</b>
+                <small>
+                  {overrideConfirm.fromPort} → {overrideConfirm.toPort} · {overrideConfirm.weightKg}kg
+                </small>
+              </div>
+              <div className="c-override-cell">
+                <span>指派机体与模式</span>
+                <b style={{ color: '#6ee7ff' }}>
+                  {overrideConfirm.droneId} · {overrideConfirm.model.replace(/^DJI\s+/i, '')}
+                </b>
+                <small>{overrideConfirm.mode === 'confirm_b' ? '模式二 · 派给 B 岗安检' : '模式一 · 指令自动飞行'}</small>
+              </div>
+              <div className="c-override-cell">
+                <span>报价 / 动态单次成本</span>
+                <b>
+                  {Number.isFinite(overrideConfirm.estRevenue) ? `¥${Number(overrideConfirm.estRevenue).toFixed(2)}` : '—'}
+                  {' / '}
+                  <em style={{ fontStyle: 'normal', color: '#ffd27a' }}>
+                    {Number.isFinite(overrideConfirm.unitCost) ? `¥${Number(overrideConfirm.unitCost).toFixed(2)}` : '—'}
+                  </em>
+                </b>
+                <small>本年 {overrideConfirm.yearSorties}+1 架次动态摊薄</small>
+              </div>
+              <div className="c-override-cell">
+                <span>预计单次毛利</span>
+                <b style={{ color: '#ff7b88' }}>
+                  {Number.isFinite(overrideConfirm.estMargin)
+                    ? `${Number(overrideConfirm.estMargin) < 0 ? '−' : ''}¥${Math.abs(Number(overrideConfirm.estMargin)).toFixed(2)}`
+                    : '—'}
+                </b>
+                <small>单次成本高于当前订单报价</small>
+              </div>
+            </div>
+
+            <div className="c-override-foot">
+              <button
+                type="button"
+                className="cmd tiny"
+                disabled={businessDispatching}
+                onClick={() => closeOverrideModal()}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="c-override-confirm-btn"
+                disabled={businessDispatching || overrideClosing}
+                onClick={() => confirmBusinessOverrideDispatch()}
+              >
+                {businessDispatching ? '正在特批派单…' : '确认经营特批派单'}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </>
   );
 }

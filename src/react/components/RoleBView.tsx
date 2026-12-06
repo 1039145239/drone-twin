@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
+import { showAlert, showConfirm } from '../utils/dialog';
 import { FleetPool } from './FleetPool';
 import { DualJoystick } from './DualJoystick';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
-import type { AwaitingBOrder, DroneSnapshot, MaintAdviceItem, TwinSnapshot } from '../../types/twin';
+import type { AwaitingBOrder, DroneSnapshot, FleetPolicy, MaintAdviceItem, TwinSnapshot } from '../../types/twin';
 
 const KIND_STATUS: Record<string, string> = {
   idle: '待机可接单',
@@ -29,17 +30,11 @@ declare global {
   }
 }
 
-export function getActiveBDrone(snap: TwinSnapshot | null, selectedDroneId: string | null): DroneSnapshot | null {
+export function getActiveBDrone(snap: TwinSnapshot | null, selectedDroneId: string | null, manualId: string | null = null): DroneSnapshot | null {
   const drones = snap?.drones || [];
-  return (
-    (selectedDroneId ? drones.find((d) => d.id === selectedDroneId) : null) ||
-    drones.find((d) => d.status === 'awaiting_b') ||
-    drones.find((d) => d.status === 'manual') ||
-    drones.find((d) => d.status === 'enroute' || d.status === 'returning') ||
-    drones.find((d) => d.landed) ||
-    drones[0] ||
-    null
-  );
+  const targetId = selectedDroneId || manualId;
+  if (!targetId) return null;
+  return drones.find((d) => d.id === targetId) || null;
 }
 
 export function RoleBView() {
@@ -54,8 +49,14 @@ export function RoleBView() {
   const [manualDeliveryNotice, setManualDeliveryNotice] = useState('');
   const [maintAdvice, setMaintAdvice] = useState<MaintAdviceItem[]>([]);
   const [pendingPreflightIds, setPendingPreflightIds] = useState<string[]>([]);
+  const [policySaving, setPolicySaving] = useState(false);
+  const [batchBusy, setBatchBusy] = useState<string | null>(null);
+  const [globalNotice, setGlobalNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const manualIdRef = useRef<string | null>(null);
+  const manualConfirmedRef = useRef(false);
+  const cruiseMpsRef = useRef<number>(11);
+  const noticeTimerRef = useRef<number | null>(null);
   const manualOrderIdRef = useRef<string | null>(null);
   const joyLeftRef = useRef({ x: 0, y: 0 });
   const joyRightRef = useRef({ x: 0, y: 0 });
@@ -64,6 +65,7 @@ export function RoleBView() {
   const lastZeroSentRef = useRef(false);
 
   manualIdRef.current = manualId;
+  cruiseMpsRef.current = Number(snap?.cruiseMps) > 0 ? Number(snap?.cruiseMps) : 11;
 
   const leftEl = typeof document !== 'undefined' ? document.getElementById('react-panel-left') : null;
   const rightEl = typeof document !== 'undefined' ? document.getElementById('react-panel-right') : null;
@@ -88,15 +90,17 @@ export function RoleBView() {
     const keys = manualKeysRef.current;
     const jl = joyLeftRef.current;
     const jr = joyRightRef.current;
-    const keyVz = (keys.has('KeyW') ? 11 : 0) + (keys.has('KeyS') ? -9 : 0);
-    const keyVx = (keys.has('KeyE') ? 9 : 0) + (keys.has('KeyQ') ? -9 : 0);
+    const maxFwd = Math.max(9, cruiseMpsRef.current || 11);
+    const maxLat = Number((maxFwd * 0.85).toFixed(1));
+    const keyVz = (keys.has('KeyW') ? maxFwd : 0) + (keys.has('KeyS') ? -maxLat : 0);
+    const keyVx = (keys.has('KeyE') ? maxLat : 0) + (keys.has('KeyQ') ? -maxLat : 0);
     const keyYaw =
       (keys.has('KeyD') || keys.has('ArrowRight') ? 75 : 0) +
       (keys.has('KeyA') || keys.has('ArrowLeft') ? -75 : 0);
     const keyClimb = (keys.has('ArrowUp') ? 5 : 0) + (keys.has('ArrowDown') ? -5 : 0);
 
-    const vz = Number(Math.max(-10, Math.min(12, keyVz + -jr.y * 11)).toFixed(2));
-    const vx = Number(Math.max(-10, Math.min(10, keyVx + jr.x * 9)).toFixed(2));
+    const vz = Number(Math.max(-maxLat, Math.min(maxFwd, keyVz + -jr.y * maxFwd)).toFixed(2));
+    const vx = Number(Math.max(-maxLat, Math.min(maxLat, keyVx + jr.x * maxLat)).toFixed(2));
     const yawRate = Number(Math.max(-120, Math.min(120, keyYaw + jl.x * 85)).toFixed(1));
     const climb = Number(Math.max(-6, Math.min(6, keyClimb + -jl.y * 5.5)).toFixed(2));
 
@@ -156,14 +160,18 @@ export function RoleBView() {
     if (!manualId || !snap?.drones) return;
     const controlled = snap.drones.find((d) => d.id === manualId);
     if (!controlled) return;
-    if (controlled.orderId && controlled.status === 'manual') {
-      manualOrderIdRef.current = controlled.orderId;
+    if (controlled.status === 'manual' && controlled.manualHolder === bHolder) {
+      manualConfirmedRef.current = true;
+      if (controlled.orderId) manualOrderIdRef.current = controlled.orderId;
+      return;
     }
-    if (controlled.status !== 'manual' && controlled.manualHolder !== bHolder) {
+    // 仅在后端快照已确认过接管后，再检测到退出 manual 才同步清空，避免接管瞬间旧快照误清空导致“自己锁自己”
+    if (manualConfirmedRef.current && controlled.status !== 'manual' && controlled.manualHolder !== bHolder) {
       const prevOrderId = manualOrderIdRef.current;
       const deliveredOrder = prevOrderId
         ? (snap.orders || []).find((o) => o.id === prevOrderId && o.status === 'delivered')
         : null;
+      manualConfirmedRef.current = false;
       setManualId(null);
       manualOrderIdRef.current = null;
       joyLeftRef.current = { x: 0, y: 0 };
@@ -195,22 +203,24 @@ export function RoleBView() {
       });
       const j = (await r.json()) as { error?: string };
       if (!r.ok || j.error) {
-        window.alert(j.error || '接管受互斥锁保护');
+        await showAlert(j.error || '接管受互斥锁保护', { title: '手动接管受限', tone: 'warn' });
         return;
       }
       joyLeftRef.current = { x: 0, y: 0 };
       joyRightRef.current = { x: 0, y: 0 };
       setManualDeliveryNotice('');
+      manualConfirmedRef.current = false;
       manualOrderIdRef.current = snap?.drones?.find((d) => d.id === droneId)?.orderId || null;
       setManualId(droneId);
       await refreshSnapshot();
     } catch {
-      window.alert('接管失败');
+      await showAlert('接管请求失败，请检查本地服务连接后重试。', { title: '接管失败', tone: 'bad' });
     }
   }
 
   async function releaseManual() {
     const id = manualId;
+    manualConfirmedRef.current = false;
     setManualId(null);
     joyLeftRef.current = { x: 0, y: 0 };
     joyRightRef.current = { x: 0, y: 0 };
@@ -238,17 +248,99 @@ export function RoleBView() {
       const data = (await res.json()) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) throw new Error(data.error || '安检放行失败');
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : '安检放行失败');
+      await showAlert(error instanceof Error ? error.message : '安检放行失败', { title: '安检放行失败', tone: 'bad' });
     } finally {
       setPendingPreflightIds((p) => p.filter((k) => k !== key));
       await refreshSnapshot();
     }
   }
 
+  useEffect(() => () => {
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+  }, []);
+
+  function flashGlobalNotice(ok: boolean, text: string) {
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    setGlobalNotice({ ok, text });
+    noticeTimerRef.current = window.setTimeout(() => setGlobalNotice(null), 3600);
+  }
+
+  async function updateFleetPolicy(patch: Partial<FleetPolicy>) {
+    if (policySaving) return;
+    setPolicySaving(true);
+    try {
+      const res = await fetch('/api/b/fleet-policy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string; fleetPolicy?: FleetPolicy; cruiseMps?: number };
+      if (!res.ok || !data.ok) throw new Error(data.error || '策略更新失败');
+      if (patch.autoLowBatteryReturn !== undefined) {
+        flashGlobalNotice(true, patch.autoLowBatteryReturn ? '已开启低电量自动返航充电' : '已关闭低电自动返航（改为仅告警）');
+      } else if (patch.lowBatteryThresholdPct !== undefined) {
+        flashGlobalNotice(true, `返航充电阈值已设为 ${patch.lowBatteryThresholdPct}%`);
+      } else if (patch.returnHomeAfterDelivery !== undefined) {
+        flashGlobalNotice(true, patch.returnHomeAfterDelivery ? '已切换：完单自动归巢充电' : '已切换：完单就地驿站待命');
+      } else if (patch.cruiseSpeedMode !== undefined) {
+        flashGlobalNotice(true, `全机队巡航速度已调至 ${data.cruiseMps ?? 11} m/s`);
+      }
+      await refreshSnapshot();
+    } catch (error) {
+      await showAlert(error instanceof Error ? error.message : '全局策略更新失败', { title: '策略设置失败', tone: 'bad' });
+    } finally {
+      setPolicySaving(false);
+    }
+  }
+
+  async function runFleetBatch(action: 'pause_all' | 'resume_all' | 'return_all' | 'charge_low' | 'reset_faults') {
+    if (batchBusy) return;
+    if (action === 'return_all') {
+      const ok = await showConfirm('确认向全部在飞及外站待命机体下发返航归巢指令？', {
+        title: '全员返航确认',
+        detail: '正在手动接管的机体不受影响；其余在飞与外站机体将自动飞回常驻母巢。',
+        tone: 'warn',
+        confirmText: '确认全员返航',
+      });
+      if (!ok) return;
+    }
+    setBatchBusy(action);
+    try {
+      const res = await fetch('/api/b/fleet-cmd', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string; note?: string; count?: number };
+      if (!res.ok || !data.ok) throw new Error(data.error || '群控指令执行失败');
+      flashGlobalNotice(Boolean(data.count), data.note || '指令已执行');
+      await refreshSnapshot();
+    } catch (error) {
+      await showAlert(error instanceof Error ? error.message : '群控指令执行失败', { title: '群控失败', tone: 'bad' });
+    } finally {
+      setBatchBusy(null);
+    }
+  }
+
+  const active = role === 'B' ? getActiveBDrone(snap, selectedDroneId, manualId) : null;
+
   if (role !== 'B' || !leftEl || !rightEl) return null;
 
-  const active = getActiveBDrone(snap, selectedDroneId);
   const isFault = Boolean(active?.status === 'fault' || active?.offRoute);
+  const allDrones = (snap?.drones || []).filter((d) => !d.reviewStatus || d.reviewStatus === 'approved');
+  const flyingCount = allDrones.filter((d) => ['takeoff', 'enroute', 'returning', 'hovering', 'landing', 'manual'].includes(d.status)).length;
+  const idleCount = allDrones.filter((d) => d.status === 'idle').length;
+  const chargingCount = allDrones.filter((d) => d.status === 'charging').length;
+  const alertDroneCount = allDrones.filter((d) => d.status === 'fault' || d.offRoute || d.landed).length;
+  const pausedCount = allDrones.filter((d) => d.paused && !d.manual).length;
+  const faultCount = allDrones.filter((d) => d.status === 'fault' || d.landed).length;
+
+  const fleetPolicy: FleetPolicy = snap?.fleetPolicy ?? {
+    autoLowBatteryReturn: true,
+    lowBatteryThresholdPct: 30,
+    returnHomeAfterDelivery: false,
+    cruiseSpeedMode: 'standard',
+  };
 
   const spdMps = Number(active?.speedMps || 0);
   const spdKmh = (spdMps * 3.6).toFixed(1);
@@ -293,55 +385,362 @@ export function RoleBView() {
     );
   }
 
+  const awaitingList = snap?.awaitingBOrders || [];
+  const globalMaintList = maintAdvice.slice(0, 3);
+
   return (
     <>
       {createPortal(<FleetPool />, leftEl)}
       {createPortal(
-        <>
-          {(snap?.awaitingBOrders || []).map((bo) => {
-            const key = String(bo.taskId ?? bo.id);
-            const busy = pendingPreflightIds.includes(key);
-            return (
-              <div key={key} className={`b-confirm-card${bo.timedOut ? ' urgent' : ''}`}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                  <b style={{ color: '#fff', fontSize: 12 }}>📥 待安检接单 · {bo.droneId}</b>
-                  <span className={`badge ${bo.timedOut ? 'bad' : 'warn'}`}>
-                    {bo.timedOut ? '超时告警' : `${bo.remainSec}s`}
+        !active ? (
+          <div className="b-global-pane">
+            <div className="b-global-head">
+              <div className="b-global-title-wrap">
+                <span className={`b-live-dot${alertDroneCount > 0 ? ' alert' : ''}`} />
+                <div>
+                  <h3 className="b-global-title">全机队控制</h3>
+                  <span className="b-global-sub">FLEET OPS · {allDrones.length} 架</span>
+                </div>
+              </div>
+              <span className={`badge ${alertDroneCount > 0 ? 'bad' : 'ok'}`} style={{ whiteSpace: 'nowrap' }}>
+                {alertDroneCount > 0 ? `● ${alertDroneCount} 异常` : '● 全场正常'}
+              </span>
+            </div>
+
+            <div className="b-pulse-grid">
+              <div className="b-pulse-cell tone-cyan">
+                <b>{flyingCount}</b>
+                <span>在飞</span>
+              </div>
+              <div className="b-pulse-cell tone-green">
+                <b>{idleCount}</b>
+                <span>待命</span>
+              </div>
+              <div className="b-pulse-cell tone-amber">
+                <b>{chargingCount}</b>
+                <span>充电</span>
+              </div>
+              <div className={`b-pulse-cell ${alertDroneCount > 0 ? 'tone-red' : 'tone-muted'}`}>
+                <b>{alertDroneCount}</b>
+                <span>异常</span>
+              </div>
+            </div>
+
+            {awaitingList.length > 0 && (
+              <div className="b-global-sec">
+                <div className="b-sec-label">
+                  <span>待安检放行</span>
+                  <em className="b-sec-count warn">{awaitingList.length}</em>
+                </div>
+                {awaitingList.map((bo) => {
+                  const key = String(bo.taskId ?? bo.id);
+                  const busy = pendingPreflightIds.includes(key);
+                  return (
+                    <div key={key} className={`b-confirm-card${bo.timedOut ? ' urgent' : ''}`}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                        <button
+                          type="button"
+                          className="b-link-drone"
+                          onClick={() => twinStore.pickDrone(bo.droneId)}
+                          title="点击查看单机遥测与 3D 位置"
+                        >
+                          📥 {bo.droneId} · {bo.id}
+                        </button>
+                        <span className={`badge ${bo.timedOut ? 'bad' : 'warn'}`}>
+                          {bo.timedOut ? '超时' : `${bo.remainSec}s`}
+                        </span>
+                      </div>
+                      <div className="muted small" style={{ marginBottom: 5 }}>
+                        {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} ({bo.weight_kg}kg)
+                      </div>
+                      <button
+                        type="button"
+                        className="ctrl small go"
+                        style={{ width: '100%' }}
+                        disabled={busy || bo.preflightOk === false}
+                        title={bo.preflightBlockers?.join('、')}
+                        onClick={() => handleConfirmOrder(bo)}
+                      >
+                        {busy ? '放行中…' : '✓ 安检合格 · 放行起飞'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="b-tech-card">
+              <div className="b-sec-label">
+                <span>能源与飞行策略</span>
+                <span className="b-sec-meta">{snap?.cruiseMps ?? 11} m/s</span>
+              </div>
+
+              <div className="b-policy-row">
+                <div className="b-policy-info">
+                  <b>低电量自动返航充电</b>
+                  <span>
+                    {fleetPolicy.autoLowBatteryReturn
+                      ? `低于 ${fleetPolicy.lowBatteryThresholdPct}% 或回程余量不足时自动返航`
+                      : '已关闭：低电仅触发预警，由人工决策'}
                   </span>
-                </div>
-                <div className="muted small" style={{ marginBottom: 6 }}>
-                  {bo.id} · {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} ({bo.weight_kg}kg · 耗电{bo.estBatteryPct || 0}%)
-                </div>
-                <div style={{ fontSize: 10, color: '#b8f0d0', marginBottom: 6 }}>
-                  电量 {bo.batteryPct}%{bo.batteryOk ? '✓' : '✗'} · 健康 {bo.healthScore}
-                  {bo.healthOk ? '✓' : '✗'} · 风速 {bo.windMps}m/s · {bo.nfzClear ? '空域净空✓' : '禁飞受限✗'}
                 </div>
                 <button
                   type="button"
-                  className="ctrl small go"
-                  style={{ width: '100%' }}
-                  disabled={busy || bo.preflightOk === false}
-                  title={bo.preflightBlockers?.join('、')}
-                  onClick={() => handleConfirmOrder(bo)}
+                  role="switch"
+                  aria-checked={fleetPolicy.autoLowBatteryReturn}
+                  aria-label="低电量自动返航充电"
+                  className={`b-switch${fleetPolicy.autoLowBatteryReturn ? ' on' : ''}`}
+                  disabled={policySaving}
+                  onClick={() => void updateFleetPolicy({ autoLowBatteryReturn: !fleetPolicy.autoLowBatteryReturn })}
                 >
-                  {busy ? '安检放行中…' : '✓ 安检合格 · 接单起飞'}
+                  <i />
                 </button>
               </div>
-            );
-          })}
 
-          <div className="panel-head">
-            <h3 className="panel-title">{active ? `${active.id} · ${active.model || 'T100S'}` : '操控台'}</h3>
-            <span className={`badge ${isFault ? 'bad' : 'ok'}`} data-b-sys-lamp>
-              {isFault ? '● 异常告警' : '● 系统正常'}
-            </span>
+              {fleetPolicy.autoLowBatteryReturn && (
+                <div className="b-thresh-row">
+                  <span className="b-thresh-lbl">返航充电阈值</span>
+                  <div className="b-pill-group">
+                    {([20, 30, 40] as const).map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        className={`b-mini-pill${fleetPolicy.lowBatteryThresholdPct === pct ? ' on' : ''}`}
+                        disabled={policySaving}
+                        onClick={() => void updateFleetPolicy({ lowBatteryThresholdPct: pct })}
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="b-policy-divider" />
+
+              <div className="b-policy-row">
+                <div className="b-policy-info">
+                  <b>完单自动归巢充电</b>
+                  <span>
+                    {fleetPolicy.returnHomeAfterDelivery
+                      ? '送达后自动返航回母巢补电'
+                      : '送达后就地驿站待命，减少空驶'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={fleetPolicy.returnHomeAfterDelivery}
+                  aria-label="完单自动归巢充电"
+                  className={`b-switch${fleetPolicy.returnHomeAfterDelivery ? ' on' : ''}`}
+                  disabled={policySaving}
+                  onClick={() => void updateFleetPolicy({ returnHomeAfterDelivery: !fleetPolicy.returnHomeAfterDelivery })}
+                >
+                  <i />
+                </button>
+              </div>
+
+              <div className="b-policy-divider" />
+
+              <div className="b-speed-block">
+                <div className="b-speed-head">
+                  <b>全机队巡航速度</b>
+                  <span>实时联动 3D 航速</span>
+                </div>
+                <div className="b-seg-3">
+                  {(
+                    [
+                      ['eco', '节能', '9m/s'],
+                      ['standard', '标准', '11m/s'],
+                      ['fast', '疾速', '15m/s'],
+                    ] as Array<['eco' | 'standard' | 'fast', string, string]>
+                  ).map(([modeKey, lbl, mps]) => (
+                    <button
+                      key={modeKey}
+                      type="button"
+                      className={`b-seg-btn${fleetPolicy.cruiseSpeedMode === modeKey ? ' on' : ''}`}
+                      disabled={policySaving}
+                      onClick={() => void updateFleetPolicy({ cruiseSpeedMode: modeKey })}
+                    >
+                      <b>{lbl}</b>
+                      <small>{mps}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="b-tech-card">
+              <div className="b-sec-label">
+                <span>机队一键群控</span>
+                <span className="b-sec-meta">跳过手动锁定机</span>
+              </div>
+
+              <div className="b-cmd-grid">
+                {pausedCount > 0 ? (
+                  <button
+                    type="button"
+                    className="b-cmd-tile go"
+                    disabled={batchBusy !== null}
+                    onClick={() => void runFleetBatch('resume_all')}
+                  >
+                    <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4" /></svg>
+                    <span>恢复飞行</span>
+                    <small>{pausedCount} 架悬停中</small>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="b-cmd-tile warn"
+                    disabled={batchBusy !== null || flyingCount === 0}
+                    onClick={() => void runFleetBatch('pause_all')}
+                  >
+                    <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
+                    <span>全员悬停</span>
+                    <small>{flyingCount > 0 ? `${flyingCount} 架在飞` : '当前无在飞'}</small>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="b-cmd-tile cyan"
+                  disabled={batchBusy !== null}
+                  onClick={() => void runFleetBatch('return_all')}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M9 14L4 9l5-5" />
+                    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+                  </svg>
+                  <span>全员返航</span>
+                  <small>召回母巢</small>
+                </button>
+
+                <button
+                  type="button"
+                  className="b-cmd-tile"
+                  disabled={batchBusy !== null}
+                  onClick={() => void runFleetBatch('charge_low')}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                  </svg>
+                  <span>低电充电</span>
+                  <small>待命机补电</small>
+                </button>
+
+                <button
+                  type="button"
+                  className={`b-cmd-tile${faultCount > 0 ? ' danger' : ''}`}
+                  disabled={batchBusy !== null || faultCount === 0}
+                  onClick={() => void runFleetBatch('reset_faults')}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                    <path d="M3 3v5h5" />
+                  </svg>
+                  <span>故障复位</span>
+                  <small>{faultCount > 0 ? `${faultCount} 架待复位` : '无故障机'}</small>
+                </button>
+              </div>
+
+              {globalNotice && (
+                <div className={`b-global-feedback${globalNotice.ok ? ' ok' : ''}`} role="status">
+                  {globalNotice.text}
+                </div>
+              )}
+            </div>
+
+            {globalMaintList.length > 0 && (
+              <div className="b-tech-card compact">
+                <div className="b-sec-label">
+                  <span>维保预警</span>
+                  <em className="b-sec-count">{maintAdvice.length}</em>
+                </div>
+                <div className="b-maint-list">
+                  {globalMaintList.map((adv, idx) => (
+                    <button
+                      key={`${adv.droneId}-${idx}`}
+                      type="button"
+                      className={`b-maint-row ${adv.level === 'critical' ? 'critical' : 'warn'}`}
+                      onClick={() => twinStore.pickDrone(adv.droneId)}
+                      title="点击选中该无人机进入单机操控"
+                    >
+                      <div className="b-maint-top">
+                        <b>{adv.droneId}</b>
+                        <span>{adv.cycles}/{adv.maxCycles} 次</span>
+                      </div>
+                      <p>{adv.advice}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="b-global-foot-hint">
+              点击左侧运力池或 3D 机体切换至单机遥测与摇杆操控
+            </div>
           </div>
+        ) : (
+          <>
+            {awaitingList.map((bo) => {
+              const key = String(bo.taskId ?? bo.id);
+              const busy = pendingPreflightIds.includes(key);
+              return (
+                <div key={key} className={`b-confirm-card${bo.timedOut ? ' urgent' : ''}`}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <b style={{ color: '#fff', fontSize: 12 }}>📥 待安检接单 · {bo.droneId}</b>
+                    <span className={`badge ${bo.timedOut ? 'bad' : 'warn'}`}>
+                      {bo.timedOut ? '超时告警' : `${bo.remainSec}s`}
+                    </span>
+                  </div>
+                  <div className="muted small" style={{ marginBottom: 6 }}>
+                    {bo.id} · {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} ({bo.weight_kg}kg · 耗电{bo.estBatteryPct || 0}%)
+                  </div>
+                  <div style={{ fontSize: 10, color: '#b8f0d0', marginBottom: 6 }}>
+                    电量 {bo.batteryPct}%{bo.batteryOk ? '✓' : '✗'} · 健康 {bo.healthScore}
+                    {bo.healthOk ? '✓' : '✗'} · 风速 {bo.windMps}m/s · {bo.nfzClear ? '空域净空✓' : '禁飞受限✗'}
+                  </div>
+                  <button
+                    type="button"
+                    className="ctrl small go"
+                    style={{ width: '100%' }}
+                    disabled={busy || bo.preflightOk === false}
+                    title={bo.preflightBlockers?.join('、')}
+                    onClick={() => handleConfirmOrder(bo)}
+                  >
+                    {busy ? '安检放行中…' : '✓ 安检合格 · 接单起飞'}
+                  </button>
+                </div>
+              );
+            })}
 
-          {!active ? (
-            <div className="muted small">无可用机体</div>
-          ) : (
-            <>
-              {manualDeliveryNotice && (
+            <div className="panel-head" style={{ gap: 6 }}>
+              <h3
+                className="panel-title"
+                style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                title={`${active.id} · ${active.model || 'T100S'}`}
+              >
+                {active.id} · {(active.model || 'T100S').replace(/^DJI\s+/i, '')}
+              </h3>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                <span className={`badge ${isFault ? 'bad' : 'ok'}`} style={{ whiteSpace: 'nowrap' }} data-b-sys-lamp>
+                  {isFault ? '● 异常' : '● 正常'}
+                </span>
+                {manualId !== active.id && (
+                  <button
+                    type="button"
+                    className="cmd tiny"
+                    style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                    onClick={() => twinStore.pickDrone(null)}
+                    title="返回全机队控制面板"
+                  >
+                    全局
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {manualDeliveryNotice && (
                 <div className="alert-card info" role="status" style={{ borderColor: 'rgba(43, 224, 138, 0.5)' }}>
                   <b style={{ color: '#72f5b4' }}>{manualDeliveryNotice}</b>
                 </div>
@@ -441,7 +840,9 @@ export function RoleBView() {
                   </button>
                 ) : (
                   <button type="button" className="ctrl small" onClick={() => void startManual(active.id)}>
-                    {active.manualHolder ? `🔒 互斥锁定 (${active.manualHolder})` : '接管物理驾驶权（双摇杆）'}
+                    {active.manualHolder && active.manualHolder !== bHolder
+                      ? `🔒 互斥锁定 (${active.manualHolder})`
+                      : '接管物理驾驶权（双摇杆）'}
                   </button>
                 )}
               </div>
@@ -467,20 +868,36 @@ export function RoleBView() {
                     />
                   </div>
                   <div className="key-hint">
-                    键盘：<b>W/S</b> 前进后退 · <b>A/D</b> 偏航 · <b>Q/E</b> 横移 · <b>↑↓</b> 升降 · 松杆平稳悬停
+                    键盘：<b>W/S</b> 前进后退 · <b>A/D</b> 偏航 · <b>Q/E</b> 横移 · <b>↑↓</b> 升降 · 限速 <b>{snap?.cruiseMps ?? 11} m/s</b>
                   </div>
                 </>
               )}
 
               <h3 className="panel-title">机载遥测与载荷状态</h3>
-              {telemetryRows.map(([key, label, val, bad]) => (
-                <div key={key} className="kv">
-                  <span className="k">{label}</span>
-                  <b className={bad ? 'v bad' : 'v'} data-b-tel={key}>
-                    {val}
-                  </b>
-                </div>
-              ))}
+              {telemetryRows.map(([key, label, val, bad]) =>
+                key === 'coord' ? (
+                  <div key={key} className="kv kv-coord">
+                    <span className="k">{label}</span>
+                    <div className="b-coord-pair" data-b-tel="coord">
+                      <span className="b-coord-chip">
+                        <i>E</i>
+                        <b>{Number(active.lon).toFixed(5)}°</b>
+                      </span>
+                      <span className="b-coord-chip">
+                        <i>N</i>
+                        <b>{Number(active.lat).toFixed(5)}°</b>
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div key={key} className="kv">
+                    <span className="k">{label}</span>
+                    <b className={bad ? 'v bad' : 'v'} data-b-tel={key}>
+                      {val}
+                    </b>
+                  </div>
+                )
+              )}
 
               {showAdvice.length > 0 && (
                 <>
@@ -498,9 +915,8 @@ export function RoleBView() {
                   ))}
                 </>
               )}
-            </>
-          )}
-        </>,
+          </>
+        ),
         rightEl
       )}
       <ConsoleBottomBar slotEl={bottomEl} />

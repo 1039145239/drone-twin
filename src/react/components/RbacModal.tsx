@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiJson } from '../api/adminApi';
 import { twinStore, useTwinSelector } from '../store/twinStore';
+import { showPrompt } from '../utils/dialog';
 import type { AdminRole, AdminUserRecord } from '../../types/twin';
 
 const ALL_ROLES: AdminRole[] = ['A', 'B', 'C', 'D'];
@@ -103,7 +104,13 @@ export function RbacModal() {
   }
 
   async function handleResetPwd(u: AdminUserRecord) {
-    const np = window.prompt(`请输入账号「${u.username}」的新密码（至少 6 位）：`, 'demo123');
+    const np = await showPrompt(`请输入账号「${u.username}」的新密码（至少 6 位）：`, {
+      title: '重置后台账号密码',
+      defaultValue: 'demo123',
+      placeholder: '请输入至少 6 位新密码',
+      tone: 'warn',
+      confirmText: '确认重置',
+    });
     if (np == null) return;
     try {
       const res = await apiJson<{ message?: string }>('/api/admin/users/reset-password', {

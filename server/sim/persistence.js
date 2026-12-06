@@ -5,6 +5,7 @@ const { AppError } = require('../lib/errors');
 const { getOrderGroup, parseOrderExtra, summarizeFulfillment } = require('../order_fulfillment');
 const { parseRoster, airspacePorts, serviceTypes } = require('../dispatch_policy');
 const { orderQuote, allocateSortieRevenue } = require('../order_pricing');
+const { loadModelCostMap, loadYearSortiesByDrone, resolveModelCostParam, calcDroneDynamicCost } = require('../model_costs');
 const { deviceModels, defaultUnitCostForModel, profileFieldError, profileNumber, profileNumbers, profileText } = require('../../src/droneProfileFields.mjs');
 const {
   state,
@@ -13,6 +14,7 @@ const {
   DISPATCH_CONFIG_KEY,
   AUTO_GEN_ORDERS,
   REFRESH_MS,
+  getFleetCruiseMps,
   pushAlert,
   dispatchConflict,
   pendingDispatchStage,
@@ -187,7 +189,14 @@ async function loadZones({ force = false } = {}) {
 }
 
 async function refreshDispatchCostModel() {
-  state.dispatchCostModel = await readDispatchCostModel();
+  const [costModel, modelCosts, droneYearSorties] = await Promise.all([
+    readDispatchCostModel(),
+    loadModelCostMap(query),
+    loadYearSortiesByDrone(query),
+  ]);
+  state.dispatchCostModel = costModel;
+  state.modelCosts = modelCosts;
+  state.droneYearSorties = droneYearSorties;
 }
 
 async function loadStatic() {
@@ -512,12 +521,15 @@ function snapshot() {
     }
     const legDistM = Math.round(isPickupLeg ? distToPickupM : distToDestM);
     const ts = state.timeScale || 1;
-    const etaSec = distToDestM > 0 ? Math.max(1, Math.ceil(distToDestM / (CRUISE_MPS * ts))) : 0;
-    const legEtaSec = legDistM > 0 ? Math.max(1, Math.ceil(legDistM / (CRUISE_MPS * ts))) : 0;
+    const activeCruiseMps = getFleetCruiseMps();
+    const etaSec = distToDestM > 0 ? Math.max(1, Math.ceil(distToDestM / (activeCruiseMps * ts))) : 0;
+    const legEtaSec = legDistM > 0 ? Math.max(1, Math.ceil(legDistM / (activeCruiseMps * ts))) : 0;
     const prof = state.profiles.get(d.id);
     const stationDistM = d.home ? Math.round(haversine(d.home.lat, d.home.lon, d.lat, d.lon)) : 0;
     const cycles = Number(prof?.batteryCycles || 0);
     const isAged = cycles > 180;
+    const yearSorties = Number(state.droneYearSorties?.get?.(d.id) || 0);
+    const dynCost = calcDroneDynamicCost(resolveModelCostParam(prof?.model || d.model, state.modelCosts), yearSorties);
     const rangeKm = Number(((d.battery / 100) * 9.0).toFixed(1));
     let parkedPort = null;
     if (d.phase === 'idle' || d.phase === 'charging' || d.phase === 'awaiting_b') {
@@ -588,6 +600,7 @@ function snapshot() {
       detourActive: !!(d.detourActive && (status === 'enroute' || status === 'returning')),
       manual: !!d.manual,
       manualHolder: d.manualHolder || null,
+      paused: !!d.paused,
       battery: Number(d.battery.toFixed(1)),
       rangeKm,
       model: prof?.model || d.model,
@@ -603,7 +616,8 @@ function snapshot() {
       isAged,
       airspaceZone: prof?.airspaceZone || '全区适飞走廊',
       radiusKm: prof?.radiusKm || 3.5,
-      unitCost: Number.isFinite(Number(prof?.unitCost)) ? Number(prof.unitCost) : defaultUnitCostForModel(prof?.model || d.model, prof?.maxPayloadKg),
+      unitCost: dynCost.nextSortieCost,
+      yearSorties,
       healthScore: prof?.healthScore || 95,
       lossScore: prof?.lossScore || 5,
       opsScore: prof?.opsScore || 94,
@@ -646,9 +660,10 @@ function snapshot() {
   return {
     ts: Date.now(),
     timeScale: state.timeScale,
-    cruiseMps: CRUISE_MPS,
+    cruiseMps: getFleetCruiseMps(),
     autoConfirmOrders: state.autoConfirmOrders,
     defaultDispatchMode: state.defaultDispatchMode,
+    fleetPolicy: { ...state.fleetPolicy },
     count: drones.length,
     moving: drones.filter((x) => x.status === 'enroute' || x.status === 'returning' || x.status === 'manual').length,
     dispatched: state.stats.dispatched,

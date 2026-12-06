@@ -68,6 +68,7 @@ export interface DroneSnapshot {
   detourActive: boolean;
   manual: boolean;
   manualHolder: string | null;
+  paused?: boolean;
   battery: number;
   rangeKm: number;
   model: string;
@@ -84,6 +85,7 @@ export interface DroneSnapshot {
   airspaceZone: string;
   radiusKm: number;
   unitCost: number | null;
+  yearSorties?: number;
   healthScore: number;
   lossScore: number;
   opsScore: number;
@@ -273,6 +275,58 @@ export interface AnalyticsComparePoint {
   undatedSorties?: boolean;
 }
 
+export interface ModelCostItem {
+  model: string;
+  purchase_price: number;
+  battery_price: number;
+  battery_cycles: number;
+  insurance_year: number;
+  pilot_year: number;
+  amort_years: number;
+  battery_count: number;
+  depreciation: number;
+  perTripBattery: number;
+  annualFixed: number;
+}
+
+export interface DroneEconomicsItem {
+  droneId: string;
+  model: string;
+  pilotName: string;
+  reviewStatus: string;
+  yearSorties: number;
+  monthSorties: number;
+  yearRevenue: number;
+  yearReceivable: number;
+  depreciation: number;
+  insuranceYear: number;
+  pilotYear: number;
+  perTripBattery: number;
+  annualFixed: number;
+  annualBattery: number;
+  annualTotalCost: number;
+  yearProfit: number;
+  perTripCost: number | null;
+  nextSortieCost: number;
+}
+
+export interface PlatformAnnualSummary {
+  year: number;
+  fleetCount: number;
+  totalSorties: number;
+  totalRevenue: number;
+  totalReceivable: number;
+  totalFixedCost: number;
+  totalBatteryCost: number;
+  totalCost: number;
+  totalProfit: number;
+  avgUnitCost: number | null;
+  monthFixedCost: number;
+  monthBatteryCost: number;
+  monthTotalCost: number;
+  monthProfit: number;
+}
+
 export interface AnalyticsPayload {
   fixedTotal: number;
   perTripBattery: number;
@@ -291,11 +345,15 @@ export interface AnalyticsPayload {
     settledRevenue: number;
     deliveredSorties?: number;
     flightCost: number;
+    batteryCost?: number;
     undatedSorties?: number;
     fixedShare: number;
     avgUnitCost?: number;
     profit: number | null;
   };
+  platformAnnualSummary?: PlatformAnnualSummary;
+  modelCosts?: ModelCostItem[];
+  droneEconomics?: DroneEconomicsItem[];
   liComparison?: {
     liPerTripCost: number;
     platformPerTripCost: number;
@@ -490,11 +548,16 @@ export interface MatchCandidate {
   drone: string;
   model?: string;
   reject?: string;
+  businessOverrideEligible?: boolean;
   is_aged?: boolean;
   dist_m?: number;
   battery?: number;
   unit_cost?: number;
-  est_margin?: number;
+  year_sorties?: number;
+  annual_total_cost?: number;
+  per_trip_battery?: number;
+  est_revenue?: number | null;
+  est_margin?: number | null;
   score: number;
   gates?: Record<string, MatchGateResult>;
 }
@@ -518,12 +581,20 @@ export interface WeatherLandBatch {
   remainSec: number;
 }
 
+export interface FleetPolicy {
+  autoLowBatteryReturn: boolean;
+  lowBatteryThresholdPct: 20 | 30 | 40 | number;
+  returnHomeAfterDelivery: boolean;
+  cruiseSpeedMode: 'eco' | 'standard' | 'fast';
+}
+
 export interface TwinSnapshot {
   ts: number;
   timeScale: number;
   cruiseMps: number;
   autoConfirmOrders?: boolean;
   defaultDispatchMode?: 'auto' | 'confirm_b' | string;
+  fleetPolicy?: FleetPolicy;
   count: number;
   moving: number;
   dispatched: number;
