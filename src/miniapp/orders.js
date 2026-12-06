@@ -108,14 +108,33 @@ function confirmMiniappSheet(title, message, confirmLabel = '确认支付') {
     const card = document.createElement('div');
     card.style.cssText =
       'width:100%;max-width:340px;background:#fff;border-radius:18px;padding:20px 18px 16px;box-shadow:0 20px 50px rgba(0,0,0,0.24);border:1px solid rgba(25,84,56,0.12);font-family:inherit;opacity:0;transform:translateY(16px) scale(0.95);transition:transform 0.26s cubic-bezier(0.16,1,0.3,1),opacity 0.2s ease;';
-    card.innerHTML = `
-      <div style="font-size:16px;font-weight:700;color:#173d2b;margin-bottom:8px;">${esc(title)}</div>
-      <div style="font-size:13.5px;color:#4d6558;line-height:1.55;margin-bottom:18px;">${esc(message)}</div>
-      <div style="display:flex;gap:10px;justify-content:flex-end;">
-        <button type="button" data-act="cancel" style="flex:1;padding:10px 0;border-radius:11px;border:1px solid #d5e2da;background:#f5f9f6;color:#3f594b;font-size:14px;font-weight:600;cursor:pointer;">取消</button>
-        <button type="button" data-act="ok" style="flex:1.2;padding:10px 0;border-radius:11px;border:none;background:linear-gradient(135deg,#1d8f56,#157347);color:#fff;font-size:14px;font-weight:700;cursor:pointer;">${esc(confirmLabel)}</button>
-      </div>
-    `;
+
+    const titleEl = document.createElement('div');
+    titleEl.style.cssText = 'font-size:16px;font-weight:700;color:#173d2b;margin-bottom:8px;';
+    titleEl.textContent = title;
+
+    const msgEl = document.createElement('div');
+    msgEl.style.cssText = 'font-size:13.5px;color:#4d6558;line-height:1.55;margin-bottom:18px;';
+    msgEl.textContent = message;
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.style.cssText =
+      'flex:1;padding:10px 0;border-radius:11px;border:1px solid #d5e2da;background:#f5f9f6;color:#3f594b;font-size:14px;font-weight:600;cursor:pointer;';
+    cancelBtn.textContent = '取消';
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.style.cssText =
+      'flex:1.2;padding:10px 0;border-radius:11px;border:none;background:linear-gradient(135deg,#1d8f56,#157347);color:#fff;font-size:14px;font-weight:700;cursor:pointer;';
+    okBtn.textContent = confirmLabel;
+
+    actions.append(cancelBtn, okBtn);
+    card.append(titleEl, msgEl, actions);
+
     let settled = false;
     const close = (val) => {
       if (settled) return;
@@ -131,8 +150,8 @@ function confirmMiniappSheet(title, message, confirmLabel = '确认支付') {
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) close(false);
     });
-    card.querySelector('[data-act="cancel"]').addEventListener('click', () => close(false));
-    card.querySelector('[data-act="ok"]').addEventListener('click', () => close(true));
+    cancelBtn.addEventListener('click', () => close(false));
+    okBtn.addEventListener('click', () => close(true));
     overlay.appendChild(card);
     document.body.appendChild(overlay);
     requestAnimationFrame(() => {
