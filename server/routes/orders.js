@@ -107,12 +107,22 @@ const getRoutes = {
       const mem = memMap.get(r.id);
       const effStatus = r.status === 'cancelled' ? r.status : (mem?.status ?? r.status);
       const confirmStatus = mem?.confirmStatus ?? r.confirm_status ?? (effStatus === 'pending' ? 'unconfirmed' : 'confirmed');
+      const maxPayloadCap = Math.max(
+        30,
+        ...[...sim.state.profiles.values()]
+          .filter((p) => p.reviewStatus === 'approved')
+          .map((p) => Number(p.maxPayloadKg) || 30)
+      );
+      const needsSplitConfirm = effStatus === 'pending' && !extra?.splitGroupId && Number(r.weight_kg || 0) > maxPayloadCap;
+      const suggestedBatches = needsSplitConfirm ? Math.max(2, Math.ceil(Number(r.weight_kg || 0) / Math.min(45, maxPayloadCap))) : 1;
       let chainStage = '待确认';
       if (effStatus === 'delivered') chainStage = '已回单';
+      else if (effStatus === 'fault_pending') chainStage = '异常待处置';
       else if (effStatus === 'in_flight') chainStage = '作业中';
       else if (effStatus === 'awaiting_b') chainStage = '已派单（待B确认）';
       else if (effStatus === 'assigned') chainStage = mem?.bConfirmed ? 'B已接单' : '已派单（备飞）';
       else if (effStatus === 'cancelled') chainStage = '已取消';
+      else if (needsSplitConfirm) chainStage = `超载待确认拆合 (${suggestedBatches}批次)`;
       else if (effStatus === 'pending' && confirmStatus !== 'unconfirmed') {
         chainStage = pendingDispatchStage(mem ?? { hold: Boolean(r.dispatch_hold), dispatchMode: r.dispatch_mode });
       }
@@ -122,6 +132,9 @@ const getRoutes = {
         extra,
         status: effStatus,
         confirmStatus,
+        needsSplitConfirm,
+        suggestedBatches,
+        maxPayloadCap,
         dispatchMode: mem?.dispatchMode ?? r.dispatch_mode ?? (effStatus === 'pending' ? 'confirm_b' : 'auto'),
         hold: mem?.hold ?? (confirmStatus === 'unconfirmed' || Boolean(r.dispatch_hold)),
         bConfirmed: !!mem?.bConfirmed,
@@ -363,6 +376,18 @@ const postRoutes = {
       refundCancelledMiniappOrder(tx, members, alreadyCancelled, { operatorId: req.userId })),
 
   '/api/orders/split-demo': async (body) => sim.createSplitOrder(body || {}),
+
+  '/api/orders/confirm-split': async ({ orderId }) => {
+    const r = await sim.confirmSplitOrder(orderId);
+    await writeAuditLog({
+      query,
+      actor: 'C岗调度',
+      actionType: 'order_confirm_split',
+      targetId: orderId,
+      summary: `C岗确认超载订单 ${orderId}（${r.originalKg}kg）拆分为 ${r.sorties} 批次多机有序执行`,
+    });
+    return r;
+  },
 
   // 还原基线参数（把示例值写回去），并记录一次
   '/api/cost/reset': async () => {

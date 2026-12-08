@@ -597,7 +597,16 @@ export function createFleet(scene, max = 64) {
 
     // 同一停靠点停放多架地面待命机时，按槽位做轻微错位停放，避免多机送达驻留后重叠穿模
     const padSlots = new Map();
-    const groundedStatuses = new Set(['idle', 'charging', 'awaiting_b', 'landed', 'fault']);
+    const groundedStatuses = new Set([
+      'idle',
+      'charging',
+      'awaiting_b',
+      'awaiting_takeoff',
+      'awaiting_return',
+      'landed',
+      'fault',
+      'maintenance_frozen',
+    ]);
     for (let i = 0; i < n; i++) {
       const d = list[i];
       if (!groundedStatuses.has(d.status)) continue;

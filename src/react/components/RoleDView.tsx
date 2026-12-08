@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
-import { showAlert, showConfirm } from '../utils/dialog';
 import { fmt } from './ChartsSvg';
 import {
   DigitalFlipCounter,
@@ -23,7 +22,7 @@ import type {
   NoFlyZone,
 } from '../../types/twin';
 
-type RoleDTab = 'd1' | 'd2' | 'd3' | 'zones' | 'farmers';
+type RoleDTab = 'd1' | 'd2' | 'd3' | 'farmers';
 type ExtendedZone = NoFlyZone & { areaSqM?: number };
 
 interface ExportPreview {
@@ -66,13 +65,6 @@ export function RoleDView() {
   const [exportTo, setExportTo] = useState('');
   const [exportPreview, setExportPreview] = useState<ExportPreview | null>(null);
 
-  // NFZ edit modal state
-  const [editingZone, setEditingZone] = useState<ExtendedZone | null>(null);
-  const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
-  const [zoneName, setZoneName] = useState('');
-  const [zoneRadius, setZoneRadius] = useState('160');
-  const [zoneError, setZoneError] = useState('');
-
   const miniCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastMirrorAtRef = useRef(0);
   const noticeTimerRef = useRef<number | null>(null);
@@ -99,7 +91,6 @@ export function RoleDView() {
       d2: `/api/d/d2-workbench?filter=${encodeURIComponent(overrideD2Filter)}`,
       d3: '/api/d/d3-reconcile',
       farmers: '/api/admin/farmers',
-      zones: '',
     }[targetTab];
     if (!url) return true;
     try {
@@ -123,7 +114,7 @@ export function RoleDView() {
 
   async function loadDashboardData(targetTab: RoleDTab = tab) {
     const requests = [loadTabData('d1'), loadTabData('farmers')];
-    if (targetTab !== 'd1' && targetTab !== 'farmers' && targetTab !== 'zones') {
+    if (targetTab !== 'd1' && targetTab !== 'farmers') {
       requests.push(loadTabData(targetTab));
     }
     const ok = (await Promise.all(requests)).every(Boolean);
@@ -210,44 +201,6 @@ export function RoleDView() {
       showNotice(`结算失败：${error instanceof Error ? error.message : '未知错误'}`);
     } finally {
       setSettling(false);
-    }
-  }
-
-  function openZoneModal(z: ExtendedZone) {
-    setEditingZone(z);
-    setZoneName(z.name);
-    setZoneRadius(String(Number(z.radiusM || 160)));
-    setZoneError('');
-  }
-
-  async function handleSaveZone() {
-    if (!editingZone) return;
-    const isPoly = editingZone.shape === 'polygon';
-    const trimmed = zoneName.trim();
-    const radiusM = Number(zoneRadius);
-    if (!trimmed) {
-      setZoneError('请输入管控区域名称');
-      return;
-    }
-    if (!isPoly && (!Number.isFinite(radiusM) || radiusM < 60 || radiusM > 600)) {
-      setZoneError('半径需在 60 到 600 米之间');
-      return;
-    }
-    try {
-      const res = await fetch('/api/zones/update', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isPoly ? { id: editingZone.id, name: trimmed } : { id: editingZone.id, name: trimmed, radiusM }),
-      });
-      const data = (await res.json()) as { error?: string; zone?: NoFlyZone };
-      if (!res.ok || data.error) throw new Error(data.error || '更新失败');
-      setEditingZone(null);
-      await refreshSnapshot();
-      showNotice(
-        `✓ 已更新管控空域 ${editingZone.id}：「${data.zone?.name || trimmed}」${isPoly ? '' : `（${data.zone?.radiusM || radiusM}m）`}`
-      );
-    } catch (err) {
-      setZoneError(err instanceof Error ? err.message : '保存失败');
     }
   }
 
@@ -388,18 +341,6 @@ export function RoleDView() {
             </button>
             <button
               type="button"
-              className={`dv-subtab ${tab === 'zones' ? 'on' : ''}`}
-              data-dtab="zones"
-              onClick={() => {
-                setTab('zones');
-                void refreshSnapshot();
-              }}
-            >
-              <span className="dv-subtab-num">04</span>
-              <span>空域管控 ({zones.filter((z) => z.active).length})</span>
-            </button>
-            <button
-              type="button"
               className={`dv-subtab ${tab === 'farmers' ? 'on' : ''}`}
               data-dtab="farmers"
               onClick={() => {
@@ -407,7 +348,7 @@ export function RoleDView() {
                 void loadDashboardData('farmers');
               }}
             >
-              <span className="dv-subtab-num">05</span>
+              <span className="dv-subtab-num">04</span>
               <span>实名审核{pendingFarmers ? ` (${pendingFarmers})` : ''}</span>
             </button>
           </div>
@@ -1591,312 +1532,6 @@ export function RoleDView() {
           </>
         )}
 
-        {tab === 'zones' &&
-          (() => {
-            const activeZones = zones.filter((z) => z.active);
-            const polyCount = zones.filter((z) => z.shape === 'polygon').length;
-            const circleCount = zones.length - polyCount;
-            const calcZoneAreaSqM = (z: ExtendedZone) => {
-              if (Number.isFinite(Number(z.areaSqM)) && Number(z.areaSqM) > 0) return Number(z.areaSqM);
-              if (z.shape !== 'polygon') {
-                const r = Number(z.radiusM || 150);
-                return Math.PI * r * r;
-              }
-              return 25000;
-            };
-            const totalAreaHa = zones.reduce((s, z) => s + calcZoneAreaSqM(z), 0) / 10000;
-            const detourCount = (snap?.drones || []).filter((d) => d.detourActive || d.nfzZoneId).length;
-            const activePct = zones.length ? Math.round((activeZones.length / zones.length) * 100) : 100;
-            const nfzClearPct = Math.max(25, Math.round(100 - Math.min(60, (totalAreaHa / 365.5) * 100 * 3)));
-            const avoidRatePct =
-              snap?.drones?.length
-                ? Math.round(
-                    ((snap.drones.length - snap.drones.filter((d) => Boolean(d.nfzZoneId)).length) / snap.drones.length) * 100
-                  )
-                : 100;
-
-            const nfzRadarItems = [
-              { label: '围栏生效', score: activePct },
-              { label: '空域畅通', score: nfzClearPct },
-              { label: '避障合规', score: avoidRatePct },
-              { label: '备降冗余', score: 96 },
-              { label: '实时感知', score: 99 },
-            ];
-
-            const zoneRankItems = zones.length
-              ? zones.map((z) => {
-                  const areaSqM = calcZoneAreaSqM(z);
-                  return {
-                    id: z.id,
-                    label: `${z.id} ${z.name}`,
-                    value: Math.max(1, Math.round(areaSqM / 100)),
-                    valueText:
-                      z.shape === 'polygon'
-                        ? `${(areaSqM / 10000).toFixed(2)}万㎡`
-                        : `R=${Number(z.radiusM || 150)}m`,
-                    active: selectedZoneId === z.id,
-                  };
-                })
-              : [
-                  { id: 'z-empty', label: '全空域畅通无禁飞区', value: 100, valueText: '365.5万㎡' },
-                ];
-
-            const zoneTicker = [
-              ...(snap?.alerts || [])
-                .filter((a) => /nfz|zone|off|route|conflict/i.test(`${a.code} ${a.title} ${a.detail || ''}`))
-                .slice(0, 4)
-                .map((a, idx) => ({
-                  id: `za-${idx}`,
-                  tag: '越界',
-                  tone: 'bad' as const,
-                  title: a.title,
-                  detail: a.detail || '已触发空域避障与告警联动',
-                })),
-              ...zones.map((z) => ({
-                id: `zt-${z.id}`,
-                tag: z.active ? '生效' : '待命',
-                tone: (z.active ? 'warn' : 'info') as 'ok' | 'info' | 'warn' | 'bad',
-                title: `${z.id} · ${z.name} (${z.shape === 'polygon' ? '多边形围栏' : `半径 ${z.radiusM || 150}m`})`,
-                detail: z.active ? '已同步至 C 岗五道闸与 B 岗自动绕飞引擎' : '围栏处于撤除待命状态，可一键恢复启用',
-              })),
-            ];
-
-            return (
-              <div className="dv-grid-3">
-                {/* LEFT COLUMN: 60fps Airspace Defense Radar + Zone Area Rank + Airspace Safety Rings */}
-                <div className="dv-col">
-                  <div className="dv-box" style={{ flex: '1.15 1 0' }}>
-                    <div className="dv-box-head">
-                      <h3 className="dv-box-title">空域防闯入五维激光雷达</h3>
-                      <span className="dv-box-meta">60fps 态势扫描</span>
-                    </div>
-                    <HoloScanRadar items={nfzRadarItems} />
-                  </div>
-
-                  <div className="dv-box" style={{ flex: '0.95 1 0' }}>
-                    <div className="dv-box-head">
-                      <h3 className="dv-box-title">禁飞区覆盖规模排行</h3>
-                      <span className="dv-box-meta">点击锁定地图目标</span>
-                    </div>
-                    <HoloRankBars
-                      items={zoneRankItems}
-                      onSelect={(id) => {
-                        if (id !== 'z-empty') setSelectedZoneId((cur) => (cur === id ? null : id));
-                      }}
-                    />
-                  </div>
-
-                  <div className="dv-box dv-box-compact">
-                    <div className="dv-box-head">
-                      <h3 className="dv-box-title">低空电子围栏运行监测环</h3>
-                      <span className="dv-box-hatch" />
-                    </div>
-                    <HoloRingGauges
-                      items={[
-                        { label: '围栏生效率', pct: activePct, color: '#f43f5e', color2: '#f59e0b' },
-                        { label: '空域畅通度', pct: nfzClearPct, color: '#00e5ff', color2: '#2563eb' },
-                        { label: '避障合规率', pct: avoidRatePct, color: '#10b981', color2: '#059669' },
-                        { label: '链路同步率', pct: 100, color: '#a855f7', color2: '#6366f1' },
-                      ]}
-                    />
-                  </div>
-                </div>
-
-                {/* CENTER COLUMN: 4 Flip Counters + 60fps Pengchengba NFZ Holographic Map + Draw CTA Strip */}
-                <div className="dv-col-center">
-                  <div className="dv-flip-grid">
-                    <DigitalFlipCounter
-                      label="生效管控空域"
-                      value={activeZones.length}
-                      unit="处"
-                      minDigits={2}
-                      tone={activeZones.length > 0 ? 'bad' : 'green'}
-                      sub={`在册共 ${zones.length} 处电子围栏`}
-                    />
-                    <DigitalFlipCounter
-                      label="管控覆盖面积"
-                      value={totalAreaHa}
-                      decimals={1}
-                      unit="万㎡"
-                      minDigits={2}
-                      tone="amber"
-                      sub={`多边形 ${polyCount} · 圆形 ${circleCount}`}
-                    />
-                    <DigitalFlipCounter
-                      label="在飞受控架次"
-                      value={snap?.moving ?? 0}
-                      unit="架次"
-                      minDigits={2}
-                      tone="cyan"
-                      sub={`自动绕飞避障 ${detourCount} 架次`}
-                    />
-                    <DigitalFlipCounter
-                      label="全网起降节点"
-                      value={Math.max(10, mapHubs.length)}
-                      unit="座"
-                      minDigits={2}
-                      tone="violet"
-                      sub="含 P10 王家山备降站"
-                    />
-                  </div>
-
-                  <div className="dv-box dv-stage-box">
-                    <PengchengbaHoloMapCanvas
-                      hubs={mapHubs}
-                      flights={mapFlights}
-                      zones={zones}
-                      activeDronesCount={snap?.moving ?? 0}
-                      ordersToday={d1?.level1?.ordersToday ?? 0}
-                      title="彭城坝电子围栏态势"
-                      subtitle="NFZ 投影"
-                      showInactiveZones
-                      selectedZoneId={selectedZoneId}
-                      rightPills={[
-                        { text: `生效禁飞 ${activeZones.length} 处`, tone: activeZones.length > 0 ? 'bad' : 'ok' },
-                        { text: `绕飞避障 ${detourCount} 架`, tone: 'cyan' },
-                      ]}
-                      footLeft="红脉：生效禁飞 · 蓝虚：待命区"
-                      footRight="实时联动 C 岗五道闸与 B 岗绕飞"
-                    />
-                  </div>
-
-                  <div className="dv-box dv-status-strip">
-                    <div className="dv-status-msg">
-                      <span className={`badge ${activeZones.length ? 'warn' : 'ok'}`}>
-                        {activeZones.length ? `${activeZones.length} 处禁飞生效` : '全域畅飞'}
-                      </span>
-                      <span>
-                        点击「+ 地图手绘禁飞区」可在三维实景上框选任意多边形，实时下发至 C 岗与 B 岗绕飞引擎
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="dv-glow-btn warn"
-                      id="d-zone-add"
-                      onClick={() => window.dispatchEvent(new CustomEvent('twin:nfz-place', { detail: { on: true, returnRole: 'D' } }))}
-                    >
-                      + 地图手绘禁飞区
-                    </button>
-                  </div>
-                </div>
-
-                {/* RIGHT COLUMN: Holographic Zone Control Cards + Airspace Live Ticker */}
-                <div className="dv-col">
-                  <div className="dv-box" style={{ flex: '1.6 1 0' }}>
-                    <div className="dv-box-head">
-                      <h3 className="dv-box-title">
-                        管控空域控制矩阵 ({activeZones.length}/{zones.length})
-                      </h3>
-                      <span className="dv-box-meta">MySQL 持久化</span>
-                    </div>
-                    <div className="dv-scroll-list">
-                      {zones.length ? (
-                        zones.map((z) => {
-                          const areaHa = (calcZoneAreaSqM(z) / 10000).toFixed(2);
-                          const isSelected = selectedZoneId === z.id;
-                          return (
-                            <div
-                              key={z.id}
-                              className={`dv-zone-card${isSelected ? ' selected' : ''}${z.active ? ' active-nfz' : ''}`}
-                              onClick={() => setSelectedZoneId((cur) => (cur === z.id ? null : z.id))}
-                            >
-                              <div className="dv-zone-card-top">
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                                  <span className={`dv-pulse-orb ${z.active ? 'bad' : 'cyan'}`} />
-                                  <b style={{ color: '#7ef9ff', fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 11.5 }}>
-                                    {z.id}
-                                  </b>
-                                  <span style={{ color: '#e6f8ff', fontWeight: 600, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                    {z.name}
-                                  </span>
-                                </div>
-                                <span className={`badge ${z.active ? 'bad' : 'info'}`}>{z.active ? '禁飞生效' : '未启用'}</span>
-                              </div>
-                              <div className="dv-zone-card-meta">
-                                <span>
-                                  {z.shape === 'polygon' && Array.isArray(z.polygon)
-                                    ? `多边形 · ${z.polygon.length} 顶点 · 约 ${areaHa} 万㎡`
-                                    : `圆形围栏 · 半径 ${z.radiusM || 150}m · 约 ${areaHa} 万㎡`}
-                                </span>
-                                <div style={{ display: 'flex', gap: 5, flexShrink: 0 }} onClick={(ev) => ev.stopPropagation()}>
-                                  <button
-                                    type="button"
-                                    className="cmd tiny"
-                                    onClick={async () => {
-                                      await fetch('/api/zones/toggle', {
-                                        method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ id: z.id }),
-                                      });
-                                      await refreshSnapshot();
-                                    }}
-                                  >
-                                    {z.active ? '撤除' : '启用'}
-                                  </button>
-                                  <button type="button" className="cmd tiny" onClick={() => openZoneModal(z)}>
-                                    改名
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="cmd tiny warn"
-                                    onClick={async () => {
-                                      const ok = await showConfirm(`确认删除管控空域「${z.name}」(${z.id})？`, {
-                                        title: '删除管控空域',
-                                        detail: '删除后该空域限制将立即从三维地图和 MySQL zone 表移除，航线将重新规划。',
-                                        tone: 'bad',
-                                        confirmText: '确认删除',
-                                      });
-                                      if (!ok) return;
-                                      try {
-                                        const res = await fetch('/api/zones/remove', {
-                                          method: 'POST',
-                                          headers: { 'Content-Type': 'application/json' },
-                                          body: JSON.stringify({ id: z.id }),
-                                        });
-                                        const data = (await res.json()) as { error?: string };
-                                        if (!res.ok || data.error) throw new Error(data.error || '删除失败');
-                                        if (selectedZoneId === z.id) setSelectedZoneId(null);
-                                        await refreshSnapshot();
-                                        showNotice(`✓ 已删除管控空域「${z.name}」(${z.id})`);
-                                      } catch (err) {
-                                        await showAlert(err instanceof Error ? err.message : '删除失败', {
-                                          title: '删除空域失败',
-                                          tone: 'bad',
-                                        });
-                                      }
-                                    }}
-                                  >
-                                    删除
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })
-                      ) : (
-                        <div className="dv-ticker-empty" style={{ height: 120 }}>
-                          <span className="dv-pulse-orb ok" />
-                          <span>当前暂无管控空域，点击左下角「+ 地图手绘禁飞区」新增</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="dv-box" style={{ flex: '0.9 1 0' }}>
-                    <div className="dv-box-head">
-                      <h3 className="dv-box-title">空域越界与围栏动态飞报</h3>
-                      <span className="dv-box-hatch" />
-                    </div>
-                    <HoloLiveTicker
-                      items={zoneTicker}
-                      emptyText="全空域电子围栏畅通，暂无禁飞区越界告警"
-                    />
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
-
         {tab === 'farmers' &&
           (() => {
             const farmerList = farmers?.farmers || [];
@@ -2116,76 +1751,6 @@ export function RoleDView() {
           </span>
         </div>
       </div>
-
-      {editingZone && (
-        <div
-          className="wb-modal open"
-          id="zone-edit-modal"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setEditingZone(null);
-          }}
-        >
-          <div className="wb-box">
-            <div className="wb-head">
-              <div>
-                <h3 style={{ margin: 0, color: '#fff', fontSize: 16 }}>编辑管控空域 · {editingZone.id}</h3>
-                <div className="muted small" style={{ marginTop: 3 }}>
-                  修改区域名称{editingZone.shape === 'polygon' ? '' : '或管控半径'}后实时同步至 3D 地图、C 岗五道闸与 audit_log
-                </div>
-              </div>
-              <button type="button" className="cmd tiny warn" onClick={() => setEditingZone(null)}>
-                关闭 ✕
-              </button>
-            </div>
-            <div
-              className="a-form-grid"
-              style={{ gridTemplateColumns: editingZone.shape === 'polygon' ? '1fr' : '2fr 1fr' }}
-            >
-              <label>
-                管控区域名称 *
-                <input
-                  id="dz-name"
-                  maxLength={48}
-                  placeholder="例如：五谷台施工临时禁飞区"
-                  value={zoneName}
-                  onChange={(e) => setZoneName(e.target.value)}
-                />
-              </label>
-              {editingZone.shape !== 'polygon' && (
-                <label>
-                  管控半径 (60–600m)
-                  <input
-                    id="dz-radius"
-                    type="number"
-                    min={60}
-                    max={600}
-                    step={10}
-                    value={zoneRadius}
-                    onChange={(e) => setZoneRadius(e.target.value)}
-                  />
-                </label>
-              )}
-            </div>
-            {editingZone.shape === 'polygon' && (
-              <div className="muted small" style={{ marginBottom: 10 }}>
-                形状：任意多边形 · {editingZone.polygon?.length || 0} 个顶点 · 约{' '}
-                {((editingZone.areaSqM || 0) / 10000).toFixed(2)} 万㎡
-              </div>
-            )}
-            <div id="dz-err" style={{ color: '#ff8a96', fontSize: 12, minHeight: 18, marginBottom: 8 }}>
-              {zoneError}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="ctrl small" onClick={() => setEditingZone(null)}>
-                取消
-              </button>
-              <button type="button" className="ctrl small go" id="dz-save" onClick={() => void handleSaveZone()}>
-                保存修改
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </>,
     boardEl
   );

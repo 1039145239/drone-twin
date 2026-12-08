@@ -72,9 +72,16 @@ export function openOrderSheet(svc, preset = null) {
       return;
     }
     state.form.serviceType = svc || 'lift';
-    if (preset) Object.assign(state.form, preset);
-    if (state.form.serviceType === 'lift' && state.form.fromPort === state.form.toPort) {
-      state.form.toPort = state.home?.vertiports?.find((p) => p.id !== state.form.fromPort)?.id || 'P05';
+    if (preset) {
+      Object.assign(state.form, preset);
+    } else if (state.form.serviceType === 'lift') {
+      state.form.plotName = '';
+    }
+    if (state.form.serviceType === 'lift') {
+      state.form.plotName = '';
+      if (state.form.fromPort === state.form.toPort) {
+        state.form.toPort = state.home?.vertiports?.find((p) => p.id !== state.form.fromPort)?.id || 'P05';
+      }
     }
     syncCreditCapability();
     syncFormUI();
@@ -487,10 +494,13 @@ export function bindOrderEvents() {
     btn.disabled = true;
     btn.textContent = '发布中...';
     try {
+      const isLift = state.form.serviceType === 'lift';
+      const toPortObj = (state.home?.vertiports || []).find((p) => p.id === state.form.toPort);
       const payload = {
         ...state.form,
         remark: $('#inpRemark').value.trim(),
-        fromPort: state.form.serviceType === 'lift' ? state.form.fromPort : 'P04',
+        fromPort: isLift ? state.form.fromPort : 'P04',
+        plotName: isLift ? (toPortObj?.name || '') : state.form.plotName,
       };
       const res = await api('/api/miniapp/order', {
         method: 'POST',

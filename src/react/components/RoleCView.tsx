@@ -498,10 +498,12 @@ export function RoleCView() {
     const st = mem.status || o.status;
     return st === 'pending' || st === 'awaiting_b';
   }).length;
-  const urgentAlertCount = conflicts.length + aborted.length + (isMelt ? 1 : 0);
+  const activeFaultIncidents = (snap?.faultIncidents || []).filter((inc) => inc.step !== 'resolved');
+  const urgentAlertCount = conflicts.length + aborted.length + activeFaultIncidents.length + (isMelt ? 1 : 0);
 
   const urgentParts: string[] = [];
   if (isMelt) urgentParts.push('气象熔断生效');
+  if (activeFaultIncidents.length) urgentParts.push(`电池故障补派 ${activeFaultIncidents.length}`);
   if (conflicts.length) urgentParts.push(`空域冲突 ${conflicts.length}`);
   if (aborted.length) urgentParts.push(`低电弃单 ${aborted.length}`);
 
@@ -784,20 +786,27 @@ export function RoleCView() {
                 const phone = String(ex.farmerPhone || '180****6521');
                 const cargo = String(ex.cargoName || ex.material || ex.crop || svc);
                 const scaleTxt = ex.acreage ? `${ex.acreage}亩` : `${o.weight_kg}kg`;
-                const plotTxt = String(ex.plotName || mem.toName || o.toName || o.to_port);
+                const isLiftOrder = !ex.serviceType || ex.serviceType === 'lift';
+                const plotTxt = isLiftOrder
+                  ? String(mem.toName || o.toName || o.to_port)
+                  : String(ex.plotName || mem.toName || o.toName || o.to_port);
                 const fromTxt = String(mem.fromName || o.fromName || o.from_port);
+                const needsSplitConfirm = Boolean(mem.needsSplitConfirm ?? o.needsSplitConfirm);
+                const suggestedBatches = Number(mem.suggestedBatches ?? o.suggestedBatches ?? 2);
                 const chainTxt =
                   mem.taskChainStage ||
                   o.taskChainStage ||
                   (st === 'delivered'
                     ? '已回单'
-                    : st === 'in_flight'
-                      ? '作业中'
-                      : st === 'awaiting_b'
-                        ? '已派单（待B确认）'
-                        : st === 'assigned'
-                          ? '已派单'
-                          : '待撮合');
+                    : st === 'fault_pending'
+                      ? '异常待处置'
+                      : st === 'in_flight'
+                        ? '作业中'
+                        : st === 'awaiting_b'
+                          ? '已派单（待B确认）'
+                          : st === 'assigned'
+                            ? '已派单'
+                            : '待撮合');
                 const isUnconfirmed = st === 'pending' && (mem.confirmStatus ?? o.confirmStatus) === 'unconfirmed';
                 const matchFailure = st === 'pending' && !isUnconfirmed && chainTxt.startsWith(MATCH_FAILED_PREFIX)
                   ? chainTxt.slice(MATCH_FAILED_PREFIX.length)
@@ -866,7 +875,41 @@ export function RoleCView() {
                       </div>
                     )}
 
-                    {st === 'pending' && (canCancel || manualMatching || canRelease) && (
+                    {st === 'pending' && needsSplitConfirm && (
+                      <div className="c-order-actions">
+                        <button
+                          type="button"
+                          className="cmd tiny warn"
+                          disabled={dispatchControlsBusy}
+                          onClick={async (ev) => {
+                            ev.stopPropagation();
+                            try {
+                              const r = await fetch('/api/orders/confirm-split', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ orderId: o.id }),
+                              });
+                              const j = (await r.json()) as { error?: string; sorties?: number };
+                              if (!r.ok || j.error) throw new Error(j.error || '拆单失败');
+                              setDrillNotice({
+                                text: `已确认将超载订单 ${o.id} 拆分为 ${j.sorties || suggestedBatches} 批次，交由多机有序执行。`,
+                                targetTab: 'dispatch',
+                              });
+                              await refreshOrdersAndSnap();
+                            } catch (err) {
+                              await showAlert(err instanceof Error ? err.message : '拆单确认失败', {
+                                title: '超载拆单失败',
+                                tone: 'bad',
+                              });
+                            }
+                          }}
+                        >
+                          ✓ 确认拆合为 {suggestedBatches} 批次多机执行
+                        </button>
+                      </div>
+                    )}
+
+                    {st === 'pending' && !needsSplitConfirm && (canCancel || manualMatching || canRelease) && (
                       <div className="c-order-actions">
                         {isUnconfirmed ? (
                           <button
@@ -1007,6 +1050,60 @@ export function RoleCView() {
                 </div>
               )}
 
+              {(snap?.faultIncidents || []).filter((inc) => inc.step !== 'resolved').length > 0 && (
+                <div className="c-alert-block">
+                  <div className="c-section-head">
+                    <h3 className="panel-title" style={{ margin: 0, color: '#ff9aa6' }}>
+                      🔋 故障补派处置协同 · {(snap?.faultIncidents || []).filter((inc) => inc.step !== 'resolved').length}
+                    </h3>
+                  </div>
+                  {(snap?.faultIncidents || [])
+                    .filter((inc) => inc.step !== 'resolved')
+                    .map((inc) => {
+                      const stepTxt: Record<string, string> = {
+                        alerted: '① 电池温压报警 · 待 C 岗冻结并通知 B 岗',
+                        c_frozen: '②③ 已冻结该机 · 等待 B 岗核对并就近返航',
+                        b_returning: `④ B 岗正执行返航 → ${inc.nearestPortName}`,
+                        b_landed: '④ 已就近落地 · 等待 B 岗断电冷却',
+                        b_cooled: '④ 已断电冷却 · 等待 B 岗导出飞行日志',
+                        b_logged: '⑤ 已导出日志 · 等待 B 岗确认检修冻结并退单',
+                      };
+                      return (
+                        <div key={inc.id} className="alert-card critical" style={{ marginBottom: 6 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                            <b>
+                              {inc.droneId} ({inc.model}) · 订单 {inc.orderId || '—'}
+                            </b>
+                            <span className="badge bad">
+                              {inc.batteryTempC}°C / Δ{inc.cellDeltaV}V
+                            </span>
+                          </div>
+                          <span style={{ display: 'block', margin: '4px 0 6px' }}>
+                            {stepTxt[inc.step] || inc.step} · 就近降点：{inc.nearestPortName} ({inc.nearestDistM}m)
+                          </span>
+                          {inc.step === 'alerted' && (
+                            <button
+                              type="button"
+                              className="ctrl small danger"
+                              style={{ width: '100%' }}
+                              onClick={async () => {
+                                await fetch('/api/fault/c-action', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ incidentId: inc.id }),
+                                }).catch(() => {});
+                                await refreshOrdersAndSnap();
+                              }}
+                            >
+                              ⚡ 标记异常待处置 · 冻结 {inc.droneId} · 通知 B 岗就近返航
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+
               {conflicts.length > 0 && (
                 <div className="c-alert-block">
                   <div className="c-section-head">
@@ -1018,20 +1115,37 @@ export function RoleCView() {
                       <span className="m-meta">
                         ↔ {c.b} · 水平 {c.dist}m · 高差 {c.dv}m
                       </span>
-                      <button
-                        type="button"
-                        className="cmd tiny warn"
-                        onClick={async () => {
-                          await fetch('/api/conflict/resolve', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ a: c.a, b: c.b, action: 'descend' }),
-                          }).catch(() => {});
-                          await refreshOrdersAndSnap();
-                        }}
-                      >
-                        降高分离
-                      </button>
+                      <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="cmd tiny"
+                          onClick={async () => {
+                            await fetch('/api/conflict/push-b', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ a: c.a, b: c.b }),
+                            }).catch(() => {});
+                            setDrillNotice({ text: `已将 ${c.a} ↔ ${c.b} 空域冲突异常推送至 B 岗处置。`, targetTab: 'alerts' });
+                            await refreshOrdersAndSnap();
+                          }}
+                        >
+                          推送 B 岗
+                        </button>
+                        <button
+                          type="button"
+                          className="cmd tiny warn"
+                          onClick={async () => {
+                            await fetch('/api/conflict/resolve', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ a: c.a, b: c.b, action: 'descend' }),
+                            }).catch(() => {});
+                            await refreshOrdersAndSnap();
+                          }}
+                        >
+                          降高分离
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1092,8 +1206,8 @@ export function RoleCView() {
             <div className="c-tab-body">
               <div className="c-drill-card">
                 <div className="c-drill-head">
-                  <b>订单与合运演练</b>
-                  <span>演示撮合亮灯与超载拆单</span>
+                  <b>订单演练</b>
+                  <span>超载订单由 C 岗手动确认拆合多批次执行</span>
                 </div>
                 <div className="c-drill-grid">
                   <button
@@ -1105,26 +1219,7 @@ export function RoleCView() {
                     <span className="c-drill-ico"><DrillIcon kind="order" /></span>
                     <span className="c-drill-copy">
                       <b>{creatingDemoOrder ? '生成中…' : '生成模拟订单'}</b>
-                      <small>入池后可演示五约束撮合</small>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="c-drill-btn"
-                    onClick={async () => {
-                      await fetch('/api/orders/split-demo', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ totalKg: 80 }),
-                      }).catch(() => {});
-                      setDrillNotice({ text: '已创建 80kg 双机拆单合运任务。', targetTab: 'dispatch' });
-                      await refreshOrdersAndSnap();
-                    }}
-                  >
-                    <span className="c-drill-ico"><DrillIcon kind="split" /></span>
-                    <span className="c-drill-copy">
-                      <b>80kg 拆单合运</b>
-                      <small>超载自动拆分为多架次协同</small>
+                      <small>入池后可演示五约束撮合与超载手动拆合</small>
                     </span>
                   </button>
                 </div>
@@ -1132,53 +1227,35 @@ export function RoleCView() {
 
               <div className="c-drill-card">
                 <div className="c-drill-head">
-                  <b>故障与空域异常注入</b>
-                  <span>验证 3 秒补派与冲突处置</span>
+                  <b>故障补派协同演练</b>
+                  <span>电池温压告警 → C 岗冻结通知 → B 岗返航检修 → 重新补派</span>
                 </div>
                 <div className="c-drill-grid">
                   <button
                     type="button"
                     className="c-drill-btn warn"
                     onClick={async () => {
-                      await fetch('/api/demo/fault', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
-                      setDrillNotice({ text: '已注入机体故障，系统将触发 3s 自动补派。', targetTab: 'alerts' });
+                      const res = await fetch('/api/demo/fault', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: '{}',
+                      });
+                      const j = (await res.json().catch(() => ({}))) as { error?: string; faultDrone?: string };
+                      if (!res.ok || j.error) {
+                        setDrillNotice({ text: j.error || '当前无可用机体触发故障补派', targetTab: 'alerts' });
+                      } else {
+                        setDrillNotice({
+                          text: `已触发 ${j.faultDrone || '在飞无人机'} 离港电池温压异常报警，请前往「实时告警」手动冻结并通知 B 岗返航。`,
+                          targetTab: 'alerts',
+                        });
+                      }
                       await refreshOrdersAndSnap();
                     }}
                   >
                     <span className="c-drill-ico"><DrillIcon kind="fault" /></span>
                     <span className="c-drill-copy">
-                      <b>故障 3s 补派</b>
-                      <small>模拟迫降并自动切换备机接力</small>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="c-drill-btn warn"
-                    onClick={async () => {
-                      await fetch('/api/demo/conflict', { method: 'POST' }).catch(() => {});
-                      setDrillNotice({ text: '已注入双机接近冲突，可在「实时告警」降高分离。', targetTab: 'alerts' });
-                      await refreshOrdersAndSnap();
-                    }}
-                  >
-                    <span className="c-drill-ico"><DrillIcon kind="conflict" /></span>
-                    <span className="c-drill-copy">
-                      <b>注入空域冲突</b>
-                      <small>触发防撞预警与高度分层处置</small>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="c-drill-btn warn"
-                    onClick={async () => {
-                      await fetch('/api/demo/abort', { method: 'POST' }).catch(() => {});
-                      setDrillNotice({ text: '已注入低电弃单，可在「实时告警」一键改派。', targetTab: 'alerts' });
-                      await refreshOrdersAndSnap();
-                    }}
-                  >
-                    <span className="c-drill-ico"><DrillIcon kind="abort" /></span>
-                    <span className="c-drill-copy">
-                      <b>注入低电弃单</b>
-                      <small>模拟低电返航并进入待改派队列</small>
+                      <b>故障补派</b>
+                      <small>离港电池温压报警 · C/B 协同返航检修补派</small>
                     </span>
                   </button>
                 </div>

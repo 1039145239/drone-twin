@@ -111,7 +111,9 @@ const postSchemas = {
   '/api/orders/cancel': z.object(orderId),
   '/api/orders/redispatch': z.object(orderId),
   '/api/orders/split-demo': z.object({ from_port: optionalText, to_port: optionalText, totalKg: optionalNumber }),
+  '/api/orders/confirm-split': z.object(orderId),
   '/api/conflict/resolve': z.object({ a: id, b: id, action: z.enum(['descend', 'avoid', 'hold']).optional() }),
+  '/api/conflict/push-b': z.object({ a: id, b: id }),
   '/api/demo/abort': empty,
   '/api/demo/conflict': empty,
   '/api/drone/manual': z.object({
@@ -122,7 +124,7 @@ const postSchemas = {
   '/api/sim/speed': z.object({ scale: number.pipe(z.union([z.literal(1), z.literal(2), z.literal(3)])) }),
   '/api/drone/cmd': z.object({
     ...droneId,
-    cmd: z.enum(['return', 'land', 'pause', 'resume', 'estop', 'reset', 'reroute']),
+    cmd: z.enum(['return', 'land', 'pause', 'resume', 'estop', 'reset', 'reroute', 'takeoff', 'standby_here']),
     source: optionalText,
     toPort: optionalText,
   }),
@@ -132,11 +134,17 @@ const postSchemas = {
     lowBatteryThresholdPct: number.pipe(z.union([z.literal(20), z.literal(30), z.literal(40)])).optional(),
     returnHomeAfterDelivery: z.boolean().optional(),
     cruiseSpeedMode: z.enum(['eco', 'standard', 'fast']).optional(),
+    manualTakeoffGate: z.boolean().optional(),
   }),
   '/api/b/fleet-cmd': z.object({
     action: z.enum(['pause_all', 'resume_all', 'return_all', 'charge_low', 'reset_faults']),
   }),
   '/api/demo/fault': z.object({ droneId: text.nullish() }),
+  '/api/fault/c-action': z.object({ incidentId: id }),
+  '/api/fault/b-action': z.object({
+    incidentId: id,
+    action: z.enum(['rtb', 'cool', 'export_log', 'confirm_maintenance']),
+  }),
   '/api/weather/meltdown': z.object({ active: z.boolean().optional(), reason: optionalText }),
   '/api/a/drone/create': z.object({ ...profile, pilotName: id, pilotPhone: id }),
   '/api/pilot/register': z.object(profile),

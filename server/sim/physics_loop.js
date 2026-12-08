@@ -95,13 +95,36 @@ function shouldAutoReturnForBattery(d) {
 function transitionAfterDelivery(d, destPort) {
   d.payloadLoaded = false;
   d.hatchLocked = true;
+  if (state.fleetPolicy?.manualTakeoffGate && !state.weatherMeltdown.active && destPort) {
+    d.parkPort = destPort;
+    d.landedAway = false;
+    d.from = null;
+    d.to = null;
+    d.toId = destPort.id;
+    d.stage = 'unloaded_wait';
+    d._awaitReturnAfterLanding = true;
+    d.landingAlt0 = Math.max(0.5, d.alt);
+    d.landingDur = d.alt > 2 ? Math.max(6.8, d.alt * 0.38) : 0.6;
+    d.timer = d.landingDur;
+    d.phase = 'landing';
+    pushAlert(
+      'info',
+      'AWAITING_RETURN_CMD',
+      `${d.id} 已送达卸货 · 待 B 岗下达返航指令`,
+      `已降落于「${destPort.name}」完成卸货，请 B 岗确认现场安全后下达返航或就地待命指令`,
+      d.id,
+      d.orderId || null,
+      false
+    );
+    return;
+  }
   if (shouldAutoReturnForBattery(d) || state.weatherMeltdown.active || !destPort) {
     const back = d.home;
     d.parkPort = back;
     d.landedAway = false;
     d.toId = back.id;
     setupLeg(d, { lon: d.lon, lat: d.lat }, back, 22);
-    d.speedCur = 2.5;
+    d.speedCur = 2.0;
     d.phase = 'returning';
     d.stage = 'returning';
     return;
@@ -113,7 +136,7 @@ function transitionAfterDelivery(d, destPort) {
   d.toId = destPort.id;
   d.stage = null;
   d.landingAlt0 = Math.max(0.5, d.alt);
-  d.landingDur = d.alt > 2 ? 3.0 : 0.35;
+  d.landingDur = d.alt > 2 ? Math.max(6.8, d.alt * 0.38) : 0.5;
   d.timer = d.landingDur;
   d.phase = 'landing';
 }
@@ -296,17 +319,24 @@ function step(d, dt) {
     }
     case 'idle':
     case 'awaiting_b':
+    case 'awaiting_takeoff':
+    case 'awaiting_return':
     case 'fault':
-      if (d.phase === 'idle' || d.phase === 'awaiting_b') {
+      if (
+        d.phase === 'idle' ||
+        d.phase === 'awaiting_b' ||
+        d.phase === 'awaiting_takeoff' ||
+        d.phase === 'awaiting_return'
+      ) {
         const anchor = d.parkPort || d.home;
-        if (anchor) {
+        if (anchor && d.alt <= 1) {
           d.lon = anchor.lon;
           d.lat = anchor.lat;
         }
         d.alt = 0;
       }
       if (d.phase === 'fault') {
-        d.alt = Math.max(0, d.alt - 25 * scaled);
+        d.alt = Math.max(0, d.alt - 12 * scaled);
       }
       d.speedCur = 0;
       d.simSpeedCur = 0;
@@ -330,10 +360,25 @@ function step(d, dt) {
         d.vz = 0;
       }
       if (d.timer <= 0) {
+        if (state.fleetPolicy?.manualTakeoffGate && !state.weatherMeltdown.active) {
+          d.phase = 'awaiting_takeoff';
+          d.stage = d.stage || 'loading_cargo';
+          d.alt = d.alt > 2 ? d.alt : 0;
+          pushAlert(
+            'info',
+            'AWAITING_TAKEOFF_CMD',
+            `${d.id} 装货就绪 · 待 B 岗下达起飞指令`,
+            `订单 ${d.orderId || '当前任务'} 已就位，请 B 岗核验装货并点击「下达起飞指令」`,
+            d.id,
+            d.orderId || null,
+            false
+          );
+          break;
+        }
         d.phase = 'takeoff';
         d.takeoffAlt0 = d.alt || 0;
         d.takeoffAlt1 = 30;
-        d.takeoffDur = d.stage === 'to_dest' && d.takeoffAlt0 > 4 ? 2.6 : 4.5;
+        d.takeoffDur = d.stage === 'to_dest' && d.takeoffAlt0 > 4 ? 3.2 : 5.2;
         d.timer = d.takeoffDur;
       }
       break;
@@ -403,15 +448,16 @@ function step(d, dt) {
       const legM = Math.max(1, d.legM || 1);
       const distDone = d.prog * legM;
       const distRem = Math.max(0, (1 - d.prog) * legM);
+      const isReturning = d.phase === 'returning';
       const accelDist = Math.min(legM * 0.25, 110);
-      const brakeDist = Math.min(legM * 0.28, 130);
+      const brakeDist = isReturning ? Math.min(legM * 0.36, 175) : Math.min(legM * 0.28, 130);
       if (d.midAirReroute && distDone >= accelDist) d.midAirReroute = false;
       const fAcc = d.midAirReroute
         ? 1
         : distDone < accelDist
           ? 0.24 + 0.76 * smoothstep01(distDone / Math.max(1, accelDist))
           : 1;
-      const fBrk = distRem < brakeDist ? 0.16 + 0.84 * smoothstep01(distRem / Math.max(1, brakeDist)) : 1;
+      const fBrk = distRem < brakeDist ? (isReturning ? 0.12 : 0.16) + (isReturning ? 0.88 : 0.84) * smoothstep01(distRem / Math.max(1, brakeDist)) : 1;
       const ptPreview = legPoint(d, d.prog);
       const lookProgPreview = Math.min(1, d.prog + Math.min(0.035, 22 / legM));
       const lookPtPreview = legPoint(d, lookProgPreview);
@@ -422,7 +468,8 @@ function step(d, dt) {
         // 空中大角度改航时平滑减速压弯，避免猛刹后仰或横滑抖动
         fTurn = 0.42 + 0.58 * Math.max(0, Math.cos((errDeg * Math.PI) / 180));
       }
-      const cruiseMps = getFleetCruiseMps();
+      const baseCruiseMps = getFleetCruiseMps();
+      const cruiseMps = isReturning ? Math.max(4.5, baseCruiseMps * 0.62) : baseCruiseMps;
       const targetSimSpeed = cruiseMps * Math.min(fAcc, fBrk) * fTurn;
       const prevSimSpeed = d.simSpeedCur || 0;
       const speedRate = d.midAirReroute ? 3.2 : 6.5;
@@ -515,7 +562,7 @@ function step(d, dt) {
           d.phase = 'landing';
           d.stage = null;
           d.landingAlt0 = Math.max(4, d.alt);
-          d.landingDur = 4.2;
+          d.landingDur = Math.max(7.2, d.landingAlt0 * 0.38);
           d.timer = d.landingDur;
         }
       }
@@ -573,7 +620,33 @@ function step(d, dt) {
         d.toId = null;
         d.from = null;
         d.to = null;
-        if (d.landedAway) {
+        if (d._faultLandingIncidentId) {
+          const inc = state.faultIncidents.find((x) => x.id === d._faultLandingIncidentId);
+          delete d._faultLandingIncidentId;
+          d.phase = 'landed';
+          d.landedAway = true;
+          if (inc && inc.step === 'b_returning') {
+            inc.step = 'b_landed';
+            inc.landedAt = Date.now();
+            pushAlert(
+              'warn',
+              'FAULT_RTB_LANDED',
+              `${d.id} 已就近迫降落地 · 请 B 岗断电冷却并导出日志`,
+              `已安全降落于「${inc.nearestPortName}」，请依次执行断电冷却、导出飞行日志并确认检修冻结`,
+              d.id,
+              inc.orderId || null,
+              false
+            );
+          }
+        } else if (d._awaitReturnAfterLanding) {
+          delete d._awaitReturnAfterLanding;
+          d.phase = 'awaiting_return';
+          d.stage = 'unloaded_wait';
+          if (d.parkPort) {
+            d.lon = d.parkPort.lon;
+            d.lat = d.parkPort.lat;
+          }
+        } else if (d.landedAway) {
           d.phase = 'landed';
         } else if (d.parkPort && d.home && d.parkPort.id !== d.home.id) {
           if (shouldAutoReturnForBattery(d) || state.weatherMeltdown.active) {
@@ -804,11 +877,55 @@ function detectConflicts() {
     if (Date.now() - last > 30000) {
       conflictSeen.set(key, Date.now());
       logEvent('conflict', 3, c.a, { other: c.b, dist: c.dist });
+      // 自动同步空域冲突提醒至 B 岗告警横幅（防重复刷屏）
+      if (!state.bConflictNotices.some((n) => n.key === key && Date.now() - n.ts < 30000)) {
+        state.bConflictNotices.unshift({
+          id: 'CNF-' + String(Date.now()).slice(-6),
+          key,
+          a: c.a,
+          b: c.b,
+          dist: c.dist,
+          dv: c.dv,
+          pushedBy: '系统自动监测',
+          ts: Date.now(),
+        });
+        if (state.bConflictNotices.length > 8) state.bConflictNotices.pop();
+      }
     }
   }
 
   state.conflicts = list;
   return list;
+}
+
+function pushConflictToB(aId, bId) {
+  const a = state.drones.get(aId);
+  const b = state.drones.get(bId);
+  const dist = a && b ? Math.round(haversine(a.lat, a.lon, b.lat, b.lon)) : 35;
+  const dv = a && b ? Math.round(Math.abs((a.alt || 0) - (b.alt || 0))) : 10;
+  const key = [aId, bId].sort().join('|');
+  state.bConflictNotices = state.bConflictNotices.filter((n) => n.key !== key);
+  const notice = {
+    id: 'CNF-' + String(Date.now()).slice(-6),
+    key,
+    a: aId,
+    b: bId,
+    dist,
+    dv,
+    pushedBy: 'C岗调度员',
+    ts: Date.now(),
+  };
+  state.bConflictNotices.unshift(notice);
+  if (state.bConflictNotices.length > 8) state.bConflictNotices.pop();
+  pushAlert(
+    'critical',
+    'CONFLICT_PUSH_B',
+    `C 岗推送空域冲突告警：${aId} ↔ ${bId}`,
+    `水平间隔 ${dist}m · 高度差 ${dv}m，请 B 岗立即介入降高分离或接管避让`,
+    aId,
+    a?.orderId || b?.orderId || null
+  );
+  return { ok: true, notice };
 }
 
 // ---- 冲突处置：降高 / 侧向避让 / 悬停等待 ----
@@ -909,7 +1026,49 @@ async function droneCommand(droneId, cmd, opts = {}) {
     d.bankNorm = 0;
   };
 
+  if (cmd === 'takeoff') {
+    if (d.phase !== 'awaiting_takeoff' && d.phase !== 'loading') {
+      throw new AppError(`${d.id} 当前不处于装货待起飞状态`, 409);
+    }
+    d.phase = 'takeoff';
+    d.takeoffAlt0 = d.alt || 0;
+    d.takeoffAlt1 = 30;
+    d.takeoffDur = d.stage === 'to_dest' && d.takeoffAlt0 > 4 ? 3.2 : 5.2;
+    d.timer = d.takeoffDur;
+    d.paused = false;
+    logEvent('takeoff', 1, d.id, { cmd: 'b_manual_takeoff', orderId: d.orderId || null });
+    return { ok: true, phase: 'takeoff', note: `${d.id} 已收到起飞指令，正在平稳升空` };
+  }
+
+  if (cmd === 'standby_here') {
+    if (d.phase !== 'awaiting_return') {
+      throw new AppError(`${d.id} 当前不处于卸货待返航状态`, 409);
+    }
+    d.phase = 'idle';
+    d.stage = null;
+    d.dirty = true;
+    logEvent('landing', 1, d.id, { cmd: 'b_standby_here', port: d.parkPort?.id || null });
+    return { ok: true, phase: 'idle', note: `${d.id} 已切换为本站就地待命` };
+  }
+
   if (cmd === 'return') {
+    if (d.phase === 'awaiting_return') {
+      const back = d.home;
+      if (!back || (d.parkPort && d.parkPort.id === back.id)) {
+        d.phase = 'idle';
+        d.stage = null;
+        return { ok: true, phase: 'idle', note: `${d.id} 已在母巢，已转入待命` };
+      }
+      d.parkPort = back;
+      d.toId = back.id;
+      setupLeg(d, { lon: d.lon, lat: d.lat }, back, 22);
+      d.speedCur = 1.8;
+      d.phase = 'returning';
+      d.stage = 'returning';
+      d.landedAway = false;
+      logEvent('reroute', 1, d.id, { cmd: 'b_manual_return', to: back.id });
+      return { ok: true, phase: 'returning', note: `${d.id} 已收到返航指令，正慢速飞回 ${back.name}` };
+    }
     const atHome = !d.parkPort || !d.home || d.parkPort.id === d.home.id;
     if ((d.phase === 'idle' && atHome) || d.phase === 'charging') {
       return { ok: true, note: '已在机巢' };
@@ -1013,6 +1172,9 @@ async function droneCommand(droneId, cmd, opts = {}) {
     clearManualNfzState(d);
     d.paused = false;
     d.landedAway = false;
+    d.faultFrozen = false;
+    d.maintenanceFrozen = false;
+    d.faultIncidentId = null;
     d.speedCmd = 0;
     d.climbCmd = 0;
     d.alt = 0;
@@ -1099,64 +1261,213 @@ async function droneCommand(droneId, cmd, opts = {}) {
   throw new AppError('未知指令: ' + cmd, 400);
 }
 
-// ---- 运力爽约：注入单机故障 + 3 秒内自动启用预备机体补派 ----
+// ---- 故障补派 6 步协同闭环：触发电池温压报警 -> C 岗异常冻结通知 B -> B 岗就近返航/断电冷却/导出日志/检修冻结退单 -> C 岗重新五约束补派 ----
+function findNearestAnyPort(lat, lon) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const port of state.ports.values()) {
+    const dist = haversine(lat, lon, port.lat, port.lon);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = port;
+    }
+  }
+  return { port: best, distM: Math.round(bestDist) };
+}
+
 async function injectFault(droneId) {
   let d = droneId ? state.drones.get(droneId) : null;
   if (droneId && !d) throw Object.assign(new Error('设备不存在'), { statusCode: 404 });
   if (!d) {
-    d = [...state.drones.values()].find((x) => x.phase === 'enroute' || x.phase === 'loading' || x.phase === 'takeoff') ||
-        [...state.drones.values()][0];
+    d =
+      [...state.drones.values()].find(
+        (x) => !x.faultFrozen && !x.maintenanceFrozen && ['enroute', 'takeoff', 'loading', 'awaiting_takeoff'].includes(x.phase)
+      ) ||
+      [...state.drones.values()].find((x) => !x.faultFrozen && !x.maintenanceFrozen && x.phase === 'idle');
   }
-  if (!d) throw new AppError('无可用测试机体', 409);
-  if (d.phase === 'fault' || d._faulting) return { ok: true, faultDrone: d.id, alreadyFaulted: true };
-  const orphanedId = d.orderId;
-  const title = `机体 ${d.id} 突发故障离线`;
-  const detail = orphanedId ? `关联订单 ${orphanedId} 将在 3s 内自动从预备队列补派` : '已锁定为故障停运状态，等待维修复位';
-  d._faulting = true;
-  try {
-    await transaction(async (tx) => {
-      await tx("UPDATE drone SET status='fault', current_task_id=NULL WHERE id=?", [d.id]);
-      await tx('INSERT INTO event_log (ts,drone_id,task_id,kind,severity,payload) VALUES (?,?,?,?,?,?)', [
-        new Date(), d.id, d.taskId, 'drone_fault', 3, JSON.stringify({ title, detail, orderId: orphanedId }),
-      ]);
-    });
-  } finally {
-    delete d._faulting;
-  }
-  d.phase = 'fault';
-  d.manual = false;
-  d.manualHolder = null;
-  d.speedCmd = 0;
-  d.orderId = null;
-  d.taskId = null;
-  pushAlert('critical', 'DRONE_FAULT', title, detail, d.id, orphanedId, false);
+  if (!d) throw new AppError('当前无可用正常机体用于故障补派演练', 409);
 
-  if (orphanedId) {
-    const o = state.orders.find((x) => x.id === orphanedId);
-    if (o && ['assigned', 'in_flight', 'awaiting_b'].includes(o.status)) {
-      o.status = 'pending';
-      o.hold = true;
-      o.assignedDrone = null;
-      o.reason = '原机故障·自动补派中';
-      query(
-        "UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('assigned','in_flight')",
-        [orphanedId]
-      ).catch(reportStateWriteFailure);
-      const recovery = delay(2200).then(async () => {
-        try {
-          const r = await redispatch(orphanedId);
-          pushAlert('info', 'AUTO_RECOVER', `订单 ${orphanedId} 已在 2.2s 完成备选补派`, `由预备运力 ${r.drone} 自动接管航线继续执飞`, r.drone, orphanedId);
-          await invalidateReports();
-        } catch (e) {
-          o.reason = '补派挂起·待运力空闲撮合';
-          if (o.status === 'pending') await updatePendingControl(o, { hold: false }).catch(reportStateWriteFailure);
-          pushAlert('warn', 'AUTO_RECOVER_FAIL', `订单 ${orphanedId} 补派挂起`, e.message, null, orphanedId);
-        }
-      }).catch(reportStateWriteFailure).finally(() => pendingRecoveries.delete(recovery));
-      pendingRecoveries.add(recovery);
+  const existing = state.faultIncidents.find((x) => x.droneId === d.id && x.step !== 'resolved');
+  if (existing) return { ok: true, faultDrone: d.id, incident: existing, alreadyFaulted: true };
+
+  // 若选中机体尚未起飞，模拟刚离开起运点（离地 18m）并绑定/创建一笔在途任务以便完整演示 6 步闭环
+  let orderId = d.orderId;
+  if (!orderId) {
+    const pendingOrd = state.orders.find((o) => o.status === 'pending');
+    if (pendingOrd) {
+      pendingOrd.status = 'in_flight';
+      pendingOrd.assignedDrone = d.id;
+      pendingOrd.hold = true;
+      orderId = pendingOrd.id;
+      d.orderId = pendingOrd.id;
+      d.fromId = pendingOrd.from_port;
+      d.toId = pendingOrd.to_port;
     }
   }
-  return { ok: true, faultDrone: d.id, orphanedOrder: orphanedId || null };
+  if (d.alt < 12) {
+    d.alt = 18;
+    d.lat = Number(d.lat) + 0.00055;
+    d.lon = Number(d.lon) + 0.00045;
+  }
+  d.paused = true;
+  if (d.phase === 'idle' || d.phase === 'awaiting_takeoff') d.phase = 'enroute';
+  const { port: nearestPort, distM } = findNearestAnyPort(d.lat, d.lon);
+  const batteryTempC = Number((66.5 + Math.random() * 5.2).toFixed(1));
+  const cellDeltaV = Number((0.38 + Math.random() * 0.14).toFixed(2));
+  const incident = {
+    id: 'FLT-' + String(Date.now()).slice(-6),
+    droneId: d.id,
+    model: state.profiles.get(d.id)?.model || d.model,
+    orderId: orderId || null,
+    step: 'alerted', // alerted -> c_frozen -> b_returning -> b_landed -> b_cooled -> b_logged -> resolved
+    batteryTempC,
+    cellDeltaV,
+    batteryPct: Number(d.battery.toFixed(1)),
+    nearestPortId: nearestPort?.id || d.home?.id || 'P04',
+    nearestPortName: nearestPort?.name || d.home?.name || '彭城镇场镇',
+    nearestDistM: Number.isFinite(distM) ? distM : 120,
+    createdAt: Date.now(),
+    cooledAt: null,
+    loggedAt: null,
+    resolvedAt: null,
+  };
+  d.faultIncidentId = incident.id;
+  state.faultIncidents.unshift(incident);
+  if (state.faultIncidents.length > 10) state.faultIncidents.pop();
+
+  const title = `🔋 ${d.id} 离港电池温压异常报警`;
+  const detail = `电芯温度 ${batteryTempC}°C · 压差 ${cellDeltaV}V 超限！已悬停暂停航线，请 C 岗立即标记异常待处置并冻结该机、通知 B 岗就近返航`;
+  logEvent('drone_fault', 3, d.id, { title, detail, orderId, batteryTempC, cellDeltaV, incidentId: incident.id });
+  pushAlert('critical', 'BATTERY_TEMP_FAULT', title, detail, d.id, orderId, false);
+  return { ok: true, faultDrone: d.id, orphanedOrder: orderId || null, incident };
+}
+
+async function handleFaultCAction(incidentId) {
+  const inc = state.faultIncidents.find((x) => x.id === incidentId);
+  if (!inc) throw new AppError('未找到对应故障处置单', 404);
+  if (inc.step !== 'alerted') return { ok: true, incident: inc };
+  const d = state.drones.get(inc.droneId);
+  if (d) {
+    d.paused = true;
+    d.faultFrozen = true;
+  }
+  if (inc.orderId) {
+    const o = state.orders.find((x) => x.id === inc.orderId);
+    if (o) {
+      o.status = 'fault_pending';
+      o.hold = true;
+      o.reason = '电池温压异常 · 待 B 岗返航核查后补派';
+      await query("UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('assigned','in_flight')", [o.id]).catch(reportStateWriteFailure);
+    }
+  }
+  inc.step = 'c_frozen';
+  inc.cFrozenAt = Date.now();
+  pushAlert(
+    'critical',
+    'FAULT_NOTIFY_B',
+    `C 岗已冻结 ${inc.droneId} · 通知 B 岗就近返航`,
+    `订单 ${inc.orderId || '无关联单'} 已置为「异常待处置」，请 B 岗核对电池(${inc.batteryTempC}°C / 压差 ${inc.cellDeltaV}V)并执行就近降点「${inc.nearestPortName}」返航`,
+    inc.droneId,
+    inc.orderId || null
+  );
+  return { ok: true, incident: inc };
+}
+
+async function handleFaultBAction(incidentId, action) {
+  const inc = state.faultIncidents.find((x) => x.id === incidentId);
+  if (!inc) throw new AppError('未找到对应故障处置单', 404);
+  const d = state.drones.get(inc.droneId);
+  if (!d) throw new AppError('关联无人机不存在', 404);
+
+  if (action === 'rtb') {
+    const targetPort = state.ports.get(inc.nearestPortId) || d.home;
+    d.paused = false;
+    d.manual = false;
+    d.manualHolder = null;
+    d.parkPort = targetPort;
+    d.toId = targetPort.id;
+    d._faultLandingIncidentId = inc.id;
+    setupLeg(d, { lon: d.lon, lat: d.lat }, targetPort, 18, { allowStartInside: true, preserveAlt: true });
+    d.phase = 'returning';
+    d.stage = 'returning';
+    inc.step = 'b_returning';
+    inc.rtbStartedAt = Date.now();
+    pushAlert(
+      'warn',
+      'FAULT_B_RTB',
+      `B 岗已执行 ${inc.droneId} 就近返航`,
+      `正缓速返回「${targetPort.name}」，落地后请执行断电冷却与日志导出`,
+      inc.droneId,
+      inc.orderId || null
+    );
+    return { ok: true, incident: inc };
+  }
+
+  if (action === 'cool') {
+    inc.step = 'b_cooled';
+    inc.cooledAt = Date.now();
+    d.alt = 0;
+    d.phase = 'landed';
+    d.speedCur = 0;
+    logEvent('maint_cool', 2, d.id, { incidentId: inc.id, batteryTempC: inc.batteryTempC });
+    return { ok: true, incident: inc, note: '已完成断电冷却隔离' };
+  }
+
+  if (action === 'export_log') {
+    inc.step = 'b_logged';
+    inc.loggedAt = Date.now();
+    const lines = [
+      `=== 彭城坝低空物流数字孪生 · 异常飞行遥测日志 ===`,
+      `故障单号: ${inc.id}`,
+      `机体编号: ${inc.droneId} (${inc.model})`,
+      `关联订单: ${inc.orderId || '无'}`,
+      `触发时间: ${new Date(inc.createdAt).toISOString()}`,
+      `告警项目: 电池核心温度 ${inc.batteryTempC}°C (>60°C 阈值) / 电芯最大压差 ${inc.cellDeltaV}V (>0.30V 阈值)`,
+      `剩余电量: ${inc.batteryPct}%`,
+      `就近迫降点: ${inc.nearestPortId} ${inc.nearestPortName}`,
+      `C 岗处置: 订单标记异常待处置 · 冻结新单派发`,
+      `B 岗处置: 核对动力链路 · 就近返航落地 · 断电冷却完成`,
+      `诊断建议: 确认电芯内阻与温控异常，建议置为「检修冻结」并更换电池包`,
+    ];
+    const logContent = lines.join('\r\n');
+    logEvent('maint_log_export', 1, d.id, { incidentId: inc.id });
+    return { ok: true, incident: inc, filename: `flight-fault-${inc.droneId}-${inc.id}.txt`, logContent };
+  }
+
+  if (action === 'confirm_maintenance') {
+    await query("UPDATE drone SET status='fault', current_task_id=NULL WHERE id=?", [d.id]).catch(reportStateWriteFailure);
+    d.phase = 'fault';
+    d.maintenanceFrozen = true;
+    d.faultFrozen = true;
+    d.paused = false;
+    d.orderId = null;
+    d.taskId = null;
+    inc.step = 'resolved';
+    inc.resolvedAt = Date.now();
+    if (inc.orderId) {
+      const o = state.orders.find((x) => x.id === inc.orderId);
+      if (o && o.status !== 'delivered' && o.status !== 'cancelled') {
+        o.status = 'pending';
+        o.hold = true;
+        o.assignedDrone = null;
+        o.confirmStatus = 'confirmed';
+        o.reason = '原机检修冻结 · 待 C 岗五约束重新撮合补派';
+        await query("UPDATE delivery_order SET status='pending', dispatch_hold=1, confirm_status='confirmed' WHERE id=?", [o.id]).catch(reportStateWriteFailure);
+      }
+    }
+    pushAlert(
+      'info',
+      'FAULT_REQUEUE_C',
+      `${inc.droneId} 已置为「检修冻结」· 订单退回 C 岗待派池`,
+      `订单 ${inc.orderId || '—'} 已退回待派池，请 C 岗重新运行五约束与排序交由其他健康无人机执行`,
+      inc.droneId,
+      inc.orderId || null
+    );
+    await invalidateReports();
+    return { ok: true, incident: inc };
+  }
+
+  throw new AppError(`未知故障处置动作: ${action}`, 400);
 }
 
 // ---- 气象突变熔断：全场停飞返航 + 吊运转陆运 / 农飞顺延 ----
@@ -1260,6 +1571,32 @@ function setFleetPolicy(patch = {}) {
   if (patch.cruiseSpeedMode !== undefined) {
     if (!SPEED_MODE_MPS[patch.cruiseSpeedMode]) throw new AppError('巡航速度档仅支持 eco / standard / fast');
     cur.cruiseSpeedMode = patch.cruiseSpeedMode;
+  }
+  if (patch.manualTakeoffGate !== undefined) {
+    cur.manualTakeoffGate = Boolean(patch.manualTakeoffGate);
+    if (!cur.manualTakeoffGate) {
+      // 关闭人工装卸门控后，立即自动放行正在等待起飞或返航的机体
+      for (const d of state.drones.values()) {
+        if (d.phase === 'awaiting_takeoff') {
+          d.phase = 'takeoff';
+          d.takeoffAlt0 = d.alt || 0;
+          d.takeoffAlt1 = 30;
+          d.takeoffDur = 5.2;
+          d.timer = d.takeoffDur;
+        } else if (d.phase === 'awaiting_return') {
+          if (shouldAutoReturnForBattery(d) && d.home && (!d.parkPort || d.parkPort.id !== d.home.id)) {
+            d.parkPort = d.home;
+            d.toId = d.home.id;
+            setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22);
+            d.phase = 'returning';
+            d.stage = 'returning';
+          } else {
+            d.phase = 'idle';
+            d.stage = null;
+          }
+        }
+      }
+    }
   }
   const cruiseMps = getFleetCruiseMps();
   logEvent('fleet_policy', 1, null, { ...cur, cruiseMps }, null);
@@ -1380,10 +1717,13 @@ module.exports = {
   manualControl,
   detectConflicts,
   resolveConflict,
+  pushConflictToB,
   injectAbort,
   injectConflict,
   droneCommand,
   injectFault,
+  handleFaultCAction,
+  handleFaultBAction,
   setWeatherMeltdown,
   setFleetPolicy,
   fleetBatchCommand,

@@ -122,11 +122,12 @@ Page({
     try {
       const from = this.data.ports[this.data.fromIdx];
       const to = this.data.ports[this.data.toIdx];
+      const isLift = this.data.serviceType === 'lift';
       const res = await api.createOrder({
         serviceType: this.data.serviceType,
-        fromPort: this.data.serviceType === 'lift' && from ? from.id : 'P04',
+        fromPort: isLift && from ? from.id : 'P04',
         toPort: to ? to.id : 'P05',
-        plotName: this.data.plotName || (to ? to.name : ''),
+        plotName: isLift ? (to ? to.name : '') : (this.data.plotName || (to ? to.name : '')),
         weightKg: this.data.weightKg,
         acreage: this.data.acreage,
         crop: this.data.crop,

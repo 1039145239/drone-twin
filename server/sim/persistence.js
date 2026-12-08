@@ -20,7 +20,7 @@ const {
   pendingDispatchStage,
 } = require('./state');
 const { haversine, polygonMetrics, serializeZoneRow } = require('./pathfinding');
-const { readDispatchCostModel, preflightChecks, tryDispatch, maybeNewOrder } = require('./dispatch_engine');
+const { readDispatchCostModel, preflightChecks, getMaxApprovedPayloadKg, tryDispatch, maybeNewOrder } = require('./dispatch_engine');
 const { step, checkOperationalTimers, detectConflicts, drainPendingRecoveries } = require('./physics_loop');
 
 const log = logger.child({ module: 'simulation' });
@@ -532,7 +532,15 @@ function snapshot() {
     const dynCost = calcDroneDynamicCost(resolveModelCostParam(prof?.model || d.model, state.modelCosts), yearSorties);
     const rangeKm = Number(((d.battery / 100) * 9.0).toFixed(1));
     let parkedPort = null;
-    if (d.phase === 'idle' || d.phase === 'charging' || d.phase === 'awaiting_b') {
+    if (
+      d.phase === 'idle' ||
+      d.phase === 'charging' ||
+      d.phase === 'awaiting_b' ||
+      d.phase === 'awaiting_takeoff' ||
+      d.phase === 'awaiting_return' ||
+      d.phase === 'landed' ||
+      d.phase === 'fault'
+    ) {
       let bestDist = 90;
       for (const port of state.ports.values()) {
         const dist = haversine(d.lat, d.lon, port.lat, port.lon);
@@ -543,7 +551,13 @@ function snapshot() {
       }
     }
     const locationName =
-      d.phase === 'idle' || d.phase === 'charging' || d.phase === 'awaiting_b'
+      d.phase === 'idle' ||
+      d.phase === 'charging' ||
+      d.phase === 'awaiting_b' ||
+      d.phase === 'awaiting_takeoff' ||
+      d.phase === 'awaiting_return' ||
+      d.phase === 'landed' ||
+      d.phase === 'fault'
         ? (parkedPort?.name || d.home?.name || d.home?.id || '机巢')
         : d.toId
         ? `飞往 ${state.ports.get(d.toId)?.name || d.toId}`
@@ -601,6 +615,9 @@ function snapshot() {
       manual: !!d.manual,
       manualHolder: d.manualHolder || null,
       paused: !!d.paused,
+      faultFrozen: !!d.faultFrozen,
+      maintenanceFrozen: !!d.maintenanceFrozen,
+      faultIncidentId: d.faultIncidentId || null,
       battery: Number(d.battery.toFixed(1)),
       rangeKm,
       model: prof?.model || d.model,
@@ -637,15 +654,21 @@ function snapshot() {
     });
   }
   const avgElapsedMs = state.stats.matchCount > 0 ? Math.round(state.stats.totalMatchMs / state.stats.matchCount) : 1;
+  const maxPayloadCap = getMaxApprovedPayloadKg();
   const enrichedOrders = state.orders.slice(0, 24).map((o) => {
     const fp = state.ports.get(o.from_port);
     const tp = state.ports.get(o.to_port);
+    const needsSplitConfirm =
+      o.status === 'pending' && !o.extra?.splitGroupId && Number(o.weight_kg || 0) > maxPayloadCap;
+    const suggestedBatches = needsSplitConfirm ? Math.max(2, Math.ceil(Number(o.weight_kg || 0) / Math.min(45, maxPayloadCap))) : 1;
     let chainStage = '待确认';
     if (o.status === 'delivered') chainStage = '已回单';
+    else if (o.status === 'fault_pending') chainStage = '异常待处置';
     else if (o.status === 'in_flight') chainStage = '作业中';
     else if (o.status === 'awaiting_b') chainStage = '已派单（待B确认）';
     else if (o.status === 'assigned') chainStage = o.bConfirmed ? 'B已接单' : '已派单（备飞）';
     else if (o.status === 'cancelled') chainStage = '已取消';
+    else if (needsSplitConfirm) chainStage = `超载待确认拆合 (${suggestedBatches}批次)`;
     else if (o.status === 'pending' && o.confirmStatus !== 'unconfirmed') {
       chainStage = pendingDispatchStage(o);
     }
@@ -653,6 +676,9 @@ function snapshot() {
       ...o,
       fromName: fp?.name || o.from_port,
       toName: tp?.name || o.to_port,
+      needsSplitConfirm,
+      suggestedBatches,
+      maxPayloadCap,
       taskChainStage: chainStage,
     };
   });
@@ -710,6 +736,8 @@ function snapshot() {
       approvedCount: [...state.profiles.values()].filter((p) => p.reviewStatus === 'approved').length,
     },
     conflicts: state.conflicts || [],
+    faultIncidents: (state.faultIncidents || []).slice(0, 8),
+    bConflictNotices: (state.bConflictNotices || []).filter((n) => Date.now() - n.ts < 120000).slice(0, 6),
   };
 }
 

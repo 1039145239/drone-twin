@@ -69,6 +69,9 @@ export interface DroneSnapshot {
   manual: boolean;
   manualHolder: string | null;
   paused?: boolean;
+  faultFrozen?: boolean;
+  maintenanceFrozen?: boolean;
+  faultIncidentId?: string | null;
   battery: number;
   rangeKm: number;
   model: string;
@@ -117,6 +120,10 @@ export interface OrderItem {
   dispatchMode?: string;
   taskChainStage?: string;
   paymentStatus?: string;
+  needsSplitConfirm?: boolean;
+  suggestedBatches?: number;
+  maxPayloadCap?: number;
+  reason?: string | null;
   extra?: Record<string, unknown>;
 }
 
@@ -586,6 +593,36 @@ export interface FleetPolicy {
   lowBatteryThresholdPct: 20 | 30 | 40 | number;
   returnHomeAfterDelivery: boolean;
   cruiseSpeedMode: 'eco' | 'standard' | 'fast';
+  manualTakeoffGate?: boolean;
+}
+
+export interface FaultIncident {
+  id: string;
+  droneId: string;
+  model: string;
+  orderId: string | null;
+  step: 'alerted' | 'c_frozen' | 'b_returning' | 'b_landed' | 'b_cooled' | 'b_logged' | 'resolved';
+  batteryTempC: number;
+  cellDeltaV: number;
+  batteryPct: number;
+  nearestPortId: string;
+  nearestPortName: string;
+  nearestDistM: number;
+  createdAt: number;
+  cooledAt?: number | null;
+  loggedAt?: number | null;
+  resolvedAt?: number | null;
+}
+
+export interface BConflictNotice {
+  id: string;
+  key: string;
+  a: string;
+  b: string;
+  dist: number;
+  dv: number;
+  pushedBy: string;
+  ts: number;
 }
 
 export interface TwinSnapshot {
@@ -622,4 +659,6 @@ export interface TwinSnapshot {
     approvedCount: number;
   };
   conflicts: ConflictItem[];
+  faultIncidents?: FaultIncident[];
+  bConflictNotices?: BConflictNotice[];
 }

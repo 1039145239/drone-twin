@@ -186,6 +186,19 @@ function createSimOpsRoutes({ getStreamStats }) {
     // 冲突处置：descend 降高 / avoid 避让 / hold 悬停
     '/api/conflict/resolve': async ({ a, b, action = 'descend' }) => sim.resolveConflict(a, b, action),
 
+    // C 岗推送空域冲突告警给 B 岗
+    '/api/conflict/push-b': async ({ a, b }) => {
+      const r = sim.pushConflictToB(a, b);
+      await writeAuditLog({
+        query,
+        actor: 'C岗调度',
+        actionType: 'conflict_push_b',
+        targetId: `${a}-${b}`,
+        summary: `C岗向B岗推送空域冲突告警：${a} ↔ ${b}`,
+      });
+      return r;
+    },
+
     // 演示用：把一架在飞的机电池打到 8%，触发弃单
     '/api/demo/abort': async () => sim.injectAbort(),
 
@@ -229,6 +242,30 @@ function createSimOpsRoutes({ getStreamStats }) {
     },
 
     '/api/demo/fault': async (body) => sim.injectFault(body?.droneId),
+
+    '/api/fault/c-action': async ({ incidentId }) => {
+      const r = await sim.handleFaultCAction(incidentId);
+      await writeAuditLog({
+        query,
+        actor: 'C岗调度',
+        actionType: 'fault_c_freeze',
+        targetId: incidentId,
+        summary: `C岗标记故障单 ${incidentId} 为异常待处置，冻结 ${r.incident?.droneId} 并通知 B 岗就近返航`,
+      });
+      return r;
+    },
+
+    '/api/fault/b-action': async ({ incidentId, action }) => {
+      const r = await sim.handleFaultBAction(incidentId, action);
+      await writeAuditLog({
+        query,
+        actor: 'B岗作业',
+        actionType: `fault_b_${action}`,
+        targetId: incidentId,
+        summary: `B岗执行故障处置 ${action}（单号 ${incidentId} / 机体 ${r.incident?.droneId}）`,
+      });
+      return r;
+    },
 
     '/api/weather/meltdown': async (body) => sim.setWeatherMeltdown(!!body?.active, body?.reason),
 

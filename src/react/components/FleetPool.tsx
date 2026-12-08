@@ -5,16 +5,18 @@ import type { DroneSnapshot } from '../../types/twin';
 const KIND_STATUS: Record<string, string> = {
   idle: '待机可接单',
   awaiting_b: '待B确认',
+  awaiting_takeoff: '装货待起飞',
+  awaiting_return: '卸货待返航',
   loading: '装货备飞',
   takeoff: '起飞爬升',
   enroute: '航线巡航',
   hovering: '悬停作业',
   returning: '自动返航',
-  landing: '进场降落',
+  landing: '缓降接地',
   charging: '充电中',
   manual: 'B岗驾驶中',
   standby: '备降离线',
-  fault: '维修/故障',
+  fault: '检修冻结/故障',
 };
 
 type BucketKey = 'green' | 'blue' | 'yellow' | 'gray' | 'red';
@@ -28,8 +30,12 @@ const PALETTE: Array<[BucketKey, string, string]> = [
 ];
 
 function classifyPoolBucket(d: DroneSnapshot): BucketKey {
-  if (d.status === 'fault' || d.landed) return 'red';
-  if (['loading', 'takeoff', 'enroute', 'hovering', 'returning', 'landing', 'awaiting_b', 'manual'].includes(d.status)) {
+  if (d.status === 'fault' || d.landed || d.maintenanceFrozen || d.faultFrozen) return 'red';
+  if (
+    ['loading', 'takeoff', 'enroute', 'hovering', 'returning', 'landing', 'awaiting_b', 'awaiting_takeoff', 'awaiting_return', 'manual'].includes(
+      d.status
+    )
+  ) {
     return 'blue';
   }
   if (d.status === 'standby' || (d.reviewStatus && d.reviewStatus !== 'approved')) return 'gray';

@@ -31,6 +31,7 @@ const state = {
     lowBatteryThresholdPct: 30,     // 低电返航充电阈值（20 / 30 / 40%）
     returnHomeAfterDelivery: false, // 完单策略：false 就地待命 | true 完单自动归巢充电
     cruiseSpeedMode: 'standard',    // 全机队巡航速度档：eco | standard | fast
+    manualTakeoffGate: true,        // B 岗人工装卸放行门控：开启后出港与返航需 B 岗下达指令
   },
   dispatchCostModel: null,
   modelCosts: new Map(),
@@ -41,6 +42,8 @@ const state = {
   reviewingDrones: new Set(),
   orders: [],
   automaticMatchFailures: new WeakMap(),
+  faultIncidents: [],
+  bConflictNotices: [],
   events: [],
   alerts: [],
   routes: [],

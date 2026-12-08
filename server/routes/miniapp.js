@@ -536,7 +536,7 @@ const postRoutes = {
       acreage: serviceType === 'lift' ? 0 : Math.max(1, acreage || 10),
       crop: String(body.crop || '').slice(0, 32),
       material: String(body.material || '').slice(0, 40),
-      plotName: String(body.plotName || pTo.name).slice(0, 48),
+      plotName: String(serviceType === 'lift' ? pTo.name : (body.plotName || pTo.name)).slice(0, 48),
       ...bookingForNewOrder(body.schedule),
       userId: user.id,
       farmerName: String(user.name || body.farmerName || '彭城坝农户').slice(0, 24),
