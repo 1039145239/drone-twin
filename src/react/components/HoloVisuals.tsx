@@ -1,6 +1,109 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 /* ============================================================================
+ * 0. HoloAmbientBackdrop — 深空微星尘与极光呼吸粒子背景层（60fps 轻量化）
+ * ========================================================================== */
+export function HoloAmbientBackdrop() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let raf = 0;
+    let rafResize = 0;
+    let w = window.innerWidth;
+    let h = window.innerHeight;
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+
+    const resize = () => {
+      const r = canvas.getBoundingClientRect();
+      w = Math.max(320, Math.round(r.width || window.innerWidth));
+      h = Math.max(320, Math.round(r.height || window.innerHeight));
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    };
+    resize();
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(rafResize);
+      rafResize = requestAnimationFrame(resize);
+    });
+    ro.observe(canvas);
+
+    const pts = Array.from({ length: 48 }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      vx: (Math.random() - 0.5) * 0.008,
+      vy: (Math.random() - 0.5) * 0.006 - 0.003,
+      r: 0.7 + Math.random() * 1.4,
+      phase: Math.random() * Math.PI * 2,
+      hue: Math.random() > 0.74 ? '168,85,247' : '0,229,255',
+    }));
+
+    const startTs = performance.now();
+    const draw = (now: number) => {
+      const t = (now - startTs) / 1000;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      // Subtle breathing cosmic aurora
+      const ax = w * (0.5 + Math.sin(t * 0.18) * 0.08);
+      const ay = h * (0.42 + Math.cos(t * 0.14) * 0.06);
+      const g = ctx.createRadialGradient(ax, ay, 30, ax, ay, Math.max(w, h) * 0.55);
+      g.addColorStop(0, 'rgba(0, 229, 255, 0.065)');
+      g.addColorStop(0.5, 'rgba(37, 99, 235, 0.035)');
+      g.addColorStop(1, 'rgba(2, 8, 22, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+
+      // Move & draw luminous dust + faint constellation links
+      const coords: Array<[number, number, string]> = [];
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const px = (((p.x + p.vx * t) % 1) + 1) % 1 * w;
+        const py = (((p.y + p.vy * t) % 1) + 1) % 1 * h;
+        coords.push([px, py, p.hue]);
+        const alpha = 0.22 + 0.48 * (0.5 + 0.5 * Math.sin(t * 1.8 + p.phase));
+        ctx.fillStyle = `rgba(${p.hue}, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.lineWidth = 0.6;
+      for (let i = 0; i < coords.length; i++) {
+        for (let j = i + 1; j < coords.length; j++) {
+          const dx = coords[i][0] - coords[j][0];
+          const dy = coords[i][1] - coords[j][1];
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 12500) {
+            const a = (1 - Math.sqrt(d2) / 112) * 0.11;
+            ctx.strokeStyle = `rgba(56, 189, 248, ${a.toFixed(3)})`;
+            ctx.beginPath();
+            ctx.moveTo(coords[i][0], coords[i][1]);
+            ctx.lineTo(coords[j][0], coords[j][1]);
+            ctx.stroke();
+          }
+        }
+      }
+
+      ctx.restore();
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(raf);
+      cancelAnimationFrame(rafResize);
+      ro.disconnect();
+    };
+  }, []);
+
+  return <canvas ref={canvasRef} className="dv-ambient-canvas" aria-hidden="true" />;
+}
+
+/* ============================================================================
  * 1. LiveClock — 实时跳动数字时钟（大屏顶栏用）
  * ========================================================================== */
 export function HoloLiveClock() {
@@ -102,7 +205,7 @@ export function DigitalFlipCounter({
 }
 
 /* ============================================================================
- * 3. HoloWaveChart — 自适应容器满铺的多层渐变发光波浪面积图 + 激光扫描竖线
+ * 3. HoloWaveChart — 旗舰级动态激光追踪波浪面积图（自动跟随悬浮玻璃数据浮窗 + 脉冲靶点）
  * ========================================================================== */
 export interface WaveSeries {
   name: string;
@@ -124,6 +227,8 @@ export function HoloWaveChart({
   const uid = useMemo(() => `hw-${Math.random().toString(36).slice(2, 8)}`, []);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [box, setBox] = useState({ w: 280, h: 168 });
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   useEffect(() => {
     const el = boxRef.current;
@@ -147,21 +252,30 @@ export function HoloWaveChart({
     };
   }, []);
 
+  const count = Math.max(2, labels.length);
+  useEffect(() => {
+    if (hoverIdx !== null) return;
+    const id = window.setInterval(() => {
+      setActiveIdx((prev) => (prev + 1) % count);
+    }, 1850);
+    return () => window.clearInterval(id);
+  }, [count, hoverIdx]);
+
+  const focusIdx = hoverIdx !== null ? hoverIdx : activeIdx % count;
   const { w, h } = box;
   const padL = 34;
   const padR = 14;
-  const padT = 14;
+  const padT = 16;
   const padB = 22;
   const cw = Math.max(60, w - padL - padR);
   const ch = Math.max(40, h - padT - padB);
 
   const allVals = series.flatMap((s) => s.values);
-  const maxVal = Math.max(10, ...allVals) * 1.12;
+  const maxVal = Math.max(10, ...allVals) * 1.14;
   const sortedVals = [...allVals].filter((v) => v > 0).sort((a, b) => a - b);
   const medianVal = sortedVals.length ? sortedVals[Math.floor(sortedVals.length / 2)] : maxVal;
   const usePower = medianVal > 0 && maxVal / medianVal > 4.5;
 
-  const count = Math.max(2, labels.length);
   const xFor = (i: number) => padL + (i / Math.max(1, count - 1)) * cw;
   const norm = (v: number) => {
     const ratio = Math.max(0, Math.min(1, v / maxVal));
@@ -183,6 +297,13 @@ export function HoloWaveChart({
     return d;
   }
 
+  const focusX = xFor(focusIdx);
+  const primaryVal = series[0]?.values[focusIdx] ?? 0;
+  const focusTopY = Math.min(...series.map((s) => yFor(s.values[focusIdx] ?? 0)));
+  const tipOnRight = focusX < w * 0.56;
+  const tipLeft = tipOnRight ? Math.min(w - 118, focusX + 10) : Math.max(padL + 4, focusX - 118);
+  const tipTop = Math.max(4, Math.min(h - padB - 68, focusTopY - 22));
+
   return (
     <div className="dv-chart-wrap">
       <div className="dv-wave-legend">
@@ -194,23 +315,32 @@ export function HoloWaveChart({
         ))}
         {unit && <span className="dv-wave-unit">{unit}</span>}
       </div>
-      <div ref={boxRef} className="dv-chart-stage">
+      <div
+        ref={boxRef}
+        className="dv-chart-stage"
+        onMouseLeave={() => setHoverIdx(null)}
+        onMouseMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const relX = e.clientX - rect.left - padL;
+          const idx = Math.max(0, Math.min(count - 1, Math.round((relX / Math.max(1, cw)) * (count - 1))));
+          setHoverIdx(idx);
+        }}
+      >
         <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="dv-wave-svg">
           <defs>
             {series.map((s, idx) => (
               <linearGradient key={idx} id={`${uid}-g-${idx}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={s.color} stopOpacity="0.5" />
-                <stop offset="65%" stopColor={s.colorEnd || s.color} stopOpacity="0.14" />
+                <stop offset="0%" stopColor={s.color} stopOpacity="0.54" />
+                <stop offset="55%" stopColor={s.colorEnd || s.color} stopOpacity="0.16" />
                 <stop offset="100%" stopColor={s.colorEnd || s.color} stopOpacity="0.01" />
               </linearGradient>
             ))}
-            <linearGradient id={`${uid}-scan`} x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#00e5ff" stopOpacity="0" />
-              <stop offset="50%" stopColor="#00e5ff" stopOpacity="0.85" />
-              <stop offset="100%" stopColor="#00e5ff" stopOpacity="0" />
+            <linearGradient id={`${uid}-beam`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#7ef9ff" stopOpacity="0.95" />
+              <stop offset="100%" stopColor="#00e5ff" stopOpacity="0.08" />
             </linearGradient>
             <filter id={`${uid}-glow`} x="-20%" y="-20%" width="140%" height="140%">
-              <feGaussianBlur stdDeviation="2.4" result="blur" />
+              <feGaussianBlur stdDeviation="2.6" result="blur" />
               <feMerge>
                 <feMergeNode in="blur" />
                 <feMergeNode in="SourceGraphic" />
@@ -240,6 +370,19 @@ export function HoloWaveChart({
             );
           })}
 
+          {/* Subtle vertical column grid lines */}
+          {labels.map((_, i) => (
+            <line
+              key={`vx-${i}`}
+              x1={xFor(i).toFixed(1)}
+              y1={padT}
+              x2={xFor(i).toFixed(1)}
+              y2={h - padB}
+              stroke={i === focusIdx ? 'rgba(0, 229, 255, 0.28)' : 'rgba(56, 189, 248, 0.06)'}
+              strokeWidth={i === focusIdx ? '1' : '0.8'}
+            />
+          ))}
+
           {/* Multi-hue glowing waves */}
           {series.map((s, idx) => {
             const line = smoothPath(s.values);
@@ -248,41 +391,38 @@ export function HoloWaveChart({
             return (
               <g key={s.name}>
                 <path d={area} fill={`url(#${uid}-g-${idx})`} />
-                <path
-                  d={line}
-                  fill="none"
-                  stroke={s.color}
-                  strokeWidth="2.3"
-                  filter={`url(#${uid}-glow)`}
-                  className="dv-wave-line"
-                />
-                {s.values.map((v, i) => (
-                  <circle
-                    key={i}
-                    cx={xFor(i).toFixed(1)}
-                    cy={yFor(v).toFixed(1)}
-                    r="2.8"
-                    fill="#ffffff"
-                    stroke={s.color}
-                    strokeWidth="1.6"
-                  />
-                ))}
+                <path d={line} fill="none" stroke={s.color} strokeWidth="2.4" filter={`url(#${uid}-glow)`} />
+                {s.values.map((v, i) => {
+                  const isFocus = i === focusIdx;
+                  const px = xFor(i);
+                  const py = yFor(v);
+                  return (
+                    <g key={i}>
+                      {isFocus && (
+                        <>
+                          <circle cx={px.toFixed(1)} cy={py.toFixed(1)} r="9.5" fill="none" stroke={s.color} strokeOpacity="0.45" strokeWidth="1.2" className="dv-node-ring" />
+                          <circle cx={px.toFixed(1)} cy={py.toFixed(1)} r="5.5" fill={s.color} fillOpacity="0.3" />
+                        </>
+                      )}
+                      <circle
+                        cx={px.toFixed(1)}
+                        cy={py.toFixed(1)}
+                        r={isFocus ? '3.6' : '2.3'}
+                        fill="#ffffff"
+                        stroke={s.color}
+                        strokeWidth={isFocus ? '2' : '1.4'}
+                      />
+                    </g>
+                  );
+                })}
               </g>
             );
           })}
 
-          {/* Animated sweeping vertical laser scan beam matched to exact cw */}
-          <g>
-            <animateTransform
-              attributeName="transform"
-              type="translate"
-              from="0 0"
-              to={`${Math.max(20, cw - 16).toFixed(1)} 0`}
-              dur="4.8s"
-              repeatCount="indefinite"
-            />
-            <rect x={padL} y={padT} width="16" height={ch} fill={`url(#${uid}-scan)`} opacity="0.34" />
-            <line x1={padL + 8} y1={padT} x2={padL + 8} y2={h - padB} stroke="#7ef9ff" strokeWidth="1.2" opacity="0.85" />
+          {/* Smoothly gliding active laser beam locked onto focusIdx */}
+          <g style={{ transform: `translateX(${(focusX - padL).toFixed(1)}px)`, transition: 'transform 0.52s cubic-bezier(0.22, 1, 0.36, 1)' }}>
+            <rect x={padL - 7} y={padT} width="14" height={ch} fill={`url(#${uid}-beam)`} opacity="0.18" />
+            <line x1={padL} y1={padT} x2={padL} y2={h - padB} stroke="#7ef9ff" strokeWidth="1.35" strokeDasharray="3 2" opacity="0.9" />
           </g>
 
           {/* X-axis labels */}
@@ -290,13 +430,15 @@ export function HoloWaveChart({
             const step = labels.length > 6 ? Math.ceil(labels.length / 6) : 1;
             if (i % step !== 0 && i !== labels.length - 1) return null;
             const anchor = i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle';
+            const isFocus = i === focusIdx;
             return (
               <text
                 key={`${lbl}-${i}`}
                 x={xFor(i).toFixed(1)}
                 y={h - 6}
                 textAnchor={anchor}
-                fill="#80bce8"
+                fill={isFocus ? '#7ef9ff' : '#7ab4e0'}
+                fontWeight={isFocus ? '700' : '400'}
                 fontSize="9.5"
               >
                 {lbl}
@@ -304,13 +446,34 @@ export function HoloWaveChart({
             );
           })}
         </svg>
+
+        {/* Auto-tracking translucent floating glass HUD tooltip */}
+        <div
+          className="dv-wave-hud-tip"
+          style={{
+            left: tipLeft,
+            top: tipTop,
+          }}
+        >
+          <div className="dv-wave-tip-head">
+            <span>{labels[focusIdx] || '--'}</span>
+            <b>{primaryVal}{unit ? ` ${unit}` : ''}</b>
+          </div>
+          {series.map((s) => (
+            <div key={s.name} className="dv-wave-tip-row">
+              <i style={{ background: s.color }} />
+              <span>{s.name.replace(/\(.*\)/, '')}</span>
+              <b style={{ color: s.color }}>{s.values[focusIdx] ?? 0}</b>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
 }
 
 /* ============================================================================
- * 4. HoloRingGauges — 四联霓虹发光旋转圆环仪表盘
+ * 4. HoloRingGauges — 三层航电刻度霓虹发光圆环仪表盘（带亮点尖端与双轨道旋转）
  * ========================================================================== */
 export interface RingGaugeItem {
   label: string;
@@ -326,9 +489,12 @@ export function HoloRingGauges({ items }: { items: RingGaugeItem[] }) {
     <div className="dv-rings-grid">
       {items.map((it, idx) => {
         const pct = Math.max(0, Math.min(100, Number(it.pct) || 0));
-        const r = 27;
+        const r = 25.5;
         const c = 2 * Math.PI * r;
         const dash = (pct / 100) * c;
+        const endAngle = (pct / 100) * Math.PI * 2 - Math.PI / 2;
+        const tipX = 37 + r * Math.cos(endAngle);
+        const tipY = 37 + r * Math.sin(endAngle);
         return (
           <div key={it.label} className="dv-ring-item">
             <svg width="74" height="74" viewBox="0 0 74 74" className="dv-ring-svg">
@@ -337,21 +503,39 @@ export function HoloRingGauges({ items }: { items: RingGaugeItem[] }) {
                   <stop offset="0%" stopColor={it.color} />
                   <stop offset="100%" stopColor={it.color2} />
                 </linearGradient>
+                <radialGradient id={`${uid}-core-${idx}`} cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor={it.color} stopOpacity="0.22" />
+                  <stop offset="100%" stopColor="#020a1a" stopOpacity="0.88" />
+                </radialGradient>
               </defs>
-              {/* Outer slow-rotating dashed orbit */}
+              {/* Inner luminous glass core */}
+              <circle cx="37" cy="37" r="19.5" fill={`url(#${uid}-core-${idx})`} stroke={it.color} strokeOpacity="0.22" strokeWidth="0.8" />
+              {/* Outer 24-tick rotating HUD compass ring */}
               <circle
                 cx="37"
                 cy="37"
                 r="34"
                 fill="none"
                 stroke={it.color}
-                strokeOpacity="0.32"
-                strokeWidth="1"
-                strokeDasharray="4 4"
+                strokeOpacity="0.4"
+                strokeWidth="1.4"
+                strokeDasharray="2 6.9"
                 className={idx % 2 === 0 ? 'dv-spin-cw' : 'dv-spin-ccw'}
               />
-              {/* Background track */}
-              <circle cx="37" cy="37" r={r} fill="none" stroke="rgba(56, 189, 248, 0.14)" strokeWidth="5.5" />
+              {/* Counter-rotating hairline track */}
+              <circle
+                cx="37"
+                cy="37"
+                r="30.5"
+                fill="none"
+                stroke={it.color2}
+                strokeOpacity="0.26"
+                strokeWidth="0.8"
+                strokeDasharray="10 8"
+                className={idx % 2 === 0 ? 'dv-spin-ccw' : 'dv-spin-cw'}
+              />
+              {/* Background segmented track */}
+              <circle cx="37" cy="37" r={r} fill="none" stroke="rgba(56, 189, 248, 0.14)" strokeWidth="5.2" />
               {/* Glowing arc */}
               <circle
                 cx="37"
@@ -359,13 +543,23 @@ export function HoloRingGauges({ items }: { items: RingGaugeItem[] }) {
                 r={r}
                 fill="none"
                 stroke={`url(#${uid}-rg-${idx})`}
-                strokeWidth="5.5"
+                strokeWidth="5.2"
                 strokeLinecap="round"
                 strokeDasharray={`${dash.toFixed(1)} ${c.toFixed(1)}`}
                 transform="rotate(-90 37 37)"
-                style={{ filter: `drop-shadow(0 0 5px ${it.color})`, transition: 'stroke-dasharray 0.7s ease' }}
+                style={{ filter: `drop-shadow(0 0 6px ${it.color})`, transition: 'stroke-dasharray 0.7s ease' }}
               />
-              <text x="37" y="38" textAnchor="middle" dominantBaseline="middle" fill="#ffffff" fontSize="12.5" fontWeight="700">
+              {/* Luminous white-hot tip flare */}
+              {pct > 2 && (
+                <circle
+                  cx={tipX.toFixed(1)}
+                  cy={tipY.toFixed(1)}
+                  r="2.6"
+                  fill="#ffffff"
+                  style={{ filter: `drop-shadow(0 0 5px ${it.color})` }}
+                />
+              )}
+              <text x="37" y="38" textAnchor="middle" dominantBaseline="middle" fill="#ffffff" fontSize="12" fontWeight="800">
                 {it.valueText || `${Math.round(pct)}%`}
               </text>
             </svg>
@@ -378,7 +572,7 @@ export function HoloRingGauges({ items }: { items: RingGaugeItem[] }) {
 }
 
 /* ============================================================================
- * 5. HoloVerticalBars — 多彩渐变发光柱状图（带顶部荧光帽与呼吸光）
+ * 5. HoloVerticalBars — 3D 分段晶格发光能量柱图（带顶部菱晶帽、能量上涌波与底座光晕）
  * ========================================================================== */
 export interface VerticalBarItem {
   label: string;
@@ -417,21 +611,23 @@ export function HoloVerticalBars({
         const pct = Math.max(16, Math.round((usePower ? Math.pow(ratio, 0.56) : ratio) * 100));
         return (
           <div key={`${it.label}-${idx}`} className="dv-vbar-col" title={`${it.label}: ${it.value}${unit}`}>
-            <span className="dv-vbar-val" style={{ color: c1 }}>
+            <span className="dv-vbar-val" style={{ color: c1, textShadow: `0 0 8px ${c1}88` }}>
               {it.value >= 1000 ? `${(it.value / 1000).toFixed(1)}k` : it.value}
             </span>
             <div className="dv-vbar-track">
               <div
-                className="dv-vbar-fill"
+                className="dv-vbar-fill dv-vbar-led"
                 style={{
                   height: `${pct}%`,
-                  background: `linear-gradient(180deg, ${c1} 0%, ${c2} 100%)`,
-                  boxShadow: `0 0 12px ${c1}55`,
+                  backgroundImage: `repeating-linear-gradient(0deg, rgba(2,10,28,0.62) 0px, rgba(2,10,28,0.62) 2px, transparent 2px, transparent 7px), linear-gradient(180deg, ${c1} 0%, ${c2} 100%)`,
+                  boxShadow: `0 0 14px ${c1}66, inset 1px 0 0 rgba(255,255,255,0.28)`,
                   animationDelay: `${idx * 0.08}s`,
                 }}
               >
-                <span className="dv-vbar-cap" style={{ background: '#ffffff', boxShadow: `0 0 8px ${c1}` }} />
+                <span className="dv-vbar-cap" style={{ background: '#ffffff', boxShadow: `0 0 10px ${c1}, 0 0 4px #ffffff` }} />
+                <span className="dv-vbar-pulse" style={{ animationDelay: `${idx * 0.45}s` }} />
               </div>
+              <span className="dv-vbar-base-glow" style={{ background: `radial-gradient(ellipse at center, ${c1}88, transparent 72%)` }} />
             </div>
             <span className="dv-vbar-lbl">{it.label.length > 4 ? it.label.slice(0, 4) : it.label}</span>
           </div>
@@ -442,7 +638,7 @@ export function HoloVerticalBars({
 }
 
 /* ============================================================================
- * 6. HoloRankBars — 流光排行进度条（持续扫光动效 + 点击联动）
+ * 6. HoloRankBars — 金属切角徽章 + 分段频谱流光排行条（带高亮能量头）
  * ========================================================================== */
 export interface RankBarItem {
   id: string;
@@ -464,8 +660,9 @@ export function HoloRankBars({
   return (
     <div className="dv-rank-list">
       {items.map((it, idx) => {
-        const pct = Math.max(6, Math.round((it.value / maxV) * 100));
+        const pct = Math.max(8, Math.round((it.value / maxV) * 100));
         const [c1, c2] = BAR_PALETTE[idx % BAR_PALETTE.length];
+        const medalCls = idx === 0 ? 'rank-1' : idx === 1 ? 'rank-2' : idx === 2 ? 'rank-3' : '';
         return (
           <button
             key={it.id}
@@ -473,11 +670,11 @@ export function HoloRankBars({
             className={`dv-rank-row ${it.active ? 'on' : ''}`}
             onClick={() => onSelect?.(it.id)}
           >
-            <span className="dv-rank-idx">0{idx + 1}</span>
+            <span className={`dv-rank-idx ${medalCls}`}>0{idx + 1}</span>
             <div className="dv-rank-body">
               <div className="dv-rank-top">
                 <span className="dv-rank-name">{it.label}</span>
-                <b className="dv-rank-val" style={{ color: c1 }}>
+                <b className="dv-rank-val" style={{ color: c1, textShadow: `0 0 8px ${c1}55` }}>
                   {it.valueText}
                 </b>
               </div>
@@ -486,10 +683,12 @@ export function HoloRankBars({
                   className="dv-rank-fill"
                   style={{
                     width: `${pct}%`,
-                    background: `linear-gradient(90deg, ${c2} 0%, ${c1} 100%)`,
+                    backgroundImage: `repeating-linear-gradient(90deg, rgba(2,10,28,0.52) 0px, rgba(2,10,28,0.52) 2px, transparent 2px, transparent 8px), linear-gradient(90deg, ${c2} 0%, ${c1} 100%)`,
                     boxShadow: `0 0 10px ${c1}66`,
                   }}
-                />
+                >
+                  <i className="dv-rank-tip" style={{ background: '#ffffff', boxShadow: `0 0 8px ${c1}, 0 0 3px #ffffff` }} />
+                </div>
               </div>
             </div>
           </button>
@@ -1681,24 +1880,44 @@ export function PengchengbaHoloMapCanvas({
     ro.observe(canvas);
 
     // Ambient map stars
-    const stars = Array.from({ length: 44 }, () => ({
+    const stars = Array.from({ length: 48 }, () => ({
       x: Math.random(),
       y: Math.random(),
       r: 0.7 + Math.random() * 1.3,
       p: Math.random() * Math.PI * 2,
     }));
 
+    // Deterministic luminous micro-parcel / building cluster dots clustered around real GPS hubs
+    const parcelClusters: Array<{ lat: number; lon: number; phase: number; warm: boolean }> = [];
+    const hubList = Object.values(REAL_PENGCHENGBA_HUBS);
+    for (let i = 0; i < hubList.length; i++) {
+      const hb = hubList[i];
+      const countDots = hb.id === 'P04' || hb.id === 'P05' ? 12 : 6;
+      for (let k = 0; k < countDots; k++) {
+        const ang = (k / countDots) * Math.PI * 2 + i * 0.7;
+        const rad = 0.00055 + ((k * 37 + i * 19) % 10) * 0.00018;
+        parcelClusters.push({
+          lat: hb.lat + Math.sin(ang) * rad * 0.85,
+          lon: hb.lon + Math.cos(ang) * rad * 1.15,
+          phase: (i * 1.3 + k * 0.9) % (Math.PI * 2),
+          warm: (i + k) % 4 === 0,
+        });
+      }
+    }
+
     // True metric aspect-ratio projection around Pengchengba center (31.472°N, 106.010°E)
+    // with subtle 3D isometric tilt (yTilt = 0.86) for volumetric crystal-slab depth while keeping North-Up GPS accuracy
     const refLat = 31.472;
     const cosLat = Math.cos((refLat * Math.PI) / 180); // ~0.8529
+    const yTilt = 0.86;
     const allBoundaryLons = PENGCHENGBA_BOUNDARY_GPS.map(([, lon]) => lon);
     const allBoundaryLats = PENGCHENGBA_BOUNDARY_GPS.map(([lat]) => lat);
-    const minLon = Math.min(...allBoundaryLons) - 0.0012;
-    const maxLon = Math.max(...allBoundaryLons) + 0.0022; // extra room on east for Jialing River bend
-    const minLat = Math.min(...allBoundaryLats) - 0.0012;
-    const maxLat = Math.max(...allBoundaryLats) + 0.0014;
+    const minLon = Math.min(...allBoundaryLons) - 0.0014;
+    const maxLon = Math.max(...allBoundaryLons) + 0.0026;
+    const minLat = Math.min(...allBoundaryLats) - 0.0014;
+    const maxLat = Math.max(...allBoundaryLats) + 0.0016;
     const spanMetricX = (maxLon - minLon) * cosLat;
-    const spanMetricY = maxLat - minLat;
+    const spanMetricY = (maxLat - minLat) * yTilt;
 
     // Backbone network pairs grounded in real Pengchengba hub topology (P04/P05 hubs -> surrounding villages)
     const backbonePairs: Array<[string, string, string, number]> = [
@@ -1714,6 +1933,7 @@ export function PengchengbaHoloMapCanvas({
       ['P01', 'P02', '#00ffc8', 0.44],
       ['P06', 'P07', '#fbbf24', 0.38],
       ['P08', 'P09', '#38bdf8', 0.36],
+      ['P08', 'P10', '#c084fc', 0.33],
     ];
 
     const startTs = performance.now();
@@ -1725,106 +1945,180 @@ export function PengchengbaHoloMapCanvas({
       ctx.clearRect(0, 0, w, h);
 
       // Uniform aspect-preserving fit inside canvas
-      const padX = Math.max(26, w * 0.07);
-      const padY = Math.max(24, h * 0.07);
+      const padX = Math.max(20, w * 0.05);
+      const padY = Math.max(22, h * 0.06);
       const availW = Math.max(120, w - padX * 2);
       const availH = Math.max(120, h - padY * 2);
       const degScale = Math.min(availW / spanMetricX, availH / spanMetricY);
       const usedW = spanMetricX * degScale;
       const usedH = spanMetricY * degScale;
       const originX = (w - usedW) / 2;
-      const originY = (h - usedH) / 2;
+      const originY = (h - usedH) / 2 - 4;
 
       const geoToPx = (lat: number, lon: number, dy = 0): [number, number] => {
         const px = originX + (lon - minLon) * cosLat * degScale;
-        const py = originY + (maxLat - lat) * degScale + dy;
+        const py = originY + (maxLat - lat) * yTilt * degScale + dy;
         return [px, py];
       };
       const metersToPx = (meters: number) => (meters / 111320) * degScale;
 
-      // Ambient nebula glow
-      const bg = ctx.createRadialGradient(w * 0.5, h * 0.5, 16, w * 0.5, h * 0.5, Math.max(w, h) * 0.58);
-      bg.addColorStop(0, 'rgba(14, 116, 224, 0.24)');
-      bg.addColorStop(0.55, 'rgba(15, 23, 66, 0.12)');
+      const mapCenterPx = geoToPx(31.4718, 106.0095);
+
+      // Ambient cosmic nebula aura behind island
+      const bg = ctx.createRadialGradient(mapCenterPx[0], mapCenterPx[1] + 8, 18, mapCenterPx[0], mapCenterPx[1] + 8, Math.max(w, h) * 0.6);
+      bg.addColorStop(0, 'rgba(0, 229, 255, 0.24)');
+      bg.addColorStop(0.45, 'rgba(29, 78, 216, 0.16)');
       bg.addColorStop(1, 'rgba(2, 8, 24, 0)');
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
 
       // Twinkling background stars
       stars.forEach((s) => {
-        const a = 0.22 + 0.52 * (0.5 + 0.5 * Math.sin(t * 2.1 + s.p));
+        const a = 0.22 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2.1 + s.p));
         ctx.fillStyle = `rgba(125, 211, 252, ${a.toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
         ctx.fill();
       });
 
-      // 1. Jialing River Bend Ribbon along East / Northeast outer shoreline
+      // 0. Floating Holographic Orbital Telemetry Ring under the island (3D tilted ellipse)
       ctx.save();
+      const orbitRx = Math.min(w * 0.46, usedW * 0.64);
+      const orbitRy = orbitRx * 0.72;
+      ctx.translate(mapCenterPx[0], mapCenterPx[1] + 10);
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 6]);
       ctx.beginPath();
-      JIALING_RIVER_GPS.forEach(([lat, lon], idx) => {
-        const [rx, ry] = geoToPx(lat, lon);
-        if (idx === 0) ctx.moveTo(rx, ry);
-        else ctx.lineTo(rx, ry);
-      });
-      ctx.strokeStyle = 'rgba(14, 165, 233, 0.22)';
-      ctx.lineWidth = 14;
+      ctx.ellipse(0, 0, orbitRx, orbitRy, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Rotating luminous arc segments around outer halo
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.46)';
+      ctx.lineWidth = 1.6;
+      for (let k = 0; k < 3; k++) {
+        const a0 = t * 0.26 + (k * Math.PI * 2) / 3;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, orbitRx + 5, orbitRy + 4, 0, a0, a0 + 0.52);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // 1. Multi-Strand Luminous Flowing Jialing River Bend Ribbon
+      ctx.save();
+      const traceRiver = (offsetLon = 0) => {
+        ctx.beginPath();
+        JIALING_RIVER_GPS.forEach(([lat, lon], idx) => {
+          const [rx, ry] = geoToPx(lat, lon + offsetLon);
+          if (idx === 0) ctx.moveTo(rx, ry);
+          else ctx.lineTo(rx, ry);
+        });
+      };
+      traceRiver(0);
+      ctx.strokeStyle = 'rgba(14, 165, 233, 0.24)';
+      ctx.lineWidth = 18;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
-      ctx.lineWidth = 2.2;
-      ctx.setLineDash([8, 8]);
-      ctx.lineDashOffset = -t * 16;
+      traceRiver(0);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.38)';
+      ctx.lineWidth = 7;
+      ctx.stroke();
+
+      traceRiver(-0.0004);
+      ctx.strokeStyle = 'rgba(125, 249, 255, 0.72)';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([10, 10]);
+      ctx.lineDashOffset = -t * 22;
+      ctx.stroke();
+
+      traceRiver(0.0005);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([6, 14]);
+      ctx.lineDashOffset = -t * 14;
       ctx.stroke();
       ctx.setLineDash([]);
-      const [rlx, rly] = geoToPx(31.4765, 106.0235);
-      ctx.font = '500 9.5px "Segoe UI", "PingFang SC", sans-serif';
-      ctx.fillStyle = 'rgba(125, 211, 252, 0.72)';
+
+      const [rlx, rly] = geoToPx(31.4766, 106.0242);
+      ctx.font = '600 9.5px "Segoe UI", "PingFang SC", sans-serif';
+      ctx.fillStyle = 'rgba(125, 249, 255, 0.82)';
       ctx.textAlign = 'right';
-      ctx.fillText('嘉陵江湾', Math.min(w - 8, rlx + 10), rly - 4);
+      ctx.fillText('嘉陵江湾', Math.min(w - 8, rlx + 12), rly - 4);
       ctx.restore();
 
-      // 2. Real Pengchengba 3D-Extruded Boundary Polygon (from data/geo_v2.json)
-      const traceBoundary = (dy: number) => {
+      // 2. Real Pengchengba 3D Volumetric Crystal-Slab Boundary (5 extruded strata + vertical facet ribs!)
+      const traceBoundary = (dy: number, inset = 0) => {
         ctx.beginPath();
         PENGCHENGBA_BOUNDARY_GPS.forEach(([lat, lon], idx) => {
-          const [px, py] = geoToPx(lat, lon, dy);
+          const iLat = lat + (31.4718 - lat) * inset;
+          const iLon = lon + (106.0095 - lon) * inset;
+          const [px, py] = geoToPx(iLat, iLon, dy);
           if (idx === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         });
         ctx.closePath();
       };
 
-      traceBoundary(11);
-      ctx.fillStyle = 'rgba(8, 30, 82, 0.65)';
+      // Deep glowing shadow base halo
+      ctx.save();
+      traceBoundary(18);
+      ctx.fillStyle = 'rgba(2, 16, 52, 0.72)';
+      ctx.shadowColor = 'rgba(0, 229, 255, 0.35)';
+      ctx.shadowBlur = 22;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(37, 99, 235, 0.45)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      ctx.restore();
 
-      traceBoundary(5);
-      ctx.fillStyle = 'rgba(12, 46, 112, 0.72)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
+      // 3 stacked crystal depth strata
+      [15, 10, 5].forEach((depth, dIdx) => {
+        traceBoundary(depth);
+        ctx.fillStyle = dIdx === 0 ? 'rgba(8, 28, 84, 0.78)' : dIdx === 1 ? 'rgba(12, 42, 114, 0.82)' : 'rgba(14, 58, 138, 0.84)';
+        ctx.fill();
+        ctx.strokeStyle = dIdx === 0 ? 'rgba(37, 99, 235, 0.58)' : 'rgba(56, 189, 248, 0.42)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      });
 
-      // Top glowing map face + clipped real GPS grid & holographic scan wave
+      // Vertical glowing crystal side-wall facet ribs connecting top polygon to base slab
+      ctx.save();
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.42)';
+      ctx.lineWidth = 1;
+      PENGCHENGBA_BOUNDARY_GPS.forEach(([lat, lon]) => {
+        const [xTop, yTop] = geoToPx(lat, lon, 0);
+        const [xBot, yBot] = geoToPx(lat, lon, 15);
+        ctx.beginPath();
+        ctx.moveTo(xTop, yTop);
+        ctx.lineTo(xBot, yBot);
+        ctx.stroke();
+      });
+      ctx.restore();
+
+      // Top glowing crystal map face + clipped real GPS grid, topographic contours, parcel dots & scan wave
       ctx.save();
       traceBoundary(0);
-      const mapFill = ctx.createLinearGradient(originX, originY, originX + usedW, originY + usedH);
-      mapFill.addColorStop(0, 'rgba(10, 44, 106, 0.84)');
-      mapFill.addColorStop(0.5, 'rgba(7, 29, 76, 0.90)');
-      mapFill.addColorStop(1, 'rgba(16, 38, 96, 0.84)');
+      const mapFill = ctx.createRadialGradient(mapCenterPx[0], mapCenterPx[1] - 12, 10, mapCenterPx[0], mapCenterPx[1], usedW * 0.72);
+      mapFill.addColorStop(0, 'rgba(14, 68, 148, 0.86)');
+      mapFill.addColorStop(0.55, 'rgba(8, 34, 88, 0.92)');
+      mapFill.addColorStop(1, 'rgba(5, 20, 62, 0.94)');
       ctx.fillStyle = mapFill;
       ctx.fill();
       ctx.clip();
 
+      // Nested glowing topographic elevation contour rings inside Pengchengba
+      [0.18, 0.38, 0.6].forEach((inset, idx) => {
+        traceBoundary(0, inset);
+        ctx.strokeStyle = idx === 0 ? 'rgba(0, 229, 255, 0.2)' : 'rgba(56, 189, 248, 0.13)';
+        ctx.lineWidth = 0.9;
+        ctx.setLineDash(idx === 1 ? [4, 4] : []);
+        ctx.stroke();
+      });
+      ctx.setLineDash([]);
+
       // Metric lat/lon micro-grid (every ~250m)
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
-      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
+      ctx.lineWidth = 0.75;
       const gridStepPx = Math.max(18, metersToPx(250));
       for (let gx = originX; gx < originX + usedW; gx += gridStepPx) {
         ctx.beginPath();
@@ -1839,23 +2133,37 @@ export function PengchengbaHoloMapCanvas({
         ctx.stroke();
       }
 
-      // Sweeping holographic wave across real Pengchengba peninsula
-      const sweepX = originX + (((t * 0.24) % 1.4) - 0.2) * usedW;
-      const swg = ctx.createLinearGradient(sweepX - 42, 0, sweepX + 42, 0);
+      // Twinkling village parcel & settlement micro-lights inside the map
+      parcelClusters.forEach((dot) => {
+        const [dx, dy] = geoToPx(dot.lat, dot.lon);
+        const alpha = 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(t * 2.3 + dot.phase));
+        ctx.fillStyle = dot.warm ? `rgba(251, 191, 36, ${alpha.toFixed(2)})` : `rgba(125, 249, 255, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(dx, dy, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Sweeping holographic radar wave across real Pengchengba peninsula
+      const sweepX = originX + (((t * 0.22) % 1.4) - 0.2) * usedW;
+      const swg = ctx.createLinearGradient(sweepX - 48, 0, sweepX + 48, 0);
       swg.addColorStop(0, 'rgba(0, 229, 255, 0)');
-      swg.addColorStop(0.5, 'rgba(0, 229, 255, 0.22)');
+      swg.addColorStop(0.5, 'rgba(0, 255, 215, 0.22)');
       swg.addColorStop(1, 'rgba(0, 229, 255, 0)');
       ctx.fillStyle = swg;
-      ctx.fillRect(sweepX - 42, originY, 84, usedH);
+      ctx.fillRect(sweepX - 48, originY, 96, usedH);
       ctx.restore();
 
-      // Bright neon outer Pengchengba boundary outline
+      // Bright neon outer Pengchengba boundary outline + double white core highlight
       ctx.save();
       traceBoundary(0);
       ctx.strokeStyle = '#00e5ff';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.4;
       ctx.shadowColor = '#00e5ff';
-      ctx.shadowBlur = 12;
+      ctx.shadowBlur = 14;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(214, 252, 255, 0.72)';
+      ctx.lineWidth = 0.9;
+      ctx.shadowBlur = 0;
       ctx.stroke();
       ctx.restore();
 
@@ -1918,6 +2226,8 @@ export function PengchengbaHoloMapCanvas({
         return {
           id: p.id,
           name: cleanName,
+          lat,
+          lon,
           x: px,
           y: py,
           major: isMainHub,
@@ -1941,17 +2251,17 @@ export function PengchengbaHoloMapCanvas({
       ) => {
         const mx = (ax + bx) / 2;
         const dist = Math.hypot(bx - ax, by - ay);
-        const my = (ay + by) / 2 - Math.min(54, Math.max(18, dist * 0.28));
+        const my = (ay + by) / 2 - Math.min(58, Math.max(20, dist * 0.3));
 
         ctx.beginPath();
         ctx.moveTo(ax, ay);
         ctx.quadraticCurveTo(mx, my, bx, by);
-        ctx.strokeStyle = boost ? `${color}99` : `${color}34`;
-        ctx.lineWidth = boost ? 1.8 : 1.05;
+        ctx.strokeStyle = boost ? `${color}aa` : `${color}3a`;
+        ctx.lineWidth = boost ? 1.9 : 1.1;
         ctx.stroke();
 
-        const tailLen = 0.24;
-        const steps = 14;
+        const tailLen = 0.26;
+        const steps = 16;
         for (let s = 0; s < steps; s++) {
           const p0 = progress - (s / steps) * tailLen;
           const p1 = progress - ((s + 1) / steps) * tailLen;
@@ -1960,13 +2270,13 @@ export function PengchengbaHoloMapCanvas({
           const u1 = Math.max(0, Math.min(1, p1));
           const qx = (u: number) => (1 - u) * (1 - u) * ax + 2 * (1 - u) * u * mx + u * u * bx;
           const qy = (u: number) => (1 - u) * (1 - u) * ay + 2 * (1 - u) * u * my + u * u * by;
-          const alpha = (1 - s / steps) * (boost ? 1 : 0.9);
+          const alpha = (1 - s / steps) * (boost ? 1 : 0.92);
           ctx.beginPath();
           ctx.moveTo(qx(u0), qy(u0));
           ctx.lineTo(qx(u1), qy(u1));
           ctx.strokeStyle = color;
           ctx.globalAlpha = alpha;
-          ctx.lineWidth = (1 - s / steps) * (boost ? 3.2 : 2.2);
+          ctx.lineWidth = (1 - s / steps) * (boost ? 3.4 : 2.4);
           ctx.stroke();
         }
         ctx.globalAlpha = 1;
@@ -1978,9 +2288,9 @@ export function PengchengbaHoloMapCanvas({
           ctx.save();
           ctx.fillStyle = '#ffffff';
           ctx.shadowColor = color;
-          ctx.shadowBlur = 12;
+          ctx.shadowBlur = 14;
           ctx.beginPath();
-          ctx.arc(hx, hy, boost ? 3.4 : 2.4, 0, Math.PI * 2);
+          ctx.arc(hx, hy, boost ? 3.6 : 2.6, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
@@ -2016,49 +2326,98 @@ export function PengchengbaHoloMapCanvas({
         }
       });
 
+      // Auto-cycling spotlight hub (rotates smoothly every 2.8s!)
+      const spotIdx = Math.floor(t / 2.8) % Math.max(1, projected.length);
+      const spotHub = projected[spotIdx];
+
       // 6. Pulsing Village Hub Beacons + Light Pillars + Non-Overlapping Smart Labels
       projected.forEach((p, idx) => {
+        const isSpot = idx === spotIdx;
         const pulse = (t * 0.78 + idx * 0.23) % 1;
-        const ringColor = p.major
-          ? `rgba(251, 191, 36, ${(1 - pulse) * 0.82})`
-          : p.standby
-            ? `rgba(192, 132, 252, ${(1 - pulse) * 0.65})`
-            : `rgba(0, 229, 255, ${(1 - pulse) * 0.65})`;
+        const ringColor = isSpot
+          ? `rgba(95, 255, 224, ${(1 - pulse) * 0.95})`
+          : p.major
+            ? `rgba(251, 191, 36, ${(1 - pulse) * 0.82})`
+            : p.standby
+              ? `rgba(192, 132, 252, ${(1 - pulse) * 0.65})`
+              : `rgba(0, 229, 255, ${(1 - pulse) * 0.65})`;
         ctx.strokeStyle = ringColor;
-        ctx.lineWidth = 1.25;
+        ctx.lineWidth = isSpot ? 1.8 : 1.25;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 3.5 + pulse * (p.major ? 16 : 11), 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 3.5 + pulse * (isSpot ? 20 : p.major ? 16 : 11), 0, Math.PI * 2);
         ctx.stroke();
 
-        if (p.major) {
-          const pg = ctx.createLinearGradient(p.x, p.y, p.x, p.y - 24);
-          pg.addColorStop(0, 'rgba(251, 191, 36, 0.85)');
-          pg.addColorStop(1, 'rgba(251, 191, 36, 0)');
+        // Tactical lock reticle on spotlight hub
+        if (isSpot) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(95, 255, 224, 0.85)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 9.5, t * 2, t * 2 + Math.PI * 1.45);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (p.major || isSpot) {
+          const beamH = p.major ? 28 : 22;
+          const pg = ctx.createLinearGradient(p.x, p.y, p.x, p.y - beamH);
+          pg.addColorStop(0, p.major ? 'rgba(251, 191, 36, 0.9)' : 'rgba(95, 255, 224, 0.85)');
+          pg.addColorStop(1, 'rgba(0, 229, 255, 0)');
           ctx.strokeStyle = pg;
-          ctx.lineWidth = 2.2;
+          ctx.lineWidth = p.major ? 2.4 : 1.8;
           ctx.beginPath();
           ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x, p.y - 24);
+          ctx.lineTo(p.x, p.y - beamH);
           ctx.stroke();
         }
 
         ctx.save();
-        ctx.fillStyle = p.major ? '#fde047' : p.standby ? '#d8b4fe' : '#7ef9ff';
-        ctx.shadowColor = p.major ? '#f59e0b' : p.standby ? '#a855f7' : '#00e5ff';
-        ctx.shadowBlur = 9;
+        ctx.fillStyle = isSpot ? '#ffffff' : p.major ? '#fde047' : p.standby ? '#d8b4fe' : '#7ef9ff';
+        ctx.shadowColor = isSpot ? '#00ffc8' : p.major ? '#f59e0b' : p.standby ? '#a855f7' : '#00e5ff';
+        ctx.shadowBlur = isSpot ? 14 : 9;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.major ? 4.0 : 3.0, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, isSpot ? 4.4 : p.major ? 4.0 : 3.0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
         // Crisp smart-offset label clamped inside canvas
         const lx = Math.max(8, Math.min(w - 8, p.x + p.dx));
         const ly = Math.max(14, Math.min(h - 10, p.y + p.dy));
-        ctx.font = p.major ? '700 10.5px "Segoe UI", "PingFang SC", sans-serif' : '500 9.5px "Segoe UI", "PingFang SC", sans-serif';
+        ctx.font = p.major || isSpot ? '700 10.5px "Segoe UI", "PingFang SC", sans-serif' : '500 9.5px "Segoe UI", "PingFang SC", sans-serif';
         ctx.textAlign = p.align;
-        ctx.fillStyle = p.major ? '#fef08a' : p.standby ? '#e9d5ff' : '#cdeaff';
+        ctx.fillStyle = isSpot ? '#ffffff' : p.major ? '#fef08a' : p.standby ? '#e9d5ff' : '#cdeaff';
         ctx.fillText(p.name, lx, ly);
       });
+
+      // 6b. Auto-Cycling Floating Glass Telemetry HUD Callout for Spotlight Hub (top-right corner of map)
+      if (spotHub) {
+        ctx.save();
+        const cardW = 148;
+        const cardH = 42;
+        const cxCard = w - cardW - 10;
+        const cyCard = 10;
+        ctx.fillStyle = 'rgba(4, 18, 44, 0.84)';
+        ctx.strokeStyle = 'rgba(0, 229, 255, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(cxCard, cyCard, cardW, cardH, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        // Glowing top edge bar
+        ctx.fillStyle = '#00ffc8';
+        ctx.fillRect(cxCard + 8, cyCard, 28, 1.8);
+
+        ctx.textAlign = 'left';
+        ctx.font = '700 10.5px "Segoe UI", "PingFang SC", sans-serif';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(`${spotHub.id} · ${spotHub.name}`, cxCard + 9, cyCard + 16);
+
+        ctx.font = '500 9px ui-monospace, Consolas, monospace';
+        ctx.fillStyle = '#7ef9ff';
+        ctx.fillText(`${spotHub.lat.toFixed(4)}°N  ${spotHub.lon.toFixed(4)}°E`, cxCard + 9, cyCard + 32);
+        ctx.restore();
+      }
 
       // 7. Subtle North Compass Rose (top-left) & 500m Scale Bar (bottom-left)
       ctx.save();

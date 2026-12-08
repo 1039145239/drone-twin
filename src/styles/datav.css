@@ -1332,6 +1332,193 @@ body[data-role="D"] .vignette {
   display: block;
 }
 
+/* ==================== 9. FLAGSHIP LUXURY DETAILS (COSMOS / HUD TOOLTIP / LED PILLARS / MEDALS) ==================== */
+.dv-ambient-canvas {
+  position: fixed;
+  top: 54px;
+  left: 0;
+  width: 100vw;
+  height: calc(100vh - 54px);
+  pointer-events: none;
+  z-index: 0;
+}
+.board-a > *:not(.dv-ambient-canvas),
+.board-d > *:not(.dv-ambient-canvas) {
+  position: relative;
+  z-index: 1;
+}
+
+/* Beveled luxury card header sheen */
+.dv-box-head {
+  background: linear-gradient(90deg, rgba(0, 229, 255, 0.14) 0%, rgba(37, 99, 235, 0.05) 58%, transparent 100%);
+  margin: -11px -13px 6px;
+  padding: 8px 13px 7px;
+  border-bottom: 1px solid rgba(0, 229, 255, 0.2);
+}
+
+/* Split-flap mechanical hinge crease on glowing counter tiles */
+.dv-flip-tile {
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(175, 250, 255, 0.35), 0 0 10px rgba(0, 229, 255, 0.18);
+}
+.dv-flip-tile::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: rgba(2, 10, 28, 0.65);
+  box-shadow: 0 1px 0 rgba(125, 249, 255, 0.16);
+  pointer-events: none;
+}
+
+/* Auto-tracking floating glass HUD tooltip on Wave Charts */
+@keyframes dvNodePulse {
+  0%, 100% { transform: scale(1); opacity: 0.72; }
+  50% { transform: scale(1.22); opacity: 0.32; }
+}
+.dv-node-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: dvNodePulse 1.8s ease-in-out infinite;
+}
+.dv-wave-hud-tip {
+  position: absolute;
+  z-index: 4;
+  min-width: 104px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: rgba(3, 16, 42, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(0, 229, 255, 0.44);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(125, 249, 255, 0.28);
+  pointer-events: none;
+  transition: left 0.45s cubic-bezier(0.22, 1, 0.36, 1), top 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dv-wave-tip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 3px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid rgba(0, 229, 255, 0.18);
+  font-size: 9.5px;
+  color: #cdeaff;
+}
+.dv-wave-tip-head b {
+  color: #7ef9ff;
+  font-family: ui-monospace, Consolas, monospace;
+}
+.dv-wave-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9.5px;
+  color: #96c7ec;
+  line-height: 1.45;
+}
+.dv-wave-tip-row i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.dv-wave-tip-row b {
+  margin-left: auto;
+  font-family: ui-monospace, Consolas, monospace;
+  font-weight: 700;
+}
+
+/* 3D Segmented LED Vertical Energy Pillars */
+@keyframes dvPillarPulse {
+  0% { transform: translateY(110%); opacity: 0; }
+  25% { opacity: 0.7; }
+  80% { opacity: 0.5; }
+  100% { transform: translateY(-130%); opacity: 0; }
+}
+.dv-vbar-track {
+  position: relative;
+  width: 100%;
+  max-width: 26px;
+  background: linear-gradient(180deg, rgba(14, 52, 112, 0.14) 0%, rgba(4, 22, 54, 0.52) 100%);
+  border: 1px solid rgba(0, 229, 255, 0.16);
+}
+.dv-vbar-led {
+  overflow: hidden;
+}
+.dv-vbar-pulse {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 36%;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 100%);
+  animation: dvPillarPulse 3.2s linear infinite;
+  pointer-events: none;
+}
+.dv-vbar-base-glow {
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  bottom: -3px;
+  height: 7px;
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+/* Beveled Metallic Rank Medals + Glowing Spectrum Leading Tip */
+.dv-rank-idx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 19px;
+  border-radius: 4px;
+  background: rgba(14, 78, 168, 0.28);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  color: #8beeff;
+  font-size: 10px;
+}
+.dv-rank-idx.rank-1 {
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.35), rgba(180, 83, 9, 0.42));
+  border-color: rgba(253, 224, 71, 0.72);
+  color: #fef08a;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.32);
+}
+.dv-rank-idx.rank-2 {
+  background: linear-gradient(135deg, rgba(0, 229, 255, 0.3), rgba(37, 99, 235, 0.42));
+  border-color: rgba(125, 249, 255, 0.65);
+  color: #e0fcff;
+  box-shadow: 0 0 8px rgba(0, 229, 255, 0.28);
+}
+.dv-rank-idx.rank-3 {
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.32), rgba(79, 70, 229, 0.42));
+  border-color: rgba(192, 132, 252, 0.65);
+  color: #f3e8ff;
+}
+.dv-rank-track {
+  height: 7px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.16);
+}
+.dv-rank-fill {
+  overflow: visible;
+}
+.dv-rank-tip {
+  position: absolute;
+  right: -2px;
+  top: 50%;
+  width: 5px;
+  height: 7px;
+  border-radius: 2px;
+  transform: translateY(-50%);
+  display: block;
+}
+
 /* Compact tables inside A/D secondary tabs */
 .board-a .wb-table-compact th,
 .board-a .wb-table-compact td {

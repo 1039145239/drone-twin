@@ -6,6 +6,7 @@ import { showAlert, showPrompt } from '../utils/dialog';
 import { BatteryCurveSvg, DonutSvg, DroneScaleCompareSvg, SensitivitySvg, fmt } from './ChartsSvg';
 import {
   DigitalFlipCounter,
+  HoloAmbientBackdrop,
   HoloDroneCanvas,
   HoloLiveTicker,
   HoloRankBars,
@@ -423,6 +424,7 @@ export function RoleAView() {
 
   return createPortal(
     <>
+      <HoloAmbientBackdrop />
       <div className="dv-subbar">
         <div className="dv-subbar-left">
           <div className="dv-subbar-title">

@@ -5,6 +5,7 @@ import { showAlert, showConfirm } from '../utils/dialog';
 import { DonutSvg, Trend7dSvg, fmt } from './ChartsSvg';
 import {
   DigitalFlipCounter,
+  HoloAmbientBackdrop,
   HoloLiveTicker,
   HoloRankBars,
   HoloRingGauges,
@@ -339,6 +340,7 @@ export function RoleDView() {
 
   return createPortal(
     <>
+      <HoloAmbientBackdrop />
       <div className="dv-subbar">
         <div className="dv-subbar-left">
           <div className="dv-subbar-title">
