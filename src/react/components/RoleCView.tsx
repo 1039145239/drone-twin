@@ -179,10 +179,11 @@ export function RoleCView() {
     }
   }, [snap?.defaultDispatchMode, userPickedMode]);
 
-  // Gate 5-light reveal animation
+  // Gate 5-light sequential laser-ignition animation
+  const [gateAnimNonce, setGateAnimNonce] = useState(0);
   useEffect(() => {
     if (!pending) return;
-    setGateAnimStep(1);
+    setGateAnimStep(0);
     const id = window.setInterval(() => {
       setGateAnimStep((prev) => {
         if (prev >= 5) {
@@ -191,9 +192,9 @@ export function RoleCView() {
         }
         return prev + 1;
       });
-    }, 150);
+    }, 210);
     return () => window.clearInterval(id);
-  }, [pending?.order.id]);
+  }, [pending?.order.id, gateAnimNonce]);
 
   async function refreshOrdersAndSnap() {
     try {
@@ -1205,13 +1206,28 @@ export function RoleCView() {
           }}
         >
           <div className="wb-box c-match-modal-box">
+            <span className="c-match-laser-top" aria-hidden="true" />
+            <span className="c-match-laser-bottom" aria-hidden="true" />
             <div className="c-match-modal-head">
               <div className="c-match-modal-title-group">
-                <span className="dv-pulse-orb cyan" />
+                <div className="c-match-holo-badge" aria-hidden="true">
+                  <span className="c-match-holo-ring" />
+                  <span className="c-match-holo-core" />
+                </div>
                 <div>
-                  <h3 id="five-gate-match-title" className="c-match-modal-title">
-                    五约束亮灯撮合指挥舱 · {pendingFromName} → {pendingToName}
-                  </h3>
+                  <div className="c-match-title-row">
+                    <h3 id="five-gate-match-title" className="c-match-modal-title">
+                      五约束亮灯撮合指挥舱
+                    </h3>
+                    <div className="c-match-route-pill">
+                      <span>{pendingFromName}</span>
+                      <span className="c-match-route-track" aria-hidden="true">
+                        <i className="c-match-route-pulse" />
+                        <em>✈</em>
+                      </span>
+                      <span>{pendingToName}</span>
+                    </div>
+                  </div>
                   <div className="c-match-modal-sub">
                     <span>订单号 <b>{pending.order.id}</b></span>
                     <span>载荷 <b>{pending.order.weight_kg} kg</b></span>
@@ -1222,30 +1238,46 @@ export function RoleCView() {
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                className="cmd tiny"
-                onClick={() => setPending(null)}
-              >
-                收起撮合 ✕
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="cmd tiny c-match-rescan-btn"
+                  onClick={() => setGateAnimNonce((n) => n + 1)}
+                  title="重新播放五约束激光逐项亮灯校核"
+                >
+                  ↻ 重新校核
+                </button>
+                <button
+                  type="button"
+                  className="cmd tiny"
+                  onClick={() => setPending(null)}
+                >
+                  收起撮合 ✕
+                </button>
+              </div>
             </div>
 
             {/* 5-Column Horizontal Glowing Constraint Gate Cards */}
             <div className="c-gate-grid5">
               {GATE_DEFS.map(([gKey, gLabel], idx) => {
                 const lit = idx + 1 <= gateAnimStep;
+                const scanning = idx === gateAnimStep && gateAnimStep < 5;
                 const passCnt = cands.filter((c) => c.gates?.[gKey]?.ok).length;
+                const passPct = cands.length ? Math.round((passCnt / cands.length) * 100) : 0;
                 const topCand = cands[0];
-                const stateCls = !lit ? 'wait' : passCnt > 0 ? 'pass' : 'fail';
+                const stateCls = !lit ? (scanning ? 'scanning' : 'wait') : passCnt > 0 ? 'pass' : 'fail';
                 const detailTxt = lit
                   ? topCand?.gates?.[gKey]?.detail || (passCnt > 0 ? '已通过实时约束校核' : '暂无运力满足本项阈值')
-                  : '正在同步实时遥测与成本参数…';
+                  : scanning
+                    ? '激光雷达实时校核中…'
+                    : '等待前置约束完成…';
                 return (
-                  <div key={gKey} className={`c-gate-card ${stateCls}`}>
+                  <div key={`${gKey}-${gateAnimNonce}`} className={`c-gate-card ${stateCls}`}>
+                    {scanning && <span className="c-gate-scan-beam" aria-hidden="true" />}
                     <div className="c-gate-card-top">
-                      <span className={`gate-lamp ${stateCls}`} />
+                      <span className={`gate-lamp ${!lit ? 'wait' : passCnt > 0 ? 'pass' : 'fail'}`} />
                       <span className="c-gate-card-name">{gLabel}</span>
+                      <span className="c-gate-card-step">0{idx + 1}</span>
                     </div>
                     <div className="c-gate-card-count">
                       {lit ? (
@@ -1254,8 +1286,14 @@ export function RoleCView() {
                           <span>/{cands.length} 架达标</span>
                         </>
                       ) : (
-                        <span>校核中…</span>
+                        <span className="c-gate-scanning-txt">{scanning ? 'SCANNING…' : 'STANDBY'}</span>
                       )}
+                    </div>
+                    <div className="c-gate-energy-track" aria-hidden="true">
+                      <i
+                        className="c-gate-energy-fill"
+                        style={{ width: lit ? `${Math.max(passCnt > 0 ? 12 : 100, passPct)}%` : scanning ? '55%' : '0%' }}
+                      />
                     </div>
                     <div className="c-gate-card-detail" title={detailTxt}>{detailTxt}</div>
                   </div>
@@ -1289,7 +1327,7 @@ export function RoleCView() {
                       </tr>
                     </thead>
                     <tbody>
-                      {cands.map((c) => {
+                      {cands.map((c, rowIdx) => {
                         const isRejectedHard = Boolean(c.reject && !c.businessOverrideEligible);
                         const costTxt = Number.isFinite(c.unit_cost) ? `¥${Number(c.unit_cost).toFixed(2)}` : '—';
                         const marginNum = Number(c.est_margin);
@@ -1298,7 +1336,8 @@ export function RoleCView() {
                           <tr
                             key={c.drone}
                             aria-label={`${c.drone} 派单校核`}
-                            className={isRejectedHard ? 'is-rejected' : c.businessOverrideEligible ? 'is-override' : 'is-eligible'}
+                            style={{ '--row-delay': `${Math.min(rowIdx, 11) * 32}ms` } as React.CSSProperties}
+                            className={`c-match-tr-reveal ${isRejectedHard ? 'is-rejected' : c.businessOverrideEligible ? 'is-override' : 'is-eligible'}`}
                           >
                             <td>
                               <div className="c-mt-drone">
@@ -1352,7 +1391,7 @@ export function RoleCView() {
                               {!c.reject ? (
                                 <button
                                   type="button"
-                                  className="ctrl small go"
+                                  className="ctrl small go c-mt-cta-glow"
                                   disabled={dispatchControlsBusy || isMelt}
                                   onClick={() => sendDispatchAction('/api/orders/dispatch', pending.order.id, { droneId: c.drone, mode: cDispatchMode })}
                                 >
@@ -1361,7 +1400,7 @@ export function RoleCView() {
                               ) : c.businessOverrideEligible ? (
                                 <button
                                   type="button"
-                                  className="cmd tiny warn business-override c-mt-override-btn"
+                                  className="cmd tiny warn business-override c-mt-override-btn c-mt-cta-glow"
                                   disabled={dispatchControlsBusy || isMelt || !matchVerified}
                                   title={matchVerified ? '前四项约束全部达标，点击可经营特批放行第⑤项毛利约束' : '正在同步最新五约束校核…'}
                                   onClick={() =>
@@ -1394,9 +1433,20 @@ export function RoleCView() {
                 </div>
               </>
             ) : (
-              <div className="c-match-scanning">
-                <span className="dv-pulse-orb cyan" />
-                <span>正在逐项亮灯校核 5 维硬约束与单机动态成本…</span>
+              <div className="c-match-scanning-hud">
+                <div className="c-scan-radar-ring" aria-hidden="true">
+                  <span className="c-scan-radar-outer" />
+                  <span className="c-scan-radar-inner" />
+                  <span className="c-scan-radar-sweep" />
+                  <b className="c-scan-radar-step">{gateAnimStep}/5</b>
+                </div>
+                <div className="c-scan-hud-copy">
+                  <b>低空多维硬约束全息扫描中 · STEP {Math.min(5, gateAnimStep + 1)}/5</b>
+                  <span>正在同步机队实时 GPS 航距、载荷冗余、电芯 SOC、空域排班与单机动态成本模型…</span>
+                </div>
+                <div className="c-scan-progress-track">
+                  <i style={{ width: `${Math.min(100, (gateAnimStep + 1) * 20)}%` }} />
+                </div>
               </div>
             )}
           </div>
