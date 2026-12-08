@@ -1,5 +1,14 @@
-const { parseOrderExtra, orderGroupKey, summarizeFulfillment } = require('./order_fulfillment');
+const { parseOrderExtra, summarizeFulfillment } = require('./order_fulfillment');
 const { AppError } = require('./lib/errors');
+
+function orderGroupKey(row) {
+  const extra = row?.extra || {};
+  if (!extra.splitGroupId) return `order:${row.id}`;
+  if (extra.originalKg != null || extra.source === 'miniapp') {
+    return `order:${String(row.id || '').split('-')[0]}`;
+  }
+  return `split:${extra.splitGroupId}:${row.from_port || ''}:${row.to_port || ''}`;
+}
 
 const DEFAULT_CREDIT_LIMIT = 2000;
 const BILL_GRACE_DAYS = 7;

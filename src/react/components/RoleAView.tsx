@@ -161,8 +161,8 @@ export function RoleAView() {
         signal: AbortSignal.timeout(4500),
       });
       if (!res.ok) return;
-      const data = (await res.json()) as FarmerProfitPayload;
-      setFarmerProfit(data);
+      const data = (await res.json()) as { ok?: boolean; profit?: FarmerProfitPayload } & Partial<FarmerProfitPayload>;
+      setFarmerProfit(data.profit ?? (data as FarmerProfitPayload));
     } catch {
       /* ignore */
     }
@@ -1568,9 +1568,8 @@ export function RoleAView() {
                           <th>批次/航线</th>
                           <th>作业时长</th>
                           <th>电池损耗</th>
-                          <th>维护频次</th>
-                          <th>人工干预</th>
-                          <th>核算总成本</th>
+                          <th>维保/人工</th>
+                          <th>核算成本</th>
                           <th>实收/毛利</th>
                         </tr>
                       </thead>
@@ -1579,22 +1578,21 @@ export function RoleAView() {
                           <tr key={b.batchId}>
                             <td>
                               <b style={{ color: '#7ef9ff' }}>{b.batchId}</b>
-                              <div className="muted" style={{ fontSize: 11 }}>{b.route}</div>
+                              <div className="muted" style={{ fontSize: 10.5 }}>{b.route}</div>
                             </td>
                             <td>
                               {b.durationMin}m
-                              <div className="muted" style={{ fontSize: 11 }}>¥{fmt(b.durationCost, 1)}</div>
+                              <div className="muted" style={{ fontSize: 10.5 }}>¥{fmt(b.durationCost, 1)}</div>
                             </td>
                             <td>¥{fmt(b.batteryWearCost, 1)}</td>
-                            <td>¥{fmt(b.maintFreqCost, 1)}</td>
                             <td>
-                              {b.manualInterveneMin}m
-                              <div className="muted" style={{ fontSize: 11 }}>¥{fmt(b.manualCost, 1)}</div>
+                              ¥{fmt(b.maintFreqCost + b.manualCost, 1)}
+                              <div className="muted" style={{ fontSize: 10.5 }}>人工 {b.manualInterveneMin}m</div>
                             </td>
                             <td>
                               <b style={{ color: '#fde047' }}>¥{fmt(b.totalTaskCost, 1)}</b>
                             </td>
-                            <td>
+                            <td style={{ whiteSpace: 'nowrap' }}>
                               <span>¥{fmt(b.actualPrice, 0)}</span>{' '}
                               <b style={{ color: b.margin >= 0 ? '#34d399' : '#fb7185' }}>
                                 ({b.margin >= 0 ? '+' : ''}¥{fmt(b.margin, 0)})

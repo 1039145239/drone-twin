@@ -2102,16 +2102,25 @@ body[data-role="D"] .vignette {
 
 
 /* ==================== 12. JUDGE-GRADE STAGE-READY PLAN A LARGE SCALE (ROLE D & A) ==================== */
+#react-board-a,
+#react-board-d {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  height: 100%;
+  gap: 8px;
+}
 .dv-judge-shell {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 9px;
   height: 100%;
   min-height: 0;
 }
 .dv-judge-flips {
   grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-  gap: 12px !important;
+  gap: 10px !important;
   flex-shrink: 0;
 }
 @media (max-width: 1100px) {
@@ -2125,20 +2134,20 @@ body[data-role="D"] .vignette {
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
-  gap: 12px;
+  gap: 10px;
   align-items: stretch;
 }
 .dv-judge-col {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   min-height: 0;
 }
 .dv-judge-sub2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
   min-height: 0;
 }
 .dv-judge-grid2x2 {
@@ -2146,8 +2155,8 @@ body[data-role="D"] .vignette {
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1.08fr) minmax(0, 1fr);
-  gap: 12px;
+  grid-template-rows: minmax(0, 1.04fr) minmax(0, 1fr);
+  gap: 10px;
   align-items: stretch;
 }
 @media (max-width: 980px) {
@@ -2162,91 +2171,91 @@ body[data-role="D"] .vignette {
 
 /* Stage-visible large typography & high-contrast flip tiles inside Role D & Judge-mode boards */
 .dv-d-judge .dv-box {
-  padding: 13px 16px !important;
+  padding: 10px 13px !important;
 }
 .dv-d-judge .dv-box-head {
-  margin: -13px -16px 8px;
-  padding: 9px 16px 8px;
+  margin: -10px -13px 6px;
+  padding: 7px 13px 6px;
 }
 .dv-d-judge .dv-box-title {
-  font-size: 15px;
-  letter-spacing: 0.05em;
+  font-size: 14.5px;
+  letter-spacing: 0.04em;
 }
 .dv-d-judge .dv-box-title::before {
   width: 4px;
-  height: 16px;
+  height: 15px;
 }
 .dv-d-judge .dv-box-meta {
-  font-size: 12px;
+  font-size: 11.5px;
 }
 .dv-d-judge .dv-flip-card {
-  padding: 12px 14px;
+  padding: 9px 12px;
 }
 .dv-d-judge .dv-flip-lbl {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: #a9dbff;
 }
 .dv-d-judge .dv-flip-tile {
-  min-width: 23px;
-  height: 32px;
-  font-size: 19px;
+  min-width: 22px;
+  height: 30px;
+  font-size: 18px;
 }
 .dv-d-judge .dv-flip-prefix,
 .dv-d-judge .dv-flip-sign {
-  font-size: 17px;
+  font-size: 16px;
 }
 .dv-d-judge .dv-flip-unit {
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .dv-d-judge .dv-flip-sub {
-  font-size: 11.5px;
+  font-size: 11px;
   color: #8cc4ea;
-  margin-top: 6px;
+  margin-top: 4px;
 }
 .dv-d-judge .kv {
-  font-size: 13px;
-  padding: 5px 0;
+  font-size: 12.5px;
+  padding: 4px 0;
 }
 .dv-d-judge .wb-table thead th {
-  font-size: 12.5px !important;
-  padding: 8px 8px !important;
+  font-size: 12px !important;
+  padding: 6px 5px !important;
 }
 .dv-d-judge .wb-table tbody td {
-  font-size: 12.5px !important;
-  padding: 8px 8px !important;
+  font-size: 12px !important;
+  padding: 6px 5px !important;
 }
 .dv-d-judge .dv-rank-name,
 .dv-d-judge .dv-rank-val {
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .dv-d-judge .dv-rank-track {
-  height: 9px;
+  height: 8px;
 }
 .dv-d-judge .dv-vbar-val {
-  font-size: 12px;
+  font-size: 11.5px;
 }
 .dv-d-judge .dv-vbar-lbl {
-  font-size: 11.5px;
+  font-size: 11px;
 }
 .dv-d-judge .dv-vbar-track {
-  max-width: 34px;
+  max-width: 32px;
 }
 .dv-d-judge .dv-ring-lbl {
-  font-size: 11.5px;
+  font-size: 11px;
 }
 .dv-d-judge .dv-audit-row-desc {
-  font-size: 12px;
+  font-size: 11.5px;
 }
 .dv-d-judge-subbar .dv-subbar-title {
-  font-size: 14.5px;
+  font-size: 14px;
 }
 .dv-d-judge-subbar .dv-subtab {
-  padding: 6px 14px;
-  font-size: 12.5px;
+  padding: 5px 12px;
+  font-size: 12px;
 }
 .board-d .d-footer-metrics {
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 /* ==================== 13. ROLE A CLOSED-LOOP PIPELINE, HEATMAP & PLAN A CARDS ==================== */
@@ -2254,50 +2263,53 @@ body[data-role="D"] .vignette {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
-  margin-bottom: 8px;
+  padding: 5px 10px;
+  margin-bottom: 0;
   border-radius: 7px;
   background: linear-gradient(90deg, rgba(4, 18, 44, 0.88), rgba(7, 28, 66, 0.82), rgba(4, 18, 44, 0.88));
   border: 1px solid rgba(0, 229, 255, 0.28);
   box-shadow: inset 0 0 18px rgba(0, 229, 255, 0.08), 0 4px 16px rgba(0, 0, 0, 0.28);
   flex-shrink: 0;
-  overflow-x: auto;
+  overflow: hidden;
 }
 .dv-pipeline-lead {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: 5px;
+  font-size: 11.5px;
   font-weight: 700;
   color: #7ef9ff;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   white-space: nowrap;
   padding-right: 8px;
   border-right: 1px solid rgba(0, 229, 255, 0.24);
+  flex-shrink: 0;
 }
 .dv-pipeline-steps {
-  flex: 1;
+  flex: 1 1 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
 }
 .dv-pipe-node {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 5px 8px;
+  gap: 4px;
+  padding: 4px 5px;
   border-radius: 5px;
   border: 1px solid rgba(0, 229, 255, 0.24);
   background: rgba(5, 22, 54, 0.72);
   color: #cceaff;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  overflow: hidden;
   transition: all 0.16s ease;
 }
 .dv-pipe-node:hover {
@@ -2317,14 +2329,14 @@ body[data-role="D"] .vignette {
 }
 .dv-pipe-idx {
   font-family: ui-monospace, Consolas, monospace;
-  font-size: 11px;
+  font-size: 10.5px;
   color: #5fffe0;
   opacity: 0.9;
 }
 .dv-pipe-cnt {
   font-family: ui-monospace, Consolas, monospace;
-  font-size: 11.5px;
-  padding: 1px 6px;
+  font-size: 11px;
+  padding: 0 5px;
   border-radius: 999px;
   background: rgba(0, 229, 255, 0.16);
   color: #7ef9ff;
@@ -2335,7 +2347,7 @@ body[data-role="D"] .vignette {
 }
 .dv-pipe-arrow {
   color: rgba(0, 229, 255, 0.55);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -2344,7 +2356,7 @@ body[data-role="D"] .vignette {
 .dv-anom-list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   overflow-y: auto;
   min-height: 0;
   flex: 1 1 0;
@@ -2354,8 +2366,8 @@ body[data-role="D"] .vignette {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 6px 9px;
   border-radius: 6px;
   background: rgba(5, 22, 54, 0.68);
   border: 1px solid rgba(0, 229, 255, 0.18);
@@ -2375,10 +2387,10 @@ body[data-role="D"] .vignette {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 .dv-anom-title {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
   color: #ecf8ff;
   display: flex;
@@ -2387,9 +2399,9 @@ body[data-role="D"] .vignette {
   flex-wrap: wrap;
 }
 .dv-anom-desc {
-  font-size: 11.5px;
+  font-size: 11px;
   color: #9ecdf0;
-  line-height: 1.35;
+  line-height: 1.32;
 }
 
 /* Spatiotemporal Holographic Heatmap Matrix */
@@ -2398,39 +2410,40 @@ body[data-role="D"] .vignette {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 5px;
 }
 .dv-heatmap-table {
   width: 100%;
   border-collapse: separate;
-  border-spacing: 4px;
+  border-spacing: 3px;
   table-layout: fixed;
 }
 .dv-heatmap-table th {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: #9ad2f8;
-  padding: 4px 2px;
+  padding: 2px 2px;
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .dv-heatmap-table td.dv-hm-period {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: #cceaff;
   text-align: left;
-  padding: 4px 6px;
+  padding: 2px 5px;
   white-space: nowrap;
   font-family: ui-monospace, Consolas, monospace;
 }
 .dv-hm-cell {
   text-align: center;
-  padding: 7px 4px;
-  border-radius: 5px;
+  padding: 4px 3px;
+  border-radius: 4px;
   font-family: ui-monospace, Consolas, monospace;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #e6f8ff;
   border: 1px solid rgba(0, 229, 255, 0.16);
@@ -2441,13 +2454,14 @@ body[data-role="D"] .vignette {
   box-shadow: 0 0 12px rgba(0, 229, 255, 0.4);
 }
 .dv-hm-rec {
-  padding: 7px 10px;
-  border-radius: 6px;
+  padding: 5px 9px;
+  border-radius: 5px;
   background: rgba(0, 229, 255, 0.1);
   border: 1px solid rgba(0, 229, 255, 0.34);
-  font-size: 12px;
+  font-size: 11.5px;
   color: #c9f7ff;
-  line-height: 1.4;
+  line-height: 1.35;
+  flex-shrink: 0;
 }
 
 /* Role A Profit 2x2 Compact Pill Tabs */

@@ -121,6 +121,7 @@ export function RoleCView() {
   const authenticated = useTwinSelector((s) => s.authUser !== null);
   const snap = useTwinSelector((s) => s.snapshot);
   const orders = useTwinSelector((s) => s.orders);
+  const ports = useTwinSelector((s) => s.ports);
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
 
   const [activeTab, setActiveTab] = useState<RoleCTab>('dispatch');
@@ -787,10 +788,11 @@ export function RoleCView() {
                 const cargo = String(ex.cargoName || ex.material || ex.crop || svc);
                 const scaleTxt = ex.acreage ? `${ex.acreage}亩` : `${o.weight_kg}kg`;
                 const isLiftOrder = !ex.serviceType || ex.serviceType === 'lift';
+                const portNameById = (id?: string) => (id ? ports.find((p) => p.id === id)?.name || id : '');
                 const plotTxt = isLiftOrder
-                  ? String(mem.toName || o.toName || o.to_port)
-                  : String(ex.plotName || mem.toName || o.toName || o.to_port);
-                const fromTxt = String(mem.fromName || o.fromName || o.from_port);
+                  ? String(mem.toName || o.toName || portNameById(o.to_port) || o.to_port)
+                  : String(ex.plotName || mem.toName || o.toName || portNameById(o.to_port) || o.to_port);
+                const fromTxt = String(mem.fromName || o.fromName || portNameById(o.from_port) || o.from_port);
                 const needsSplitConfirm = Boolean(mem.needsSplitConfirm ?? o.needsSplitConfirm);
                 const suggestedBatches = Number(mem.suggestedBatches ?? o.suggestedBatches ?? 2);
                 const chainTxt =
