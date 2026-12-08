@@ -4,6 +4,7 @@ import { twinStore, useTwinSelector } from '../store/twinStore';
 import { showAlert, showConfirm } from '../utils/dialog';
 import { FleetPool } from './FleetPool';
 import { DualJoystick } from './DualJoystick';
+import { BDroneTelemetry } from './BDroneTelemetry';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
 import { SciFiViewportHud } from './HoloVisuals';
 import type { AwaitingBOrder, DroneSnapshot, FaultIncident, FleetPolicy, MaintAdviceItem, NoFlyZone, TwinSnapshot } from '../../types/twin';
@@ -466,36 +467,6 @@ export function RoleBView() {
   const activeFaultsForB = (snap?.faultIncidents || []).filter((inc) => inc.step !== 'resolved');
   const bConflictNotices = snap?.bConflictNotices || [];
 
-  const spdMps = Number(active?.speedMps || 0);
-  const spdKmh = (spdMps * 3.6).toFixed(1);
-  const vz = Number(active?.vz || 0);
-  const rangeKm = active ? (active.rangeKm ?? ((active.battery / 100) * 9).toFixed(1)) : 0;
-  const hdg = String(Math.round(active?.heading || 0)).padStart(3, '0');
-  const routeTxt = active?.fromId && active?.toId
-    ? `${active.fromId} → ${active.toId}`
-    : active?.manual
-      ? '自由巡检空域'
-      : '—';
-
-  const telemetryRows: Array<[string, string, string, boolean]> = active
-    ? [
-        [
-          'status',
-          '连通性 / 状态',
-          `${active.status === 'fault' ? '异常离线' : '在线'} · ${KIND_STATUS[active.status] || active.status}${active.manualHolder ? ` (${active.manualHolder})` : ''}`,
-          active.status === 'fault',
-        ],
-        ['battery', '动力电池电量', `${Number(active.battery).toFixed(1)}% · 续航 ${rangeKm} km`, active.battery < 30],
-        ['speed', '水平 / 垂直速率', `${spdKmh} km/h (${spdMps.toFixed(1)} m/s) · 升降 ${vz >= 0 ? '+' : ''}${vz.toFixed(1)} m/s`, false],
-        ['alt', '相对高度 / 航向', `${Number(active.alt || 0).toFixed(1)} m · ${hdg}°`, false],
-        ['dist', '站距 / 累计航程', `${active.stationDistM || 0} m / ${active.cumDistM || 0} m`, false],
-        ['coord', '当前经纬度', `${Number(active.lon).toFixed(6)}, ${Number(active.lat).toFixed(6)}`, false],
-        ['payload', '货物挂载状态', active.payloadLoaded ? '已挂载 (带载)' : '空载待装', false],
-        ['hatch', '舱门 / 吊钩锁', active.hatchLocked ? '🔒 已锁定' : '🔓 解锁放货', !active.hatchLocked],
-        ['route', '任务航段', routeTxt, false],
-      ]
-    : [];
-
   const advList = active ? maintAdvice.filter((x) => x.droneId === active.id) : [];
   const showAdvice = advList.length ? advList : maintAdvice.slice(0, 2);
 
@@ -700,6 +671,16 @@ export function RoleBView() {
                 </div>
               ))}
             </div>
+          )}
+
+          {active && (
+            <BDroneTelemetry
+              key={active.id}
+              drone={active}
+              statusLabel={KIND_STATUS[active.status] || active.status}
+              cruiseKmh={cruiseMpsRef.current * (snap?.timeScale || 1) * 3.6}
+              lowBatteryThreshold={fleetPolicy.lowBatteryThresholdPct}
+            />
           )}
 
           {rightMode === 'zones' ? (
@@ -1312,32 +1293,6 @@ export function RoleBView() {
                     键盘：<b>W/S</b> 前进后退 · <b>A/D</b> 偏航 · <b>Q/E</b> 横移 · <b>↑↓</b> 升降 · 限速 <b>{snap?.cruiseMps ?? 11} m/s</b>
                   </div>
                 </>
-              )}
-
-              <h3 className="panel-title">机载遥测与载荷状态</h3>
-              {telemetryRows.map(([key, label, val, bad]) =>
-                key === 'coord' ? (
-                  <div key={key} className="kv kv-coord">
-                    <span className="k">{label}</span>
-                    <div className="b-coord-pair" data-b-tel="coord">
-                      <span className="b-coord-chip">
-                        <i>E</i>
-                        <b>{Number(active.lon).toFixed(5)}°</b>
-                      </span>
-                      <span className="b-coord-chip">
-                        <i>N</i>
-                        <b>{Number(active.lat).toFixed(5)}°</b>
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div key={key} className="kv">
-                    <span className="k">{label}</span>
-                    <b className={bad ? 'v bad' : 'v'} data-b-tel={key}>
-                      {val}
-                    </b>
-                  </div>
-                )
               )}
 
               {showAdvice.length > 0 && (
