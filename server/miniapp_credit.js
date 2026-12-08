@@ -39,11 +39,10 @@ async function syncFarmerCreditState(query, user) {
   const orderRows = await query(
     `SELECT o.id, o.from_port, o.to_port, o.weight_kg, o.status, o.extra, o.created_at,
             vp1.name AS from_name, vp2.name AS to_name,
-            COALESCE(t.actual_arrive, o.created_at) AS completed_at
+            (SELECT MAX(t.actual_arrive) FROM task t WHERE t.order_id=o.id) AS completed_at
      FROM delivery_order o
      LEFT JOIN vertiport vp1 ON vp1.id = o.from_port
      LEFT JOIN vertiport vp2 ON vp2.id = o.to_port
-     LEFT JOIN task t ON t.order_id = o.id
      WHERE o.extra->>'$.source' = 'miniapp' AND o.extra->>'$.userId' = ?
      ORDER BY o.created_at DESC LIMIT 200`,
     [user.id]
@@ -87,10 +86,9 @@ async function syncFarmerCreditState(query, user) {
       continue;
     }
 
-    const completedMs = Math.max(
-      ...members.map((m) => new Date(m.completed_at || m.created_at || now).getTime()).filter(Number.isFinite),
-      now
-    );
+    const arrivals = members.map((m) => new Date(m.completed_at ?? NaN).getTime());
+    const hasCompletionTime = arrivals.every(Number.isFinite);
+    const completedMs = hasCompletionTime ? Math.max(...arrivals) : now;
     const dueDate = new Date(completedMs + BILL_GRACE_DAYS * 24 * 3600 * 1000);
 
     if (isPaid) {
@@ -100,9 +98,10 @@ async function syncFarmerCreditState(query, user) {
       );
     } else {
       await query(
-        `INSERT IGNORE INTO farmer_credit_bill (order_id, user_id, amount, due_at, status)
-         VALUES (?, ?, ?, ?, 'unpaid')`,
-        [main.id, user.id, amount.toFixed(2), dueDate]
+        `INSERT INTO farmer_credit_bill (order_id, user_id, amount, due_at, status)
+         VALUES (?, ?, ?, ?, 'unpaid')
+         ON DUPLICATE KEY UPDATE due_at=IF(status<>'paid' AND ?, ?, due_at)`,
+        [main.id, user.id, amount.toFixed(2), dueDate, hasCompletionTime, dueDate]
       );
     }
   }

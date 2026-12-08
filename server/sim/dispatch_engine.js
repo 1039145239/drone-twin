@@ -708,8 +708,7 @@ async function tryDispatch() {
       d.phase === 'loading' ||
       d.phase === 'takeoff' ||
       d.phase === 'awaiting_b' ||
-      d.phase === 'awaiting_takeoff' ||
-      d.phase === 'awaiting_return'
+      d.phase === 'awaiting_takeoff'
   ).length;
   if (flying >= MAX_FLYING) return; // 留出预备队，别把机队一次打光
 

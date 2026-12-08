@@ -1015,6 +1015,12 @@ function injectConflict() {
   return { ok: true, pair: [a.id, b.id] };
 }
 
+function faultBlocksResume(d) {
+  // A frozen delivery stays stopped. An established return leg can still be resumed.
+  return d.phase === 'fault' || d.maintenanceFrozen
+    || (d.phase !== 'returning' && (d.faultFrozen || d.faultIncidentId));
+}
+
 // ---- 地面指令：返航 / 原地降落 ----
 async function droneCommand(droneId, cmd, opts = {}) {
   const d = state.drones.get(droneId);
@@ -1148,6 +1154,7 @@ async function droneCommand(droneId, cmd, opts = {}) {
   }
 
   if (cmd === 'resume') {
+    if (faultBlocksResume(d)) throw dispatchConflict('机体处于故障处置或检修状态，不能恢复作业');
     d.paused = false;
     logEvent('takeoff', 1, d.id, { cmd: 'resume' });
     return { ok: true, phase: d.phase, note: '已恢复飞行' };
@@ -1662,17 +1669,23 @@ async function fleetBatchCommand(action) {
     };
   }
   if (action === 'resume_all') {
+    let faultSkipped = 0;
     for (const d of state.drones.values()) {
       if (d.manual || d.phase === 'manual' || !d.paused) continue;
+      if (faultBlocksResume(d)) {
+        faultSkipped++;
+        continue;
+      }
       await droneCommand(d.id, 'resume', { source: 'B' });
       affected.push(d.id);
     }
+    const note = affected.length ? `已恢复飞行（${affected.length} 架机体继续执行原航段）` : '当前无可恢复飞行的悬停机体';
     return {
       ok: true,
       action,
       count: affected.length,
       affected,
-      note: affected.length ? `已恢复飞行（${affected.length} 架悬停机体继续作业）` : '当前无已暂停悬停机体',
+      note: faultSkipped ? `${note} · ${faultSkipped} 架故障或检修机体保持暂停` : note,
     };
   }
   if (action === 'return_all') {

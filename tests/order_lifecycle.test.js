@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { query, pool } = require('../server/db');
 const { calcSettlementDetail, orderQuote, allocateSortieRevenue } = require('../server/order_pricing');
 const { getPortsMap, getBillingOrders, orderFinancialState } = require('../server/order_reporting');
+const { syncFarmerCreditState } = require('../server/miniapp_credit');
 
 const API_BASE = process.env.API_BASE_URL || 'http://127.0.0.1:5180';
 
@@ -297,5 +298,53 @@ describe('Order Pricing, Dispatch Scoring & Settlement Lifecycle', () => {
     assert.equal(fin.settlementStatus, 'settled');
     assert.equal(fin.receivedAmount, beforeBill.quote);
     assert.equal(fin.outstandingAmount, 0);
+  });
+
+  it('dates new and existing unpaid credit bills from the final confirmed delivery', async (t) => {
+    const suffix = randomUUID().replaceAll('-', '').slice(0, 10);
+    const user = { id: `CREDIT-${suffix}`, certStatus: 'approved' };
+    const splitOrder = `OS${suffix}`;
+    const existingOrder = `OE${suffix}`;
+    const paidOrder = `OP${suffix}`;
+    const noArrivalOrder = `OU${suffix}`;
+    const orderIds = [splitOrder, `${splitOrder}-2`, existingOrder, paidOrder, noArrivalOrder];
+    cleanupOrderIds.push(...orderIds);
+    t.after(async () => {
+      await query('DELETE FROM farmer_credit_bill WHERE user_id=?', [user.id]);
+      await query('DELETE FROM farmer_credit_profile WHERE user_id=?', [user.id]);
+    });
+
+    const dayMs = 24 * 60 * 60 * 1000;
+    const recent = Math.floor(Date.now() / 1000) * 1000;
+    const deliveryAt = new Date(recent - 10 * dayMs);
+    const firstArrival = new Date(deliveryAt.getTime() - dayMs);
+    const expectedDue = new Date(deliveryAt.getTime() + 7 * dayMs).toISOString();
+    const baseExtra = { source: 'miniapp', serviceType: 'lift', userId: user.id, payMode: 'credit', amount: 120 };
+    for (const [idx, id] of orderIds.entries()) {
+      const extra = idx < 2 ? { ...baseExtra, splitGroupId: suffix, splitIdx: idx + 1, totalSorties: 2 } : baseExtra;
+      await query("INSERT INTO delivery_order (id, from_port, to_port, weight_kg, status, extra) VALUES (?, 'P04', 'P05', 20, 'delivered', ?)",
+        [id, JSON.stringify(extra)]);
+      if (id === noArrivalOrder) continue;
+      await query("INSERT INTO task (id, order_id, drone_id, status, actual_arrive) VALUES (?, ?, 'D01', 'arrived', ?)",
+        [`TC${idx}${suffix}`, id, idx === 0 ? firstArrival : deliveryAt]);
+    }
+    await query("INSERT INTO task (id, order_id, drone_id, status) VALUES (?, ?, 'D01', 'aborted')", [`TA${suffix}`, splitOrder]);
+    const storedDue = new Date(recent + 7 * dayMs);
+    for (const [id, status] of [[existingOrder, 'unpaid'], [paidOrder, 'paid'], [noArrivalOrder, 'unpaid']]) {
+      await query('INSERT INTO farmer_credit_bill (order_id, user_id, amount, due_at, status) VALUES (?, ?, 120, ?, ?)',
+        [id, user.id, storedDue, status]);
+    }
+
+    const credit = await syncFarmerCreditState(query, user);
+    assert.equal(credit.overdueCount, 2);
+    assert.equal(credit.canCredit, false);
+    assert.equal(credit.creditStatus, 'frozen');
+    const bills = credit.bills.map(({ orderId, dueAt, status }) => ({ orderId, dueAt, status })).sort((a, b) => a.orderId.localeCompare(b.orderId));
+    assert.deepEqual(bills, [
+      { orderId: existingOrder, dueAt: expectedDue, status: 'overdue' },
+      { orderId: paidOrder, dueAt: storedDue.toISOString(), status: 'paid' },
+      { orderId: splitOrder, dueAt: expectedDue, status: 'overdue' },
+      { orderId: noArrivalOrder, dueAt: storedDue.toISOString(), status: 'unpaid' },
+    ]);
   });
 });

@@ -6,7 +6,7 @@ const { lockOrderGroups } = require('../server/order_fulfillment');
 const { settleOrdersBatch } = require('../server/d_service');
 const { refundCancelledMiniappOrder } = require('../server/miniapp_payments');
 const sim = require('../server/sim');
-const { pendingDispatchStage } = require('../server/sim/state');
+const { MAX_FLYING, pendingDispatchStage } = require('../server/sim/state');
 const { tryDispatch } = require('../server/sim/dispatch_engine');
 const { checkOperationalTimers, step } = require('../server/sim/physics_loop');
 
@@ -339,6 +339,42 @@ test('fleet pause holds takeoff altitude and the countdown until resume', async 
   assert.equal(order.status, 'in_flight');
 });
 
+test('fleet and individual resume skip a fault-frozen delivery while its recovery return remains available', async (t) => {
+  const { order, droneId } = await dispatchFixture(t);
+  const drone = sim.state.drones.get(droneId);
+  const healthyId = fixtureId('D');
+  const incidents = sim.state.faultIncidents;
+  sim.state.faultIncidents = [];
+  sim.state.drones.set(healthyId, { ...drone, id: healthyId, phase: 'enroute', paused: true });
+  t.after(async () => {
+    sim.state.faultIncidents = incidents;
+    sim.state.drones.delete(healthyId);
+    await query('DELETE FROM event_log WHERE drone_id=?', [healthyId]);
+  });
+
+  await sim.dispatchManual(order.id, droneId, 'auto');
+  await sim.droneCommand(droneId, 'takeoff', { source: 'B' });
+  step(drone, 6);
+  const { incident } = await sim.injectFault(droneId);
+  await sim.handleFaultCAction(incident.id);
+  const progress = drone.prog;
+
+  const resumed = await sim.fleetBatchCommand('resume_all');
+  assert.deepEqual(resumed.affected, [healthyId]);
+  assert.equal(sim.state.drones.get(healthyId).paused, false);
+  await assert.rejects(sim.droneCommand(droneId, 'resume', { source: 'B' }), { statusCode: 409 });
+  step(drone, 2);
+  assert.equal(drone.paused, true);
+  assert.equal(drone.prog, progress);
+  assert.equal(order.status, 'fault_pending');
+
+  await sim.handleFaultBAction(incident.id, 'rtb');
+  await sim.droneCommand(droneId, 'pause', { source: 'B' });
+  await sim.droneCommand(droneId, 'resume', { source: 'B' });
+  assert.equal(drone.phase, 'returning');
+  assert.equal(drone.paused, false);
+});
+
 test('delivered drone stays on-site when battery >= 35% and returns home to charge when battery < 35%', async (t) => {
   const { order, droneId } = await dispatchFixture(t);
   const drone = sim.state.drones.get(droneId);
@@ -453,6 +489,33 @@ test('automatic matching reports a failed attempt and retries when the order mee
   assert.equal(order.status, 'assigned');
   assert.equal(order.assignedDrone, droneId);
   assert.equal(sim.state.automaticMatchFailures.has(order), false);
+});
+
+test('drones parked after delivery do not consume the automatic dispatch flight limit', async (t) => {
+  const { order, droneId } = await dispatchFixture(t);
+  const idle = sim.state.drones.get(droneId);
+  const lastDispatch = sim.state.lastDispatch;
+  const arrivals = Array.from({ length: MAX_FLYING }, () => {
+    const drone = { ...idle, id: fixtureId('D'), phase: 'returning' };
+    sim.state.drones.set(drone.id, drone);
+    return drone;
+  });
+  t.after(() => {
+    for (const drone of arrivals) sim.state.drones.delete(drone.id);
+    sim.state.lastDispatch = lastDispatch;
+  });
+
+  await sim.releaseOrderHold(order.id, 'auto');
+  sim.state.lastDispatch = 0;
+  await tryDispatch();
+  assert.equal(order.status, 'pending');
+
+  for (const drone of arrivals) drone.phase = 'awaiting_return';
+  sim.state.lastDispatch = 0;
+  await tryDispatch();
+  assert.equal(order.status, 'assigned');
+  assert.equal(order.assignedDrone, droneId);
+  assert.ok(arrivals.every((drone) => drone.phase === 'awaiting_return'));
 });
 
 test('automatic matching reports an operating blocker ahead of a known loss', async (t) => {
