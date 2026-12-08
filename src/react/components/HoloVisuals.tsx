@@ -500,7 +500,7 @@ export function HoloRankBars({
 }
 
 /* ============================================================================
- * 7. HoloScanRadar — 自适应容器满铺的 360° 持续旋转扫描五维雷达图（零标签裁切）
+ * 7. HoloScanRadar — 60fps 航电级激光余晖扫描五维雷达（节点扫过脉冲 + 平滑变形 + 刻度表圈）
  * ========================================================================== */
 export function HoloScanRadar({
   items,
@@ -508,136 +508,346 @@ export function HoloScanRadar({
   items: Array<{ label: string; score: number }>;
   size?: number;
 }) {
-  const uid = useMemo(() => `hsr-${Math.random().toString(36).slice(2, 8)}`, []);
-  const boxRef = useRef<HTMLDivElement | null>(null);
-  const [box, setBox] = useState({ w: 260, h: 196 });
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const targetItemsRef = useRef(items);
+  targetItemsRef.current = items;
 
   useEffect(() => {
-    const el = boxRef.current;
-    if (!el) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
     let raf = 0;
-    const measure = () => {
-      const r = el.getBoundingClientRect();
-      const nw = Math.max(180, Math.round(r.width));
-      const nh = Math.max(148, Math.round(r.height));
-      setBox((prev) => (Math.abs(prev.w - nw) > 2 || Math.abs(prev.h - nh) > 2 ? { w: nw, h: nh } : prev));
+    let rafResize = 0;
+    let w = 260;
+    let h = 210;
+    let dpr = Math.min(2, window.devicePixelRatio || 1);
+
+    const resize = () => {
+      const rect = canvas.getBoundingClientRect();
+      w = Math.max(180, Math.round(rect.width || 260));
+      h = Math.max(148, Math.round(rect.height || 210));
+      dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
     };
-    measure();
+    resize();
     const ro = new ResizeObserver(() => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(measure);
+      cancelAnimationFrame(rafResize);
+      rafResize = requestAnimationFrame(resize);
     });
-    ro.observe(el);
+    ro.observe(canvas);
+
+    // Smooth interpolated scores & laser-hit ping intensity per axis
+    const curScores: number[] = targetItemsRef.current.map((x) => x.score);
+    const pingTimers: number[] = targetItemsRef.current.map(() => -1);
+    const startTs = performance.now();
+    let prevSweep = -Math.PI / 2;
+
+    const normAngle = (a: number) => {
+      const twoPi = Math.PI * 2;
+      return ((a % twoPi) + twoPi) % twoPi;
+    };
+
+    const draw = (now: number) => {
+      const t = (now - startTs) / 1000;
+      const src = targetItemsRef.current;
+      const n = src.length;
+      if (!n) {
+        raf = requestAnimationFrame(draw);
+        return;
+      }
+
+      while (curScores.length < n) curScores.push(src[curScores.length]?.score ?? 80);
+      while (pingTimers.length < n) pingTimers.push(-1);
+
+      // Smooth morph toward target drone scores
+      for (let i = 0; i < n; i++) {
+        curScores[i] += (src[i].score - curScores[i]) * 0.12;
+      }
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const cx = w / 2;
+      const cy = h / 2 + 2;
+      const maxR = Math.max(38, Math.min((w - 148) / 2, (h - 52) / 2));
+      const bezelR = maxR + 10;
+
+      // Subtle deep radar core radial glow
+      const bgGlow = ctx.createRadialGradient(cx, cy, 4, cx, cy, bezelR + 14);
+      bgGlow.addColorStop(0, 'rgba(0, 229, 255, 0.16)');
+      bgGlow.addColorStop(0.65, 'rgba(14, 78, 168, 0.09)');
+      bgGlow.addColorStop(1, 'rgba(2, 10, 26, 0)');
+      ctx.fillStyle = bgGlow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, bezelR + 14, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 1. Outer Aerospace Compass Bezel (60 precision ticks + 4 rotating HUD arc brackets)
+      ctx.save();
+      for (let i = 0; i < 60; i++) {
+        const a = (i / 60) * Math.PI * 2;
+        const major = i % 5 === 0;
+        const r1 = bezelR - (major ? 4.5 : 2.2);
+        const r2 = bezelR;
+        ctx.strokeStyle = major ? 'rgba(0, 229, 255, 0.65)' : 'rgba(56, 189, 248, 0.24)';
+        ctx.lineWidth = major ? 1.2 : 0.75;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+        ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
+        ctx.stroke();
+      }
+
+      // 4 slowly rotating glowing outer HUD arc brackets
+      const arcSpin = t * 0.35;
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.78)';
+      ctx.lineWidth = 1.8;
+      ctx.shadowColor = '#00e5ff';
+      ctx.shadowBlur = 6;
+      for (let k = 0; k < 4; k++) {
+        const a0 = arcSpin + (k * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, bezelR + 4, a0, a0 + 0.42);
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0;
+
+      // Counter-rotating dashed inner tracking orbit
+      ctx.strokeStyle = 'rgba(168, 85, 247, 0.36)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 5]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, maxR + 3, -t * 0.45, -t * 0.45 + Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // 2. Concentric Tactical Circular + Pentagonal Range Rings
+      [0.33, 0.66, 1.0].forEach((k, idx) => {
+        ctx.beginPath();
+        ctx.arc(cx, cy, maxR * k, 0, Math.PI * 2);
+        ctx.strokeStyle = idx === 2 ? 'rgba(0, 229, 255, 0.32)' : 'rgba(56, 189, 248, 0.16)';
+        ctx.lineWidth = idx === 2 ? 1.1 : 0.8;
+        if (idx < 2) ctx.setLineDash([2, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.beginPath();
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+          const px = cx + maxR * k * Math.cos(a);
+          const py = cy + maxR * k * Math.sin(a);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.2)';
+        ctx.lineWidth = 0.85;
+        ctx.stroke();
+      });
+
+      // Radial axes
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.24)';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + maxR * Math.cos(a), cy + maxR * Math.sin(a));
+        ctx.stroke();
+      }
+
+      // 3. Smooth 78° Phosphor-Trail Conic Laser Sweep Beam (60fps)
+      const sweepAngle = normAngle(t * 1.45 - Math.PI / 2);
+      const prevNorm = normAngle(prevSweep);
+      prevSweep = sweepAngle;
+
+      // Detect laser crossing each vertex axis -> trigger sonar ping!
+      for (let i = 0; i < n; i++) {
+        const axisA = normAngle((i / n) * Math.PI * 2 - Math.PI / 2);
+        const crossed =
+          prevNorm <= sweepAngle
+            ? axisA >= prevNorm && axisA <= sweepAngle
+            : axisA >= prevNorm || axisA <= sweepAngle;
+        if (crossed) {
+          pingTimers[i] = now;
+        }
+      }
+
+      const trailSpan = 1.32; // ~76 degrees phosphor fade
+      const slices = 26;
+      for (let s = 0; s < slices; s++) {
+        const frac = s / slices; // 0 = faint tail, 1 = blazing laser edge
+        const a1 = sweepAngle - trailSpan * (1 - frac);
+        const a2 = sweepAngle - trailSpan * (1 - (s + 1) / slices);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, maxR + 1, a1, a2);
+        ctx.closePath();
+        const alpha = Math.pow(frac, 2.1) * 0.36;
+        ctx.fillStyle = `rgba(0, 255, 212, ${alpha.toFixed(3)})`;
+        ctx.fill();
+      }
+
+      // Razor-sharp leading laser ray
+      ctx.save();
+      ctx.strokeStyle = '#b6fff3';
+      ctx.lineWidth = 2;
+      ctx.shadowColor = '#00ffc8';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + (maxR + 2) * Math.cos(sweepAngle), cy + (maxR + 2) * Math.sin(sweepAngle));
+      ctx.stroke();
+      ctx.restore();
+
+      // 4. Dual-Layer Glowing Data Polygon (Smooth Morph + Harmonic Echo Core)
+      const vertices = src.map((it, i) => {
+        const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+        const ratio = Math.max(0.14, Math.min(1, curScores[i] / 100));
+        return {
+          a,
+          x: cx + maxR * ratio * Math.cos(a),
+          y: cy + maxR * ratio * Math.sin(a),
+          ix: cx + maxR * ratio * 0.68 * Math.cos(a),
+          iy: cy + maxR * ratio * 0.68 * Math.sin(a),
+          score: Math.round(curScores[i]),
+          label: it.label,
+        };
+      });
+
+      // Outer filled polygon
+      ctx.save();
+      ctx.beginPath();
+      vertices.forEach((v, idx) => (idx === 0 ? ctx.moveTo(v.x, v.y) : ctx.lineTo(v.x, v.y)));
+      ctx.closePath();
+      const polyGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, maxR);
+      polyGrad.addColorStop(0, 'rgba(0, 255, 210, 0.38)');
+      polyGrad.addColorStop(0.65, 'rgba(0, 229, 255, 0.22)');
+      polyGrad.addColorStop(1, 'rgba(139, 92, 246, 0.28)');
+      ctx.fillStyle = polyGrad;
+      ctx.fill();
+      ctx.strokeStyle = '#00e5ff';
+      ctx.lineWidth = 2;
+      ctx.shadowColor = '#00e5ff';
+      ctx.shadowBlur = 10;
+      ctx.stroke();
+      ctx.restore();
+
+      // Inner harmonic echo mesh
+      ctx.save();
+      ctx.beginPath();
+      vertices.forEach((v, idx) => (idx === 0 ? ctx.moveTo(v.ix, v.iy) : ctx.lineTo(v.ix, v.iy)));
+      ctx.closePath();
+      ctx.strokeStyle = 'rgba(125, 249, 255, 0.36)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      ctx.restore();
+
+      // 5. Center Composite Health Core Readout
+      const avgScore = Math.round(curScores.slice(0, n).reduce((a, b) => a + b, 0) / n);
+      ctx.save();
+      ctx.fillStyle = 'rgba(3, 16, 38, 0.86)';
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.65)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 11px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(avgScore), cx, cy + 0.5);
+      ctx.restore();
+
+      // 6. Vertices with Live Sonar Ping Ripples + Illuminated Telemetry Labels
+      vertices.forEach((v, i) => {
+        const pingAge = pingTimers[i] > 0 ? (now - pingTimers[i]) / 1000 : 99;
+        const pingGlow = pingAge < 0.85 ? 1 - pingAge / 0.85 : 0;
+        const col = v.score >= 85 ? '#34d399' : v.score >= 70 ? '#fbbf24' : '#fb7185';
+
+        // Expanding sonar ring when laser sweeps past this node
+        if (pingGlow > 0.02) {
+          ctx.save();
+          ctx.strokeStyle = `rgba(95, 255, 224, ${(pingGlow * 0.92).toFixed(2)})`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(v.x, v.y, 4 + (1 - pingGlow) * 16, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Glowing vertex dot
+        ctx.save();
+        ctx.fillStyle = pingGlow > 0.35 ? '#ffffff' : col;
+        ctx.shadowColor = pingGlow > 0.35 ? '#00ffc8' : col;
+        ctx.shadowBlur = 7 + pingGlow * 10;
+        ctx.beginPath();
+        ctx.arc(v.x, v.y, 3.2 + pingGlow * 1.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Crisp zero-clipping telemetry label with subtle pill glow on laser hit
+        const cosA = Math.cos(v.a);
+        const sinA = Math.sin(v.a);
+        const labelR = bezelR + 10;
+        const rawX = cx + labelR * cosA;
+        const rawY = cy + labelR * sinA;
+        const align: CanvasTextAlign = cosA < -0.25 ? 'right' : cosA > 0.25 ? 'left' : 'center';
+        const ly = Math.max(11, Math.min(h - 11, rawY));
+
+        ctx.save();
+        ctx.font = '600 10px "Segoe UI", "PingFang SC", sans-serif';
+        const nameW = ctx.measureText(v.label).width;
+        ctx.font = '700 10.5px ui-monospace, Consolas, monospace';
+        const scoreW = ctx.measureText(String(v.score)).width;
+        const gapW = 4;
+        const padX = 5;
+        const pw = nameW + gapW + scoreW + padX * 2;
+        const rawPx = align === 'right' ? rawX - pw : align === 'left' ? rawX : rawX - pw / 2;
+        const px = Math.max(2, Math.min(w - pw - 2, rawPx));
+
+        // Subtle pill frame that brightens as the laser sweeps past
+        ctx.fillStyle = pingGlow > 0.05 ? `rgba(0, 229, 255, ${(0.08 + pingGlow * 0.22).toFixed(2)})` : 'rgba(5, 22, 52, 0.62)';
+        ctx.strokeStyle = pingGlow > 0.05 ? `rgba(95, 255, 224, ${(0.3 + pingGlow * 0.65).toFixed(2)})` : 'rgba(56, 189, 248, 0.24)';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.roundRect(px, ly - 8.5, pw, 17, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = '600 10px "Segoe UI", "PingFang SC", sans-serif';
+        ctx.fillStyle = pingGlow > 0.2 ? '#ffffff' : '#cdeaff';
+        ctx.fillText(v.label, px + padX, ly + 0.5);
+        ctx.font = '700 10.5px ui-monospace, Consolas, monospace';
+        ctx.fillStyle = col;
+        ctx.fillText(String(v.score), px + padX + nameW + gapW, ly + 0.5);
+        ctx.restore();
+      });
+
+      ctx.restore();
+      raf = requestAnimationFrame(draw);
+    };
+
+    raf = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(raf);
+      cancelAnimationFrame(rafResize);
       ro.disconnect();
     };
   }, []);
 
   if (!items.length) return null;
-  const { w, h } = box;
-  const cx = w / 2;
-  const cy = h / 2 + 2;
-  const maxR = Math.max(42, Math.min((w - 132) / 2, (h - 44) / 2));
-  const n = items.length;
-  const polyPts = items
-    .map((it, i) => {
-      const a = (i / n) * Math.PI * 2 - Math.PI / 2;
-      const r = maxR * (Math.max(10, Math.min(100, it.score)) / 100);
-      return `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`;
-    })
-    .join(' ');
-
   return (
-    <div ref={boxRef} className="dv-radar-stage">
-      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: 'block' }}>
-        <defs>
-          <radialGradient id={`${uid}-fill`} cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#00e5ff" stopOpacity="0.45" />
-            <stop offset="100%" stopColor="#2563eb" stopOpacity="0.12" />
-          </radialGradient>
-          <linearGradient id={`${uid}-sweep`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#00ffc8" stopOpacity="0.58" />
-            <stop offset="100%" stopColor="#00e5ff" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-
-        {/* Concentric rings */}
-        {[0.35, 0.68, 1.0].map((k) => {
-          const pts = items
-            .map((_, i) => {
-              const a = (i / n) * Math.PI * 2 - Math.PI / 2;
-              return `${(cx + maxR * k * Math.cos(a)).toFixed(1)},${(cy + maxR * k * Math.sin(a)).toFixed(1)}`;
-            })
-            .join(' ');
-          return (
-            <polygon
-              key={k}
-              points={pts}
-              fill="none"
-              stroke="rgba(56, 189, 248, 0.25)"
-              strokeWidth={k === 1 ? '1.2' : '0.85'}
-              strokeDasharray={k < 1 ? '2 2' : undefined}
-            />
-          );
-        })}
-
-        {/* Rotating 360° radar sweep sector */}
-        <g className="dv-radar-sweep" style={{ transformOrigin: `${cx}px ${cy}px` }}>
-          <path
-            d={`M ${cx} ${cy} L ${cx} ${(cy - maxR).toFixed(1)} A ${maxR} ${maxR} 0 0 1 ${(cx + maxR * 0.86).toFixed(1)} ${(cy - maxR * 0.5).toFixed(1)} Z`}
-            fill={`url(#${uid}-sweep)`}
-          />
-          <line x1={cx} y1={cy} x2={cx} y2={(cy - maxR).toFixed(1)} stroke="#5fffe0" strokeWidth="1.5" />
-        </g>
-
-        {/* Axes & crisp labels */}
-        {items.map((it, i) => {
-          const a = (i / n) * Math.PI * 2 - Math.PI / 2;
-          const cosA = Math.cos(a);
-          const sinA = Math.sin(a);
-          const x2 = cx + maxR * cosA;
-          const y2 = cy + maxR * sinA;
-          const lx = cx + (maxR + 14) * cosA;
-          const ly = cy + (maxR + 14) * sinA;
-          const anchor = cosA < -0.25 ? 'end' : cosA > 0.25 ? 'start' : 'middle';
-          return (
-            <g key={it.label}>
-              <line x1={cx} y1={cy} x2={x2.toFixed(1)} y2={y2.toFixed(1)} stroke="rgba(56, 189, 248, 0.22)" strokeWidth="1" />
-              <text x={lx.toFixed(1)} y={ly.toFixed(1)} textAnchor={anchor} dominantBaseline="middle" fill="#cdeaff" fontSize="10.5">
-                {it.label}{' '}
-                <tspan fill={it.score >= 85 ? '#34d399' : it.score >= 70 ? '#fbbf24' : '#fb7185'} fontWeight="700">
-                  {it.score}
-                </tspan>
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Glowing data polygon */}
-        <polygon
-          points={polyPts}
-          fill={`url(#${uid}-fill)`}
-          stroke="#00e5ff"
-          strokeWidth="2"
-          style={{ filter: 'drop-shadow(0 0 6px rgba(0,229,255,0.65))' }}
-        />
-        {items.map((it, i) => {
-          const a = (i / n) * Math.PI * 2 - Math.PI / 2;
-          const r = maxR * (Math.max(10, Math.min(100, it.score)) / 100);
-          return (
-            <circle
-              key={`pt-${it.label}`}
-              cx={(cx + r * Math.cos(a)).toFixed(1)}
-              cy={(cy + r * Math.sin(a)).toFixed(1)}
-              r="3"
-              fill="#ffffff"
-              stroke="#00e5ff"
-              strokeWidth="1.5"
-            />
-          );
-        })}
-      </svg>
+    <div className="dv-radar-stage">
+      <canvas ref={canvasRef} style={{ width: '100%', height: '100%', display: 'block' }} />
     </div>
   );
 }
