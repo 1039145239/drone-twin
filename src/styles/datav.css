@@ -2248,3 +2248,242 @@ body[data-role="D"] .vignette {
 .board-d .d-footer-metrics {
   font-size: 12.5px;
 }
+
+/* ==================== 13. ROLE A CLOSED-LOOP PIPELINE, HEATMAP & PLAN A CARDS ==================== */
+.dv-pipeline-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  margin-bottom: 8px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, rgba(4, 18, 44, 0.88), rgba(7, 28, 66, 0.82), rgba(4, 18, 44, 0.88));
+  border: 1px solid rgba(0, 229, 255, 0.28);
+  box-shadow: inset 0 0 18px rgba(0, 229, 255, 0.08), 0 4px 16px rgba(0, 0, 0, 0.28);
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+.dv-pipeline-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #7ef9ff;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  padding-right: 8px;
+  border-right: 1px solid rgba(0, 229, 255, 0.24);
+}
+.dv-pipeline-steps {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+.dv-pipe-node {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(0, 229, 255, 0.24);
+  background: rgba(5, 22, 54, 0.72);
+  color: #cceaff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.16s ease;
+}
+.dv-pipe-node:hover {
+  border-color: rgba(0, 229, 255, 0.68);
+  background: rgba(0, 229, 255, 0.14);
+  color: #ffffff;
+}
+.dv-pipe-node.active {
+  border-color: #00e5ff;
+  background: linear-gradient(135deg, rgba(0, 229, 255, 0.24), rgba(37, 99, 235, 0.26));
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.34);
+}
+.dv-pipe-node.warn {
+  border-color: rgba(245, 158, 11, 0.56);
+  background: rgba(66, 32, 6, 0.44);
+}
+.dv-pipe-idx {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: #5fffe0;
+  opacity: 0.9;
+}
+.dv-pipe-cnt {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 229, 255, 0.16);
+  color: #7ef9ff;
+}
+.dv-pipe-node.warn .dv-pipe-cnt {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde047;
+}
+.dv-pipe-arrow {
+  color: rgba(0, 229, 255, 0.55);
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* Anomaly & Auto Maintenance Cyber Rows */
+.dv-anom-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 0;
+  padding-right: 2px;
+}
+.dv-anom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(5, 22, 54, 0.68);
+  border: 1px solid rgba(0, 229, 255, 0.18);
+  border-left: 3px solid #f59e0b;
+}
+.dv-anom-row.bad {
+  border-left-color: #fb7185;
+  background: rgba(44, 12, 34, 0.42);
+  border-color: rgba(244, 63, 94, 0.28);
+}
+.dv-anom-row.ok {
+  border-left-color: #10b981;
+  background: rgba(6, 38, 38, 0.42);
+  border-color: rgba(16, 185, 129, 0.28);
+}
+.dv-anom-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dv-anom-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ecf8ff;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dv-anom-desc {
+  font-size: 11.5px;
+  color: #9ecdf0;
+  line-height: 1.35;
+}
+
+/* Spatiotemporal Holographic Heatmap Matrix */
+.dv-heatmap-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dv-heatmap-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 4px;
+  table-layout: fixed;
+}
+.dv-heatmap-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: #9ad2f8;
+  padding: 4px 2px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dv-heatmap-table td.dv-hm-period {
+  font-size: 12px;
+  font-weight: 600;
+  color: #cceaff;
+  text-align: left;
+  padding: 4px 6px;
+  white-space: nowrap;
+  font-family: ui-monospace, Consolas, monospace;
+}
+.dv-hm-cell {
+  text-align: center;
+  padding: 7px 4px;
+  border-radius: 5px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  color: #e6f8ff;
+  border: 1px solid rgba(0, 229, 255, 0.16);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+.dv-hm-cell:hover {
+  transform: scale(1.04);
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.4);
+}
+.dv-hm-rec {
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: rgba(0, 229, 255, 0.1);
+  border: 1px solid rgba(0, 229, 255, 0.34);
+  font-size: 12px;
+  color: #c9f7ff;
+  line-height: 1.4;
+}
+
+/* Role A Profit 2x2 Compact Pill Tabs */
+.dv-card-pills {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.dv-pill-btn {
+  padding: 3px 9px;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 229, 255, 0.28);
+  background: rgba(5, 22, 54, 0.72);
+  color: #9ad2f8;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.dv-pill-btn:hover {
+  border-color: rgba(0, 229, 255, 0.65);
+  color: #ffffff;
+}
+.dv-pill-btn.on {
+  border-color: #00e5ff;
+  background: rgba(0, 229, 255, 0.22);
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.32);
+}
+.dv-pill-btn.danger {
+  border-color: rgba(244, 63, 94, 0.58);
+  background: rgba(159, 18, 57, 0.36);
+  color: #fecdd3;
+}
+.dv-pill-btn.danger:hover {
+  background: rgba(225, 29, 72, 0.52);
+  color: #ffffff;
+}

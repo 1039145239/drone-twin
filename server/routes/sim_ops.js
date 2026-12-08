@@ -281,6 +281,33 @@ function createSimOpsRoutes({ getStreamStats }) {
       return r;
     },
 
+    '/api/a/push-peak-alert': async (body) => {
+      const slot = String(body?.slot || '16-20时直播高峰').slice(0, 32);
+      const count = Number(body?.count || 20);
+      const title = `📈 直播洪峰流量预警：${slot}（${count} 单/时段）`;
+      const detail = '超出历史同期洪峰阈值，A 岗已自动推送至 C 岗调度与 D 岗运营，请提前调度备机前置布防';
+      const item = {
+        id: 'PEAK-' + String(Date.now()).slice(-6),
+        ts: Date.now(),
+        level: 'warn',
+        kind: 'LIVE_PEAK_ALERT',
+        title,
+        detail,
+        droneId: null,
+        orderId: null,
+      };
+      sim.state.alerts.unshift(item);
+      if (sim.state.alerts.length > 30) sim.state.alerts.pop();
+      await writeAuditLog({
+        query,
+        actor: 'A岗分析',
+        actionType: 'live_peak_alert',
+        targetId: slot,
+        summary: title,
+      });
+      return { ok: true, alert: item };
+    },
+
     '/api/pilot/register': async (body, req, res, user) => {
       const payload = {
         ...(body || {}),

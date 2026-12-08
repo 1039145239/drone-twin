@@ -42,6 +42,7 @@ const POST_ADMIN_PERMS = {
   '/api/cost/reset': ['A'],
   '/api/a/model-costs': ['A'],
   '/api/a/drone/create': ['A'],
+  '/api/a/push-peak-alert': ['A'],
   '/api/a/drone/save': ['A'],
   '/api/a/drone/judge': ['A'],
   '/api/b/confirm': ['B'],

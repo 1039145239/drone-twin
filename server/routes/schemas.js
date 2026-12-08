@@ -149,6 +149,7 @@ const postSchemas = {
   }),
   '/api/weather/meltdown': z.object({ active: z.boolean().optional(), reason: optionalText }),
   '/api/a/drone/create': z.object({ ...profile, pilotName: id, pilotPhone: id }),
+  '/api/a/push-peak-alert': z.object({ slot: optionalText, count: optionalNumber }),
   '/api/pilot/register': z.object(profile),
   '/api/a/drone/save': z.object({ ...profile, ...droneId }),
   '/api/a/drone/judge': z.object({ ...droneId, decision, reason: text.nullish() }),
