@@ -715,6 +715,74 @@ export function HoloDroneCanvas({
   const partsRef = useRef(parts);
   partsRef.current = parts;
 
+  const modelKindOf = (m: string): 'hex' | 'coax' | 'quad' => {
+    const s = (m || '').toLowerCase();
+    if (s.includes('flycart') || s.includes('fc30')) return 'coax';
+    if (s.includes('p150') || s.includes('xag')) return 'quad';
+    return 'hex';
+  };
+
+  const activeModelRef = useRef<'hex' | 'coax' | 'quad'>(modelKindOf(model));
+  const prevDroneIdRef = useRef(droneId);
+  const [lockFlashKey, setLockFlashKey] = useState(0);
+
+  interface SwitchBurst {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    hue: string;
+    size: number;
+  }
+
+  const switchRef = useRef<{
+    active: boolean;
+    startMs: number;
+    fromKind: 'hex' | 'coax' | 'quad';
+    toKind: 'hex' | 'coax' | 'quad';
+    bursts: SwitchBurst[];
+  }>({
+    active: false,
+    startMs: 0,
+    fromKind: modelKindOf(model),
+    toKind: modelKindOf(model),
+    bursts: [],
+  });
+
+  useEffect(() => {
+    const nextKind = modelKindOf(model);
+    if (prevDroneIdRef.current !== droneId) {
+      const bursts: SwitchBurst[] = Array.from({ length: 42 }, () => {
+        const a = Math.random() * Math.PI * 2;
+        const spd = 0.6 + Math.random() * 1.9;
+        return {
+          x: (Math.random() - 0.5) * 0.9,
+          y: (Math.random() - 0.5) * 0.5,
+          z: (Math.random() - 0.5) * 0.9,
+          vx: Math.cos(a) * spd,
+          vy: (Math.random() - 0.25) * 1.4,
+          vz: Math.sin(a) * spd,
+          hue: Math.random() > 0.45 ? '#00e5ff' : Math.random() > 0.5 ? '#5fffe0' : '#a855f7',
+          size: 1.4 + Math.random() * 2.2,
+        };
+      });
+      switchRef.current = {
+        active: true,
+        startMs: performance.now(),
+        fromKind: activeModelRef.current,
+        toKind: nextKind,
+        bursts,
+      };
+      activeModelRef.current = nextKind;
+      prevDroneIdRef.current = droneId;
+      setLockFlashKey((k) => k + 1);
+    } else {
+      activeModelRef.current = nextKind;
+    }
+  }, [droneId, model]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -752,19 +820,30 @@ export function HoloDroneCanvas({
       hue: Math.random() > 0.72 ? '#a855f7' : '#00e5ff',
     }));
 
-    // 6-arm heavy-lift agricultural drone geometry (local 3D coords)
-    const armAngles = [0, 1, 2, 3, 4, 5].map((i) => (i * Math.PI) / 3 + Math.PI / 6);
+    // Reusable polygonal builders
     const bodyHex = (r: number, y: number) =>
       Array.from({ length: 6 }, (_, i) => {
         const a = (i * Math.PI) / 3;
         return [Math.cos(a) * r, y, Math.sin(a) * r] as [number, number, number];
       });
+    const boxRect = (hx: number, hz: number, y: number): Array<[number, number, number]> => [
+      [-hx, y, -hz],
+      [hx, y, -hz],
+      [hx, y, hz],
+      [-hx, y, hz],
+    ];
+
+    const hexArms = [0, 1, 2, 3, 4, 5].map((i) => (i * Math.PI) / 3 + Math.PI / 6);
+    const quadArms = [0, 1, 2, 3].map((i) => (i * Math.PI) / 2 + Math.PI / 4);
 
     const topHex = bodyHex(0.46, 0.24);
     const midHex = bodyHex(0.56, 0.06);
     const botHex = bodyHex(0.42, -0.14);
     const tankTop = bodyHex(0.28, -0.16);
     const tankBot = bodyHex(0.22, -0.44);
+
+    const cargoTop = boxRect(0.32, 0.44, -0.16);
+    const cargoBot = boxRect(0.32, 0.44, -0.52);
 
     // Callout 3D anchor points
     const anchors: Array<{ pos: [number, number, number]; side: -1 | 1; yOff: number }> = [
@@ -785,12 +864,72 @@ export function HoloDroneCanvas({
 
       const cx = w / 2;
       const cy = h * 0.51;
-      const scale = Math.min(w * 0.31, h * 0.44);
-      const yaw = t * 0.42;
+      const baseScale = Math.min(w * 0.31, h * 0.44);
+
+      // Compute holographic switch transition phase (0.88s total)
+      const sw = switchRef.current;
+      let swElapsed = 0;
+      let swActive = false;
+      if (sw.active) {
+        swElapsed = (now - sw.startMs) / 1000;
+        if (swElapsed >= 0.88) {
+          sw.active = false;
+        } else {
+          swActive = true;
+        }
+      }
+
+      const dematEnd = 0.28;
+      let droneScale = 1;
+      let droneAlpha = 1;
+      let extraYaw = 0;
+      let extraHoverY = 0;
+      let renderKind: 'hex' | 'coax' | 'quad' = activeModelRef.current;
+      let revealMaxY = 99; // vertical laser-print clip ceiling
+      let dissolveMinY = -99; // vertical dissolve floor
+      let shockwaveP = -1;
+      let beamIntensity = 0;
+      let calloutProgress = 1;
+
+      if (swActive) {
+        shockwaveP = Math.min(1, swElapsed / 0.68);
+        if (swElapsed < dematEnd) {
+          // Phase 1: Dematerialize outgoing hologram + hyper-spin
+          const u = swElapsed / dematEnd;
+          const easeIn = u * u;
+          renderKind = sw.fromKind;
+          extraYaw = easeIn * 2.5;
+          droneScale = 1 - easeIn * 0.28;
+          extraHoverY = easeIn * 0.18;
+          droneAlpha = 1 - easeIn * 0.88;
+          dissolveMinY = -0.66 + u * 1.15;
+          beamIntensity = Math.sin(u * Math.PI) * 0.9;
+          calloutProgress = Math.max(0, 1 - u * 2.2);
+        } else {
+          // Phase 2: Laser-print materialize incoming hologram + damped spin settle
+          const u = Math.min(1, (swElapsed - dematEnd) / (0.88 - dematEnd));
+          const easeOut = 1 - Math.pow(1 - u, 3);
+          const popScale = u < 0.72 ? 0.78 + (u / 0.72) * 0.25 : 1.03 - ((u - 0.72) / 0.28) * 0.03;
+          renderKind = sw.toKind;
+          extraYaw = (1 - easeOut) * -2.6;
+          droneScale = popScale;
+          extraHoverY = (1 - easeOut) * -0.22;
+          droneAlpha = 0.25 + easeOut * 0.75;
+          revealMaxY = -0.66 + easeOut * 1.24;
+          beamIntensity = (1 - easeOut) * 0.85;
+          calloutProgress = Math.max(0, (u - 0.2) / 0.8);
+        }
+      }
+
+      const scale = baseScale * droneScale;
+      const yaw = t * 0.42 + extraYaw;
+      const groundYaw = t * 0.42;
       const pitch = 0.34 + Math.sin(t * 0.7) * 0.05;
-      const hoverY = Math.sin(t * 1.9) * 0.065;
+      const hoverY = Math.sin(t * 1.9) * 0.065 + extraHoverY;
       const cosY = Math.cos(yaw);
       const sinY = Math.sin(yaw);
+      const cosGY = Math.cos(groundYaw);
+      const sinGY = Math.sin(groundYaw);
       const cosP = Math.cos(pitch);
       const sinP = Math.sin(pitch);
 
@@ -805,18 +944,18 @@ export function HoloDroneCanvas({
       };
 
       const projGround = (x: number, y: number, z: number): [number, number, number] => {
-        const rx = x * cosY - z * sinY;
-        const rz = x * sinY + z * cosY;
+        const rx = x * cosGY - z * sinGY;
+        const rz = x * sinGY + z * cosGY;
         const ry = y * cosP - rz * sinP;
         const rz2 = y * sinP + rz * cosP;
         const persp = 4.6 / (4.6 - rz2);
-        return [cx + rx * scale * persp, cy - ry * scale * persp, rz2];
+        return [cx + rx * baseScale * persp, cy - ry * baseScale * persp, rz2];
       };
 
-      // Ambient holographic aura glow behind drone
-      const aura = ctx.createRadialGradient(cx, cy + 10, 12, cx, cy + 10, scale * 1.95);
-      aura.addColorStop(0, 'rgba(0, 229, 255, 0.22)');
-      aura.addColorStop(0.45, 'rgba(37, 99, 235, 0.11)');
+      // Ambient holographic aura glow behind drone (flares brightly during switch!)
+      const aura = ctx.createRadialGradient(cx, cy + 10, 12, cx, cy + 10, baseScale * (1.95 + beamIntensity * 0.35));
+      aura.addColorStop(0, `rgba(0, 229, 255, ${(0.22 + beamIntensity * 0.24).toFixed(2)})`);
+      aura.addColorStop(0.45, `rgba(37, 99, 235, ${(0.11 + beamIntensity * 0.12).toFixed(2)})`);
       aura.addColorStop(1, 'rgba(2, 10, 26, 0)');
       ctx.fillStyle = aura;
       ctx.fillRect(0, 0, w, h);
@@ -839,9 +978,14 @@ export function HoloDroneCanvas({
         ctx.restore();
       };
 
-      // Expanding pulse ripple
+      // Expanding pulse ripple + dramatic switch shockwave ring!
       const rippleP = (t * 0.55) % 1;
       drawRing3D(0.45 + rippleP * 1.45, 48, `rgba(0, 229, 255, ${(1 - rippleP) * 0.45})`, 1.4);
+      if (shockwaveP >= 0 && shockwaveP < 1) {
+        const swEase = 1 - Math.pow(1 - shockwaveP, 2.2);
+        drawRing3D(0.32 + swEase * 1.85, 56, `rgba(95, 255, 224, ${(1 - shockwaveP) * 0.95})`, 3.2 - shockwaveP * 1.8);
+        drawRing3D(0.2 + swEase * 1.35, 48, `rgba(168, 85, 247, ${(1 - shockwaveP) * 0.78})`, 2.0);
+      }
       drawRing3D(1.55, 64, 'rgba(0, 229, 255, 0.32)', 1.2);
       drawRing3D(1.36, 48, 'rgba(56, 189, 248, 0.42)', 1.2, true, t * 0.6);
       drawRing3D(1.02, 48, 'rgba(168, 85, 247, 0.36)', 1.1, true, -t * 0.9);
@@ -859,7 +1003,7 @@ export function HoloDroneCanvas({
         ctx.lineTo(px, py);
       }
       ctx.closePath();
-      const sg = ctx.createRadialGradient(scx, scy, 4, scx, scy, scale * 1.5);
+      const sg = ctx.createRadialGradient(scx, scy, 4, scx, scy, baseScale * 1.5);
       sg.addColorStop(0, 'rgba(0, 255, 210, 0.32)');
       sg.addColorStop(1, 'rgba(0, 229, 255, 0.02)');
       ctx.fillStyle = sg;
@@ -880,32 +1024,61 @@ export function HoloDroneCanvas({
         ctx.stroke();
       }
 
+      // Holographic projection beam cone during switch
+      if (beamIntensity > 0.04) {
+        ctx.save();
+        const [bL, bLy] = projGround(-0.62, pedY, 0);
+        const [bR, bRy] = projGround(0.62, pedY, 0);
+        const [tL, tLy] = projGround(-1.25, 0.55, 0);
+        const [tR, tRy] = projGround(1.25, 0.55, 0);
+        const cg = ctx.createLinearGradient(cx, (bLy + bRy) / 2, cx, (tLy + tRy) / 2);
+        cg.addColorStop(0, `rgba(0, 255, 215, ${(beamIntensity * 0.38).toFixed(2)})`);
+        cg.addColorStop(0.6, `rgba(0, 229, 255, ${(beamIntensity * 0.16).toFixed(2)})`);
+        cg.addColorStop(1, 'rgba(0, 229, 255, 0)');
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.moveTo(bL, bLy);
+        ctx.lineTo(bR, bRy);
+        ctx.lineTo(tR, tRy);
+        ctx.lineTo(tL, tLy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
       // Vertical holographic projection beams from pedestal to chassis
       for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2 + yaw * 0.2;
+        const a = (i / 6) * Math.PI * 2 + groundYaw * 0.2;
         const [bx, by] = projGround(Math.cos(a) * 0.62, pedY, Math.sin(a) * 0.62);
         const [tx, ty] = proj(Math.cos(a) * 0.42, -0.14, Math.sin(a) * 0.42);
         const bg = ctx.createLinearGradient(bx, by, tx, ty);
-        bg.addColorStop(0, 'rgba(0, 229, 255, 0.28)');
+        bg.addColorStop(0, `rgba(0, 229, 255, ${(0.28 + beamIntensity * 0.42).toFixed(2)})`);
         bg.addColorStop(1, 'rgba(0, 229, 255, 0.02)');
         ctx.strokeStyle = bg;
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 1 + beamIntensity * 0.9;
         ctx.beginPath();
         ctx.moveTo(bx, by);
         ctx.lineTo(tx, ty);
         ctx.stroke();
       }
 
-      // Scan plane height oscillating vertically across the drone
-      const scanY = -0.58 + ((Math.sin(t * 1.65) + 1) / 2) * 1.02;
+      // Active scan plane height (takes over as reconstruction laser during switch!)
+      const idleScanY = -0.58 + ((Math.sin(t * 1.65) + 1) / 2) * 1.02;
+      const scanY = swActive ? (swElapsed < dematEnd ? dissolveMinY : revealMaxY) : idleScanY;
+
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.05, Math.min(1, droneAlpha));
+
+      const isVisibleY = (y: number) => y <= revealMaxY && y >= dissolveMinY;
 
       const drawSeg = (a: [number, number, number], b: [number, number, number], baseColor: string, lw = 1.35) => {
+        const midY = (a[1] + b[1]) / 2;
+        if (!isVisibleY(midY)) return;
         const [x1, y1] = proj(a[0], a[1], a[2]);
         const [x2, y2] = proj(b[0], b[1], b[2]);
-        const midY = (a[1] + b[1]) / 2;
         const nearScan = Math.max(0, 1 - Math.abs(midY - scanY) * 6.5);
         ctx.strokeStyle = nearScan > 0.25 ? `rgba(180, 255, 255, ${0.55 + nearScan * 0.45})` : baseColor;
-        ctx.lineWidth = lw + nearScan * 1.1;
+        ctx.lineWidth = lw + nearScan * 1.25;
         ctx.beginPath();
         ctx.moveTo(x1, y1);
         ctx.lineTo(x2, y2);
@@ -913,6 +1086,8 @@ export function HoloDroneCanvas({
       };
 
       const drawPoly = (pts: Array<[number, number, number]>, stroke: string, fill?: string, lw = 1.3) => {
+        const avgY = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+        if (!isVisibleY(avgY)) return;
         ctx.beginPath();
         pts.forEach((p, idx) => {
           const [px, py] = proj(p[0], p[1], p[2]);
@@ -930,20 +1105,35 @@ export function HoloDroneCanvas({
       };
 
       // 2. Drone Landing Skids
-      [-0.42, 0.42].forEach((sx) => {
+      const skidSpan = renderKind === 'quad' ? 0.52 : 0.42;
+      [-skidSpan, skidSpan].forEach((sx) => {
         drawSeg([sx, -0.58, -0.54], [sx, -0.58, 0.54], 'rgba(56, 189, 248, 0.72)', 1.7);
-        drawSeg([sx * 0.75, -0.14, -0.25], [sx, -0.58, -0.32], 'rgba(56, 189, 248, 0.6)', 1.3);
-        drawSeg([sx * 0.75, -0.14, 0.25], [sx, -0.58, 0.32], 'rgba(56, 189, 248, 0.6)', 1.3);
+        drawSeg([sx * 0.72, -0.14, -0.25], [sx, -0.58, -0.32], 'rgba(56, 189, 248, 0.6)', 1.3);
+        drawSeg([sx * 0.72, -0.14, 0.25], [sx, -0.58, 0.32], 'rgba(56, 189, 248, 0.6)', 1.3);
       });
 
-      // 3. Underslung Payload / Agricultural Tank
-      drawPoly(tankBot, 'rgba(168, 85, 247, 0.72)', 'rgba(88, 28, 135, 0.16)', 1.1);
-      drawPoly(tankTop, 'rgba(56, 189, 248, 0.75)', 'rgba(30, 64, 175, 0.18)', 1.1);
-      for (let i = 0; i < 6; i++) {
-        drawSeg(tankTop[i], tankBot[i], 'rgba(139, 92, 246, 0.65)', 1.0);
+      // 3. Underslung Payload Pod (Distinct silhouette per aircraft model!)
+      if (renderKind === 'coax') {
+        // DJI FlyCart 30 — Suspended Rectangular Cargo Container
+        drawPoly(cargoBot, 'rgba(192, 132, 252, 0.88)', 'rgba(126, 34, 206, 0.22)', 1.4);
+        drawPoly(cargoTop, 'rgba(56, 189, 248, 0.85)', 'rgba(30, 64, 175, 0.2)', 1.3);
+        for (let i = 0; i < 4; i++) {
+          drawSeg(cargoTop[i], cargoBot[i], 'rgba(168, 85, 247, 0.8)', 1.25);
+        }
+      } else {
+        // Agricultural Tank + Spray Boom for T100S / XAG P150
+        drawPoly(tankBot, 'rgba(168, 85, 247, 0.72)', 'rgba(88, 28, 135, 0.16)', 1.1);
+        drawPoly(tankTop, 'rgba(56, 189, 248, 0.75)', 'rgba(30, 64, 175, 0.18)', 1.1);
+        for (let i = 0; i < 6; i++) {
+          drawSeg(tankTop[i], tankBot[i], 'rgba(139, 92, 246, 0.65)', 1.0);
+        }
+        if (renderKind === 'quad') {
+          // XAG P150 wide spray boom
+          drawSeg([-1.05, -0.34, -0.36], [1.05, -0.34, -0.36], 'rgba(52, 211, 153, 0.82)', 1.5);
+        }
       }
 
-      // 4. Main Hexagonal Chassis Shell
+      // 4. Main Chassis Shell
       drawPoly(botHex, 'rgba(37, 99, 235, 0.85)', 'rgba(14, 116, 144, 0.16)', 1.3);
       drawPoly(midHex, 'rgba(0, 229, 255, 0.92)', 'rgba(0, 229, 255, 0.11)', 1.6);
       drawPoly(topHex, 'rgba(125, 249, 255, 0.95)', 'rgba(56, 189, 248, 0.14)', 1.5);
@@ -951,77 +1141,107 @@ export function HoloDroneCanvas({
         drawSeg(topHex[i], midHex[i], 'rgba(0, 229, 255, 0.78)', 1.2);
         drawSeg(midHex[i], botHex[i], 'rgba(56, 189, 248, 0.65)', 1.1);
       }
-      // Top GPS/RTK Dome + Lidar Sensor Core
-      const [gx, gy] = proj(0, 0.35, 0);
-      ctx.fillStyle = '#7ef9ff';
-      ctx.shadowColor = '#00e5ff';
-      ctx.shadowBlur = 12;
-      ctx.beginPath();
-      ctx.arc(gx, gy, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
 
-      // 5. Six Carbon Arms + Motor Pods + Spinning Holographic Rotors
-      armAngles.forEach((a, idx) => {
+      // Top GPS/RTK Dome + Lidar Sensor Core
+      if (isVisibleY(0.35)) {
+        const [gx, gy] = proj(0, 0.35, 0);
+        ctx.fillStyle = '#7ef9ff';
+        ctx.shadowColor = '#00e5ff';
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(gx, gy, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
+      // 5. Carbon Arms + Motor Pods + Spinning Holographic Rotors (Hex / Coax-8 / Quad)
+      const arms = renderKind === 'hex' ? hexArms : quadArms;
+      const armReach = renderKind === 'quad' ? 1.34 : 1.28;
+      const rotorRad = renderKind === 'quad' ? 0.54 : renderKind === 'coax' ? 0.48 : 0.44;
+      const rotorLayers = renderKind === 'coax' ? [0.24, 0.04] : [0.22];
+
+      arms.forEach((a, idx) => {
         const cosA = Math.cos(a);
         const sinA = Math.sin(a);
         const startPt: [number, number, number] = [cosA * 0.48, 0.05, sinA * 0.48];
-        const endPt: [number, number, number] = [cosA * 1.28, 0.11, sinA * 1.28];
-        const podTop: [number, number, number] = [cosA * 1.28, 0.21, sinA * 1.28];
+        const endPt: [number, number, number] = [cosA * armReach, 0.11, sinA * armReach];
+        const podTop: [number, number, number] = [cosA * armReach, 0.22, sinA * armReach];
 
-        // Dual truss arm lines
         drawSeg(startPt, endPt, 'rgba(0, 229, 255, 0.92)', 2.1);
-        drawSeg([cosA * 0.42, -0.08, sinA * 0.42], [cosA * 1.24, 0.06, sinA * 1.24], 'rgba(56, 189, 248, 0.52)', 1.1);
+        drawSeg([cosA * 0.42, -0.08, sinA * 0.42], [cosA * (armReach - 0.04), 0.06, sinA * (armReach - 0.04)], 'rgba(56, 189, 248, 0.52)', 1.1);
         drawSeg(endPt, podTop, 'rgba(125, 249, 255, 0.95)', 2.2);
 
-        // Spinning rotor disc
-        const rRad = 0.44;
-        ctx.beginPath();
-        for (let s = 0; s <= 24; s++) {
-          const ra = (s / 24) * Math.PI * 2;
-          const [rx, ry] = proj(endPt[0] + Math.cos(ra) * rRad, 0.22, endPt[2] + Math.sin(ra) * rRad);
-          if (s === 0) ctx.moveTo(rx, ry);
-          else ctx.lineTo(rx, ry);
+        rotorLayers.forEach((ryLayer, lIdx) => {
+          if (!isVisibleY(ryLayer)) return;
+          ctx.beginPath();
+          for (let s = 0; s <= 24; s++) {
+            const ra = (s / 24) * Math.PI * 2;
+            const [rx, ry] = proj(endPt[0] + Math.cos(ra) * rotorRad, ryLayer, endPt[2] + Math.sin(ra) * rotorRad);
+            if (s === 0) ctx.moveTo(rx, ry);
+            else ctx.lineTo(rx, ry);
+          }
+          ctx.closePath();
+          ctx.fillStyle = lIdx === 0 ? 'rgba(0, 229, 255, 0.08)' : 'rgba(168, 85, 247, 0.08)';
+          ctx.fill();
+          ctx.strokeStyle = lIdx === 0 ? 'rgba(0, 229, 255, 0.56)' : 'rgba(192, 132, 252, 0.52)';
+          ctx.lineWidth = 1.05;
+          ctx.stroke();
+
+          const spinDir = (idx + lIdx) % 2 === 0 ? 15 : -15;
+          const spinA = t * spinDir + idx * 1.1 + lIdx * 1.5;
+          const b1: [number, number, number] = [endPt[0] + Math.cos(spinA) * rotorRad, ryLayer, endPt[2] + Math.sin(spinA) * rotorRad];
+          const b2: [number, number, number] = [endPt[0] - Math.cos(spinA) * rotorRad, ryLayer, endPt[2] - Math.sin(spinA) * rotorRad];
+          drawSeg(b1, b2, 'rgba(224, 252, 255, 0.85)', 1.6);
+        });
+
+        if (isVisibleY(0.22)) {
+          const [mx, my] = proj(podTop[0], podTop[1], podTop[2]);
+          ctx.fillStyle = idx < 2 ? '#34d399' : '#00e5ff';
+          ctx.beginPath();
+          ctx.arc(mx, my, 2.8, 0, Math.PI * 2);
+          ctx.fill();
         }
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(0, 229, 255, 0.08)';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(0, 229, 255, 0.52)';
-        ctx.lineWidth = 1.05;
-        ctx.stroke();
-
-        // High-speed spinning twin blades
-        const spinA = t * (idx % 2 === 0 ? 15 : -15) + idx * 1.1;
-        const b1: [number, number, number] = [endPt[0] + Math.cos(spinA) * rRad, 0.22, endPt[2] + Math.sin(spinA) * rRad];
-        const b2: [number, number, number] = [endPt[0] - Math.cos(spinA) * rRad, 0.22, endPt[2] - Math.sin(spinA) * rRad];
-        drawSeg(b1, b2, 'rgba(224, 252, 255, 0.85)', 1.6);
-
-        // Glowing motor beacon
-        const [mx, my] = proj(podTop[0], podTop[1], podTop[2]);
-        ctx.fillStyle = idx < 2 ? '#34d399' : '#00e5ff';
-        ctx.beginPath();
-        ctx.arc(mx, my, 2.8, 0, Math.PI * 2);
-        ctx.fill();
       });
 
-      // 6. Glowing Vertical Holographic Scan Ring passing across drone
+      ctx.restore();
+
+      // 6. Glowing Vertical Holographic Scan / Reconstruction Laser Ring
       ctx.save();
       ctx.beginPath();
+      const ringRad = swActive ? 1.46 : 1.38;
       for (let i = 0; i <= 40; i++) {
         const a = (i / 40) * Math.PI * 2;
-        const [px, py] = proj(Math.cos(a) * 1.38, scanY, Math.sin(a) * 1.38);
+        const [px, py] = projGround(Math.cos(a) * ringRad, scanY + hoverY, Math.sin(a) * ringRad);
         if (i === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       }
       ctx.closePath();
-      ctx.strokeStyle = 'rgba(95, 255, 224, 0.72)';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = swActive ? 'rgba(175, 255, 245, 0.96)' : 'rgba(95, 255, 224, 0.72)';
+      ctx.lineWidth = swActive ? 2.6 : 1.6;
       ctx.shadowColor = '#00ffc8';
-      ctx.shadowBlur = 10;
+      ctx.shadowBlur = swActive ? 18 : 10;
       ctx.stroke();
       ctx.restore();
 
-      // 7. Rising Data Particles
+      // 7. Switch Explosive Digital Shards / Reconstruction Sparks
+      if (swActive && sw.bursts.length) {
+        const bAlpha = Math.max(0, 1 - swElapsed / 0.78);
+        sw.bursts.forEach((b) => {
+          const bx = b.x + b.vx * swElapsed * 0.85;
+          const by = b.y + b.vy * swElapsed * 0.75 + 0.35 * swElapsed * swElapsed;
+          const bz = b.z + b.vz * swElapsed * 0.85;
+          const [px, py] = projGround(bx, by, bz);
+          ctx.save();
+          ctx.fillStyle = b.hue;
+          ctx.globalAlpha = bAlpha;
+          ctx.shadowColor = b.hue;
+          ctx.shadowBlur = 8;
+          ctx.fillRect(px - b.size / 2, py - b.size / 2, b.size, b.size);
+          ctx.restore();
+        });
+      }
+
+      // 8. Rising Ambient Data Particles
       particles.forEach((p) => {
         const py3 = ((p.y + t * p.speed * 0.45 + 1.1) % 2.0) - 0.95;
         const pa = p.angle + t * 0.35;
@@ -1035,9 +1255,11 @@ export function HoloDroneCanvas({
       });
       ctx.globalAlpha = 1;
 
-      // 8. Animated Floating Telemetry Callouts (pinned to 3D parts)
+      // 9. Animated Floating Telemetry Callouts (staggered draw-in on drone switch!)
       const curParts = partsRef.current;
       anchors.slice(0, Math.min(anchors.length, curParts.length)).forEach((anc, idx) => {
+        const itemP = Math.max(0, Math.min(1, (calloutProgress - idx * 0.08) / 0.55));
+        if (itemP <= 0.02) return;
         const part = curParts[idx];
         const [ax, ay] = proj(anc.pos[0], anc.pos[1], anc.pos[2]);
         const lx = anc.side < 0 ? 14 : w - 14;
@@ -1045,12 +1267,20 @@ export function HoloDroneCanvas({
         const ly = Math.max(24, Math.min(h - 24, cy + anc.yOff));
         const col = part.score >= 85 ? '#34d399' : part.score >= 70 ? '#fbbf24' : '#fb7185';
 
-        ctx.strokeStyle = 'rgba(0, 229, 255, 0.42)';
+        ctx.save();
+        ctx.globalAlpha = itemP;
+        const p1 = Math.min(1, itemP * 2);
+        const p2 = Math.max(0, (itemP - 0.5) * 2);
+        const ex = ax + (elbowX - ax) * p1;
+        const ey = ay + (ly - ay) * p1;
+        const tx = elbowX + (lx - elbowX) * p2;
+
+        ctx.strokeStyle = 'rgba(0, 229, 255, 0.48)';
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(ax, ay);
-        ctx.lineTo(elbowX, ly);
-        ctx.lineTo(lx, ly);
+        ctx.lineTo(ex, ey);
+        if (p2 > 0) ctx.lineTo(tx, ly);
         ctx.stroke();
 
         ctx.fillStyle = col;
@@ -1058,13 +1288,17 @@ export function HoloDroneCanvas({
         ctx.arc(ax, ay, 3.2, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.font = '600 10.5px "Segoe UI", "PingFang SC", sans-serif';
-        ctx.textAlign = anc.side < 0 ? 'left' : 'right';
-        ctx.fillStyle = '#cdeaff';
-        ctx.fillText(part.label, lx, ly - 5);
-        ctx.fillStyle = col;
-        ctx.font = '700 11px ui-monospace, Consolas, monospace';
-        ctx.fillText(`${part.score}%`, lx, ly + 12);
+        if (itemP > 0.55) {
+          ctx.globalAlpha = (itemP - 0.55) / 0.45;
+          ctx.font = '600 10.5px "Segoe UI", "PingFang SC", sans-serif';
+          ctx.textAlign = anc.side < 0 ? 'left' : 'right';
+          ctx.fillStyle = '#cdeaff';
+          ctx.fillText(part.label, lx, ly - 5);
+          ctx.fillStyle = col;
+          ctx.font = '700 11px ui-monospace, Consolas, monospace';
+          ctx.fillText(`${part.score}%`, lx, ly + 12);
+        }
+        ctx.restore();
       });
 
       ctx.restore();
@@ -1079,9 +1313,16 @@ export function HoloDroneCanvas({
     };
   }, []);
 
+  const silhouetteDesc =
+    activeModelRef.current === 'coax'
+      ? '四轴八桨共轴重载运载舱 · 数字孪生体'
+      : activeModelRef.current === 'quad'
+        ? '宽距四旋翼大载重农飞平台 · 数字孪生体'
+        : '六旋翼重载农业无人机 · 数字孪生体';
+
   return (
     <div className="dv-holo-stage">
-      <div className="dv-stage-hud-top">
+      <div key={lockFlashKey} className="dv-stage-hud-top dv-stage-lock-in">
         <div className="dv-stage-tag">
           <span className="dv-pulse-orb cyan" />
           <b>{droneId}</b>
@@ -1096,7 +1337,7 @@ export function HoloDroneCanvas({
       <canvas ref={canvasRef} className="dv-holo-canvas" />
       <div className="dv-stage-hud-foot">
         <span>3D 全息线框实时扫描 · 60FPS</span>
-        <span>六旋翼重载农业无人机数字孪生体</span>
+        <span>{silhouetteDesc}</span>
       </div>
     </div>
   );
