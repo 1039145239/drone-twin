@@ -25,6 +25,7 @@ const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const MINIAPP_SESSION_ROUTES = new Set([
   '/api/miniapp/me', '/api/miniapp/orders', '/api/miniapp/order/track',
+  '/api/miniapp/bills', '/api/miniapp/profit',
   '/api/miniapp/profile', '/api/miniapp/cert/apply', '/api/miniapp/plots/save', '/api/miniapp/plots/delete',
   '/api/miniapp/order', '/api/miniapp/order/pay', '/api/miniapp/payment/confirm', '/api/miniapp/order/cancel',
   '/api/pilot/register',

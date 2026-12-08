@@ -24,6 +24,7 @@ const GET_ADMIN_PERMS = {
   '/api/zones': [],
   '/api/a/ledger': ['A'],
   '/api/a/analytics': ['A'],
+  '/api/a/farmer-profit': ['A', 'D'],
   '/api/a/monitor': ['A'],
   '/api/a/model-costs': ['A', 'C', 'D'],
   '/api/b/maint-advice': ['B', 'A'],

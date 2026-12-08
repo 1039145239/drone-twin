@@ -6,6 +6,7 @@ const { readReport, invalidateReports } = require('../lib/report_cache');
 const { parseOrderExtra } = require('../order_fulfillment');
 const { refundCancelledMiniappOrder } = require('../miniapp_payments');
 const { calcCostModel, getFullAnalytics } = require('../analytics');
+const { getFarmerProfitSummary } = require('../miniapp_credit');
 const { loadModelCostMap, calcDroneDynamicCost, resolveModelCostParam } = require('../model_costs');
 const {
   writeAuditLog,
@@ -170,6 +171,14 @@ const getRoutes = {
 
   '/api/a/analytics': async (overrides) => {
     return readReport('a-analytics', overrides, () => getFullAnalytics({ query, simState: sim.state, overrides }));
+  },
+
+  '/api/a/farmer-profit': async ({ period }) => {
+    const profit = await getFarmerProfitSummary(query, {
+      userId: null,
+      period: ['7d', '30d', 'all'].includes(period) ? period : '30d',
+    });
+    return { ok: true, profit };
   },
 
   '/api/a/model-costs': async () => {

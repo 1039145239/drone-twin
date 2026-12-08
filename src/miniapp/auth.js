@@ -51,25 +51,173 @@ export function renderMineProfile() {
 }
 
 export function syncCreditCapability() {
-  const canCredit = !!state.user?.canCredit;
+  const credit = state.credit;
+  const canCredit = credit ? Boolean(credit.canCredit) : !!state.user?.canCredit;
   const creditPill = $('#payPills .choice-pill[data-val="credit"]');
   const hintEl = $('#creditHint');
   if (creditPill) {
     creditPill.classList.toggle('disabled', !canCredit);
+    creditPill.textContent = canCredit
+      ? `先用后付（可用 ¥${Number(credit?.availableCredit ?? state.user?.availableCredit ?? 2000).toFixed(0)}）`
+      : '暂未开通先用后付';
     if (!canCredit && state.form.payMode === 'credit') {
       state.form.payMode = 'wechat';
       $$('#payPills .choice-pill').forEach((x) => x.classList.toggle('active', x.dataset.val === 'wechat'));
     }
   }
   if (hintEl) {
-    if (!state.user || canCredit) {
+    if (!state.user) {
       hintEl.style.display = 'none';
+    } else if (canCredit) {
+      hintEl.style.display = 'block';
+      hintEl.style.color = '#16794c';
+      hintEl.textContent = `个人可用赊账额度：¥${Number(credit?.availableCredit ?? 2000).toFixed(2)} / ¥${Number(credit?.creditLimit ?? 2000).toFixed(0)}（作业完成后生成待付款账单）`;
     } else {
       hintEl.style.display = 'block';
-      hintEl.textContent = state.user.certStatus === 'pending'
-        ? '提示：您的实名认证正在 A/D 岗审核中，通过后即可开启挂账下单'
-        : '提示：完成实名认证并经 A/D 岗审核通过后，即可使用「先干活后结账（挂账）」';
+      hintEl.style.color = '#b91c1c';
+      hintEl.textContent =
+        credit?.creditDenyReason ||
+        (state.user.certStatus === 'pending'
+          ? '提示：您的实名认证正在审核中，暂未开通先用后付'
+          : '暂未开通先用后付：需完成实名认证审核且无逾期账单');
     }
+  }
+}
+
+function fmtBillDue(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export function renderCreditSection() {
+  const card = $('#mineCreditCard');
+  if (!card) return;
+  if (!state.user || !state.credit) {
+    card.style.display = 'none';
+    return;
+  }
+  const c = state.credit;
+  card.style.display = 'block';
+  const pill = $('#creditStatusPill');
+  const statusMap = {
+    active: ['授信正常 · 可先用后付', '#e3f5eb', '#16794c'],
+    frozen: ['已逾期 · 权限已关闭', '#fdeaea', '#c53030'],
+    revoked: ['长期拖欠 · 授信已取消', '#fdeaea', '#991b1b'],
+    unverified: ['暂未开通先用后付', '#f1f5f9', '#64748b'],
+  };
+  const [stTxt, bg, fg] = statusMap[c.creditStatus] || statusMap.unverified;
+  if (pill) {
+    pill.textContent = stTxt;
+    pill.style.background = bg;
+    pill.style.color = fg;
+  }
+  const availEl = $('#creditAvailTxt');
+  const usedEl = $('#creditUsedTxt');
+  const limitEl = $('#creditLimitTxt');
+  if (availEl) availEl.textContent = c.canCredit ? `¥${Number(c.availableCredit || 0).toFixed(0)}` : '¥0';
+  if (usedEl) usedEl.textContent = `¥${Number(c.usedCredit || 0).toFixed(0)}`;
+  if (limitEl) limitEl.textContent = `¥${Number(c.creditLimit || 2000).toFixed(0)}`;
+
+  const noticeBox = $('#creditNoticeList');
+  if (noticeBox) {
+    noticeBox.innerHTML = (c.notifications || [])
+      .map(
+        (n) => `
+      <div style="margin-top:6px;padding:8px 10px;border-radius:10px;font-size:11.5px;line-height:1.45;background:${n.level === 'bad' ? '#fef2f2' : '#fffbeb'};border:1px solid ${n.level === 'bad' ? '#fecaca' : '#fde68a'};color:${n.level === 'bad' ? '#991b1b' : '#92400e'}">
+        <b style="display:block">${escHtml(n.title)}</b>
+        <span>${escHtml(n.detail)}</span>
+      </div>`
+      )
+      .join('');
+  }
+
+  const billBox = $('#creditBillList');
+  const unpaidBills = (c.bills || []).filter((b) => b.status !== 'paid');
+  if (billBox) {
+    billBox.innerHTML = unpaidBills.length
+      ? `
+        <div style="font-size:12px;font-weight:700;color:var(--pine);margin:8px 0 6px">待付款账单 (${unpaidBills.length} 笔)</div>
+        ${unpaidBills
+          .map(
+            (b) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;margin-bottom:6px;border-radius:10px;background:${b.status === 'overdue' ? '#fef2f2' : '#f8fafc'};border:1px solid ${b.status === 'overdue' ? '#fca5a5' : 'var(--line)'}">
+            <div style="min-width:0;flex:1">
+              <div style="font-size:12.5px;font-weight:700;color:#0f172a">
+                #${escHtml(b.orderId)} · ¥${Number(b.amount).toFixed(2)}
+                <span style="font-size:10px;padding:1px 6px;border-radius:99px;margin-left:4px;background:${b.status === 'overdue' ? '#fee2e2' : b.dueSoon ? '#fef3c7' : '#e0f2fe'};color:${b.status === 'overdue' ? '#b91c1c' : b.dueSoon ? '#b45309' : '#0369a1'}">
+                  ${b.status === 'overdue' ? `已逾期 ${b.overdueDays} 天` : b.dueSoon ? '即将到期' : '待付款'}
+                </span>
+              </div>
+              <div style="font-size:11px;color:var(--muted);margin-top:2px">${escHtml(b.routeLabel)} · 最晚付款 ${fmtBillDue(b.dueAt)}</div>
+            </div>
+            <button type="button" class="btn-sm amber" onclick="settleOne('${escHtml(b.orderId)}')">补款</button>
+          </div>`
+          )
+          .join('')}`
+      : '<div style="font-size:11.5px;color:var(--muted);padding-top:4px">✓ 当前无待付款账单，信用记录良好</div>';
+  }
+}
+
+export async function loadFarmerProfit(period = state.profitPeriod || '7d') {
+  const card = $('#mineProfitCard');
+  const body = $('#profitSummaryBody');
+  if (!card || !body) return;
+  if (!state.token || !state.user) {
+    card.style.display = 'none';
+    return;
+  }
+  state.profitPeriod = period;
+  card.style.display = 'block';
+  $$('#profitPeriodBtns .f-chip').forEach((b) => b.classList.toggle('active', b.dataset.p === period));
+  try {
+    const r = await api(`/api/miniapp/profit?period=${encodeURIComponent(period)}`);
+    const p = r.profit;
+    if (!p) return;
+    const maxV = Math.max(100, ...(p.dailySeries || []).map((d) => Math.max(0, Number(d.netProfit || 0))));
+    const barsHtml = (p.dailySeries || [])
+      .slice(-7)
+      .map((d) => {
+        const h = Math.max(8, Math.round((Math.max(0, Number(d.netProfit || 0)) / maxV) * 56));
+        return `
+          <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0">
+            <span style="font-size:9.5px;color:var(--pine);font-weight:700">¥${Math.round(d.netProfit)}</span>
+            <div style="width:100%;max-width:22px;height:58px;display:flex;align-items:flex-end;background:#eef5f1;border-radius:4px;overflow:hidden">
+              <div style="width:100%;height:${h}px;background:linear-gradient(180deg,#16a34a,#0d6b4e);border-radius:4px 4px 0 0"></div>
+            </div>
+            <span style="font-size:9.5px;color:var(--muted)">${escHtml(d.date)}</span>
+          </div>`;
+      })
+      .join('');
+    const batchHtml = (p.batches || []).length
+      ? p.batches
+          .slice(0, 4)
+          .map(
+            (b) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-top:1px dashed var(--line);font-size:11.5px">
+            <div style="min-width:0;flex:1">
+              <b style="color:#0f172a">${escHtml(b.serviceLabel)} · ${escHtml(b.targetLabel)}</b>
+              <div style="font-size:10.5px;color:var(--muted)">${escHtml(b.date)} · 产出增效 ¥${b.grossValue} − 飞服 ¥${b.droneFee}</div>
+            </div>
+            <b style="color:#15803d;white-space:nowrap;margin-left:8px">+¥${b.netProfit.toFixed(0)}</b>
+          </div>`
+          )
+          .join('')
+      : '<div style="font-size:11.5px;color:var(--muted);padding:8px 0">暂无作业批次记录，下单完成后即可查看每批次净赚收益</div>';
+
+    body.innerHTML = `
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:8px 6px;margin-bottom:8px">
+        <div><div style="font-size:10px;color:#166534">本期净收益</div><b style="font-size:15px;color:#15803d">¥${Number(p.totalNetProfit || 0).toFixed(0)}</b></div>
+        <div><div style="font-size:10px;color:#166534">环比历史同期</div><b style="font-size:14px;color:${p.growthPct >= 0 ? '#15803d' : '#b91c1c'}">${p.growthPct >= 0 ? '+' : ''}${p.growthPct}%</b></div>
+        <div><div style="font-size:10px;color:#166534">累计省工增收</div><b style="font-size:14px;color:#0f766e">¥${Number(p.totalLaborSaved || 0).toFixed(0)}</b></div>
+      </div>
+      <div style="display:flex;align-items:flex-end;gap:5px;padding:4px 2px 8px">${barsHtml}</div>
+      <div style="font-size:11px;font-weight:700;color:var(--pine);margin-bottom:2px">每批次净收益明细（共 ${p.totalOrders} 批 · 均赚 ¥${Number(p.avgBatchProfit || 0).toFixed(0)}/批）</div>
+      ${batchHtml}
+    `;
+  } catch (e) {
+    body.innerHTML = `<div style="font-size:11.5px;color:var(--muted)">收益看板暂不可用：${escHtml(e.message)}</div>`;
   }
 }
 
@@ -236,13 +384,18 @@ export function bindAuthEvents() {
 
 export async function loadMe(silent = true) {
   if (!state.token) {
+    state.credit = null;
     renderMineProfile();
     syncCreditCapability();
+    renderCreditSection();
     return null;
   }
   try {
     const r = await api('/api/miniapp/me', { skipAuthReset: false });
+    state.credit = r.credit || null;
     setSession(state.token, r.user, r.plots || []);
+    renderCreditSection();
+    void loadFarmerProfit(state.profitPeriod || '7d');
     return r.user;
   } catch (e) {
     if (!silent) toast(e.message || '登录已过期');
@@ -481,9 +634,14 @@ export function bindMineEvents() {
   window.settleOne = async (id) => {
     try {
       if (await hooks.payMiniappOrder?.(id)) $('#modalSheet').classList.remove('open');
+      await loadMe(true);
       hooks.loadOrders?.();
     } catch (e) { toast(e.message); }
   };
+
+  $$('#profitPeriodBtns .f-chip').forEach((btn) =>
+    btn.addEventListener('click', () => void loadFarmerProfit(btn.dataset.p))
+  );
 
   $('#menuPlots').addEventListener('click', () => requireLogin(() => renderPlotsModal(null)));
 

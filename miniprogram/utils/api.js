@@ -32,6 +32,8 @@ module.exports = {
   resetPassword: (body) => request('/miniapp/auth/reset-password', 'POST', body, { skipAuthReset: true }),
   logout: () => request('/miniapp/auth/logout', 'POST', {}, { skipAuthReset: true }),
   getMe: () => request('/miniapp/me'),
+  getBills: () => request('/miniapp/bills'),
+  getProfit: (period = '7d') => request('/miniapp/profit?period=' + encodeURIComponent(period)),
   updateProfile: (body) => request('/miniapp/profile', 'POST', body),
   applyCert: (body) => request('/miniapp/cert/apply', 'POST', body),
   savePlot: (body) => request('/miniapp/plots/save', 'POST', body),

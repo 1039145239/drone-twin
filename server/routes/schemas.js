@@ -64,12 +64,14 @@ const getSchemas = {
   '/api/events': z.object({ limit: count }),
   '/api/replay': z.object({ sec: count }),
   '/api/a/analytics': z.object({ batteryDeltaPct: override, dailySorties: override, unitPrice: override }),
+  '/api/a/farmer-profit': z.object({ period: z.enum(['7d', '30d', 'all', '']).optional() }),
   '/api/report/export': reportExport,
   '/api/d/export': reportExport,
   '/api/d/d2-workbench': z.object({ filter: optionalText }),
   '/api/pilot/my-devices': z.object({ phone: optionalText, droneId: optionalText }),
   '/api/miniapp/orders': z.object({ limit: count }),
   '/api/miniapp/order/track': z.object({ id }),
+  '/api/miniapp/profit': z.object({ period: z.enum(['7d', '30d', 'all', '']).optional() }),
   '/api/miniapp/stream': z.object({ token: optionalText }),
 };
 

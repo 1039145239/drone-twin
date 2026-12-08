@@ -16,7 +16,12 @@ Page({
     estAmount: 255,
     estDesc: '',
     canCredit: false,
-    creditTip: '需在「我的」完成实名认证并经 A/D 岗审核后方可挂账',
+    creditLimit: 2000,
+    availableCredit: 0,
+    overdueCount: 0,
+    overdueAmount: 0,
+    showPayDialog: false,
+    creditTip: '暂未开通先用后付',
     submitting: false,
   },
 
@@ -68,18 +73,32 @@ Page({
   onPlotInput(e) { this.setData({ plotName: e.detail.value }); },
   onCropInput(e) { this.setData({ crop: e.detail.value }); },
   onRemarkInput(e) { this.setData({ remark: e.detail.value }); },
-  onShow() {
+  async onShow() {
+    try {
+      const me = await api.getMe();
+      const app = getApp();
+      app.setSession(app.globalData.token, me.user, me.plots || []);
+      app.globalData.credit = me.credit || null;
+    } catch (e) {}
     this.syncCreditState();
   },
 
   syncCreditState() {
-    const user = getApp().globalData.user;
-    const canCredit = !!(user && user.canCredit);
-    const creditTip = user && user.certStatus === 'pending'
-      ? '实名认证正在 A/D 岗审核中，通过后即可使用挂账'
-      : '需在「我的」完成实名认证并经 A/D 岗审核后方可挂账';
+    const app = getApp();
+    const user = app.globalData.user;
+    const credit = app.globalData.credit;
+    const canCredit = credit ? Boolean(credit.canCredit) : !!(user && user.canCredit);
+    const creditTip =
+      credit?.creditDenyReason ||
+      (user && user.certStatus === 'pending'
+        ? '实名认证正在审核中，暂未开通先用后付'
+        : '暂未开通先用后付');
     this.setData({
       canCredit,
+      creditLimit: Number(credit?.creditLimit ?? user?.creditLimit ?? 2000),
+      availableCredit: Number(credit?.availableCredit ?? user?.availableCredit ?? 0),
+      overdueCount: Number(credit?.overdueCount ?? user?.overdueCount ?? 0),
+      overdueAmount: Number(credit?.overdueAmount ?? user?.overdueAmount ?? 0),
       creditTip,
       payMode: !canCredit && this.data.payMode === 'credit' ? 'wechat' : this.data.payMode,
     });
@@ -116,9 +135,34 @@ Page({
     this.setData({ estAmount: Math.round(amt), estDesc: desc });
   },
 
-  async onSubmit() {
+  onSubmit() {
     if (this.data.submitting) return;
-    this.setData({ submitting: true });
+    if (this.data.overdueCount > 0) {
+      wx.showModal({
+        title: '存在逾期未付款账单',
+        content: `您有 ${this.data.overdueCount} 笔逾期账单（欠款 ¥${this.data.overdueAmount.toFixed(2)}），结清欠款前不能下新单，是否前往个人中心结账？`,
+        confirmText: '前往结账',
+        success: (r) => {
+          if (r.confirm) wx.switchTab({ url: '/pages/mine/mine' });
+        },
+      });
+      return;
+    }
+    this.setData({ showPayDialog: true });
+  },
+
+  closePayDialog() {
+    this.setData({ showPayDialog: false });
+  },
+  noop() {},
+
+  async confirmPayChoice(e) {
+    const mode = e.currentTarget.dataset.mode;
+    if (mode === 'credit' && !this.data.canCredit) {
+      wx.showToast({ title: this.data.creditTip || '暂未开通先用后付', icon: 'none' });
+      return;
+    }
+    this.setData({ showPayDialog: false, payMode: mode, submitting: true });
     try {
       const from = this.data.ports[this.data.fromIdx];
       const to = this.data.ports[this.data.toIdx];
@@ -131,14 +175,17 @@ Page({
         weightKg: this.data.weightKg,
         acreage: this.data.acreage,
         crop: this.data.crop,
-        payMode: this.data.payMode,
+        payMode: mode,
         priority: this.data.priority,
         remark: this.data.remark,
       });
-      wx.showToast({ title: this.data.payMode === 'wechat' ? '已下单，请付款' : '已提交订单', icon: 'success' });
+      wx.showToast({
+        title: mode === 'wechat' ? '已下单，请立即支付' : '先用后付已派单（完工生账单）',
+        icon: 'success',
+      });
       const newId = res && res.order && res.order.id;
       setTimeout(() => {
-        if (newId && this.data.payMode !== 'wechat') {
+        if (newId && mode !== 'wechat') {
           wx.redirectTo({ url: `/pages/order-track/order-track?id=${encodeURIComponent(newId)}` });
         } else {
           wx.switchTab({ url: '/pages/orders/orders' });

@@ -17,6 +17,10 @@ Page({
     certMenuRight: '请登录',
     plots: [],
     stats: { total: 0, creditCount: 0, creditAmount: 0, totalAcres: 0 },
+    credit: null,
+    unpaidBills: [],
+    profitPeriod: '7d',
+    profit: null,
     panel: '',
     certForm: { realName: '', idCard: '', villageName: '彭城坝社区' },
     profForm: { name: '', villageName: '彭城坝社区' },
@@ -32,9 +36,15 @@ Page({
     try {
       const me = await api.getMe();
       app.setSession(app.globalData.token, me.user, me.plots || []);
+      app.globalData.credit = me.credit || null;
       this.syncUserView(me.user, me.plots || []);
-      const res = await api.getOrders();
-      this.setData({ stats: res.stats || {} });
+      const unpaidBills = (me.credit?.bills || []).filter((b) => b.status !== 'paid');
+      this.setData({ credit: me.credit || null, unpaidBills });
+      const [res, profRes] = await Promise.all([
+        api.getOrders(),
+        api.getProfit(this.data.profitPeriod || '7d').catch(() => null),
+      ]);
+      this.setData({ stats: res.stats || {}, profit: profRes?.profit || null });
     } catch (e) {
       this.applyGuestState();
     }
@@ -74,6 +84,45 @@ Page({
   onHeroTap() {
     if (!this.data.loggedIn) wx.navigateTo({ url: '/pages/login/login' });
     else this.onProfileTap();
+  },
+
+  async onProfitPeriodTap(e) {
+    const p = e.currentTarget.dataset.p || '7d';
+    this.setData({ profitPeriod: p });
+    try {
+      const r = await api.getProfit(p);
+      this.setData({ profit: r.profit || null });
+    } catch (err) {}
+  },
+
+  async onPayBillTap(e) {
+    const orderId = e.currentTarget.dataset.id;
+    if (!orderId) return;
+    try {
+      const pay = await api.payOrder(orderId);
+      if (pay.paymentStatus === 'succeeded') {
+        wx.showToast({ title: '账单已结清', icon: 'success' });
+        this.onShow();
+        return;
+      }
+      wx.showModal({
+        title: '待付款账单补款',
+        content: `确认补付订单 ${orderId} 尾款 ¥${Number(pay.amount).toFixed(2)}？结清后将立即恢复赊账额度与权限。`,
+        confirmText: '确认支付',
+        success: async (r) => {
+          if (!r.confirm) return;
+          try {
+            await api.confirmPayment(pay.paymentId);
+            wx.showToast({ title: '补款成功，额度已恢复', icon: 'success' });
+            this.onShow();
+          } catch (err) {
+            wx.showToast({ title: err.message || '支付失败', icon: 'none' });
+          }
+        },
+      });
+    } catch (err) {
+      wx.showToast({ title: err.message || '拉起支付失败', icon: 'none' });
+    }
   },
 
   onGoOrders() {
