@@ -65,7 +65,6 @@ export function RoleDView() {
   const [exportPreview, setExportPreview] = useState<ExportPreview | null>(null);
 
   const miniCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const lastMirrorAtRef = useRef(0);
   const noticeTimerRef = useRef<number | null>(null);
   const boardEl = typeof document !== 'undefined' ? document.getElementById('react-board-d') : null;
 
@@ -121,41 +120,32 @@ export function RoleDView() {
   }
 
   useEffect(() => {
-    window.__d3dMirrorCb = (webglCanvas: HTMLCanvasElement) => {
-      if (role !== 'D' || tab !== 'd1') return;
-      const now = performance.now();
-      if (now - lastMirrorAtRef.current < 110) return;
-      lastMirrorAtRef.current = now;
+    if (role !== 'D' || tab !== 'd1' || centerStageMode !== 'scene3d') return;
+    let lastMirrorAt = -Infinity;
+    window.__d3dMirrorCb = (webglCanvas) => {
       const mini = miniCanvasRef.current;
-      if (!mini || !webglCanvas || !webglCanvas.width || !webglCanvas.height) return;
-      const targetW = Math.max(240, Math.round((mini.clientWidth || 256) * 1.5));
-      const targetH = Math.max(120, Math.round((mini.clientHeight || 136) * 1.5));
+      if (!mini) return;
+      const now = performance.now();
+      if (now - lastMirrorAt < 110) return;
+      lastMirrorAt = now;
+
+      const { width: sourceW, height: sourceH } = webglCanvas;
+      const { clientWidth: frameW, clientHeight: frameH } = mini;
+      if (!sourceW || !sourceH || !frameW || !frameH) return;
+      const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+      const scale = Math.min(1, frameW * pixelRatio / sourceW, frameH * pixelRatio / sourceH);
+      const targetW = Math.max(1, Math.round(sourceW * scale));
+      const targetH = Math.max(1, Math.round(sourceH * scale));
       if (mini.width !== targetW || mini.height !== targetH) {
         mini.width = targetW;
         mini.height = targetH;
       }
-      const ctx = mini.getContext('2d');
-      if (ctx) {
-        const srcRatio = webglCanvas.width / webglCanvas.height;
-        const dstRatio = mini.width / mini.height;
-        let sx = 0;
-        let sy = 0;
-        let sw = webglCanvas.width;
-        let sh = webglCanvas.height;
-        if (srcRatio > dstRatio) {
-          sw = sh * dstRatio;
-          sx = (webglCanvas.width - sw) * 0.5;
-        } else {
-          sh = sw / dstRatio;
-          sy = (webglCanvas.height - sh) * 0.5;
-        }
-        ctx.drawImage(webglCanvas, sx, sy, sw, sh, 0, 0, mini.width, mini.height);
-      }
+      mini.getContext('2d')?.drawImage(webglCanvas, 0, 0, targetW, targetH);
     };
     return () => {
       window.__d3dMirrorCb = undefined;
     };
-  }, [role, tab]);
+  }, [role, tab, centerStageMode]);
 
   useEffect(() => {
     if (role !== 'D') return;
@@ -352,7 +342,7 @@ export function RoleDView() {
                 <span className="muted">正在从数据库加载全域系统数据…</span>
               </div>
             ) : (
-              <div className="dv-judge-shell">
+              <div className="dv-judge-shell dv-d-overview">
                 <div className="dv-flip-grid dv-judge-flips">
                   <DigitalFlipCounter
                     label="本月累计订单"
@@ -391,7 +381,7 @@ export function RoleDView() {
                 <div className="dv-judge-split">
                   {/* LEFT HERO: Large Pengchengba 60fps Map + Conclusion Action Bar */}
                   <div className="dv-judge-col">
-                    <div className="dv-box dv-stage-box" style={{ flex: 1 }}>
+                    <div className="dv-box dv-stage-box">
                       {centerStageMode === 'holomap' ? (
                         <PengchengbaHoloMapCanvas
                           hubs={mapHubs}
@@ -401,13 +391,13 @@ export function RoleDView() {
                           ordersToday={d1.level1.ordersToday}
                         />
                       ) : (
-                        <div className="dv-holo-stage" style={{ padding: 12 }}>
-                          <div className="dv-stage-hud-top" style={{ padding: '0 0 8px', flexWrap: 'nowrap' }}>
-                            <div className="dv-stage-tag" style={{ whiteSpace: 'nowrap' }}>
+                        <div className="dv-holo-stage dv-d-scene">
+                          <div className="dv-stage-hud-top">
+                            <div className="dv-stage-tag">
                               <span className="dv-pulse-orb cyan" />
                               <b>📡 彭城坝三维实景镜像</b>
                             </div>
-                            <div className="d-mini-cams" style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                            <div className="d-mini-cams">
                               {[
                                 ['overview', '俯瞰'],
                                 ['routes', '航线'],
@@ -428,8 +418,8 @@ export function RoleDView() {
                               ))}
                             </div>
                           </div>
-                          <div className="dv-d-mini-wrap" style={{ flex: 1, minHeight: 0 }}>
-                            <canvas id="d-mini-canvas" ref={miniCanvasRef} style={{ height: '100%' }} />
+                          <div className="dv-d-mini-wrap">
+                            <canvas id="d-mini-canvas" ref={miniCanvasRef} aria-label="彭城坝三维实景" />
                           </div>
                         </div>
                       )}
