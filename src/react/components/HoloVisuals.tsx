@@ -102,7 +102,7 @@ export function DigitalFlipCounter({
 }
 
 /* ============================================================================
- * 3. HoloWaveChart — 多层渐变发光波浪面积图 + 激光扫描竖线
+ * 3. HoloWaveChart — 自适应容器满铺的多层渐变发光波浪面积图 + 激光扫描竖线
  * ========================================================================== */
 export interface WaveSeries {
   name: string;
@@ -114,7 +114,6 @@ export interface WaveSeries {
 export function HoloWaveChart({
   labels,
   series,
-  height = 152,
   unit = '',
 }: {
   labels: string[];
@@ -123,20 +122,52 @@ export function HoloWaveChart({
   unit?: string;
 }) {
   const uid = useMemo(() => `hw-${Math.random().toString(36).slice(2, 8)}`, []);
-  const w = 360;
-  const h = height;
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [box, setBox] = useState({ w: 280, h: 168 });
+
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    let raf = 0;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      const nw = Math.max(200, Math.round(r.width));
+      const nh = Math.max(120, Math.round(r.height));
+      setBox((prev) => (Math.abs(prev.w - nw) > 2 || Math.abs(prev.h - nh) > 2 ? { w: nw, h: nh } : prev));
+    };
+    measure();
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(measure);
+    });
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, []);
+
+  const { w, h } = box;
   const padL = 34;
   const padR = 14;
-  const padT = 22;
+  const padT = 14;
   const padB = 22;
-  const cw = w - padL - padR;
-  const ch = h - padT - padB;
+  const cw = Math.max(60, w - padL - padR);
+  const ch = Math.max(40, h - padT - padB);
 
   const allVals = series.flatMap((s) => s.values);
-  const maxVal = Math.max(10, ...allVals) * 1.15;
+  const maxVal = Math.max(10, ...allVals) * 1.12;
+  const sortedVals = [...allVals].filter((v) => v > 0).sort((a, b) => a - b);
+  const medianVal = sortedVals.length ? sortedVals[Math.floor(sortedVals.length / 2)] : maxVal;
+  const usePower = medianVal > 0 && maxVal / medianVal > 4.5;
+
   const count = Math.max(2, labels.length);
   const xFor = (i: number) => padL + (i / Math.max(1, count - 1)) * cw;
-  const yFor = (v: number) => padT + (1 - Math.max(0, v) / maxVal) * ch;
+  const norm = (v: number) => {
+    const ratio = Math.max(0, Math.min(1, v / maxVal));
+    return usePower ? Math.pow(ratio, 0.58) : ratio;
+  };
+  const yFor = (v: number) => padT + (1 - norm(v)) * ch;
 
   function smoothPath(vals: number[]): string {
     if (!vals.length) return '';
@@ -163,105 +194,117 @@ export function HoloWaveChart({
         ))}
         {unit && <span className="dv-wave-unit">{unit}</span>}
       </div>
-      <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} className="dv-wave-svg">
-        <defs>
-          {series.map((s, idx) => (
-            <linearGradient key={idx} id={`${uid}-g-${idx}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={s.color} stopOpacity="0.48" />
-              <stop offset="65%" stopColor={s.colorEnd || s.color} stopOpacity="0.12" />
-              <stop offset="100%" stopColor={s.colorEnd || s.color} stopOpacity="0.01" />
+      <div ref={boxRef} className="dv-chart-stage">
+        <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="dv-wave-svg">
+          <defs>
+            {series.map((s, idx) => (
+              <linearGradient key={idx} id={`${uid}-g-${idx}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={s.color} stopOpacity="0.5" />
+                <stop offset="65%" stopColor={s.colorEnd || s.color} stopOpacity="0.14" />
+                <stop offset="100%" stopColor={s.colorEnd || s.color} stopOpacity="0.01" />
+              </linearGradient>
+            ))}
+            <linearGradient id={`${uid}-scan`} x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#00e5ff" stopOpacity="0" />
+              <stop offset="50%" stopColor="#00e5ff" stopOpacity="0.85" />
+              <stop offset="100%" stopColor="#00e5ff" stopOpacity="0" />
             </linearGradient>
-          ))}
-          <linearGradient id={`${uid}-scan`} x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#00e5ff" stopOpacity="0" />
-            <stop offset="50%" stopColor="#00e5ff" stopOpacity="0.85" />
-            <stop offset="100%" stopColor="#00e5ff" stopOpacity="0" />
-          </linearGradient>
-          <filter id={`${uid}-glow`} x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="2.5" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
+            <filter id={`${uid}-glow`} x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="2.4" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
 
-        {/* Horizontal dashed cyber grid */}
-        {[0, 0.33, 0.66, 1].map((t, idx) => {
-          const y = padT + t * ch;
-          const v = Math.round(maxVal * (1 - t));
-          return (
-            <g key={idx}>
-              <line
-                x1={padL}
-                y1={y.toFixed(1)}
-                x2={w - padR}
-                y2={y.toFixed(1)}
-                stroke="rgba(56, 189, 248, 0.14)"
-                strokeDasharray="3 3"
-              />
-              <text x={padL - 5} y={(y + 3).toFixed(1)} textAnchor="end" fill="#6ea6d8" fontSize="9">
-                {v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Multi-hue glowing waves */}
-        {series.map((s, idx) => {
-          const line = smoothPath(s.values);
-          if (!line) return null;
-          const area = `${line} L ${xFor(s.values.length - 1).toFixed(1)} ${(h - padB).toFixed(1)} L ${xFor(0).toFixed(1)} ${(h - padB).toFixed(1)} Z`;
-          return (
-            <g key={s.name}>
-              <path d={area} fill={`url(#${uid}-g-${idx})`} />
-              <path
-                d={line}
-                fill="none"
-                stroke={s.color}
-                strokeWidth="2.2"
-                filter={`url(#${uid}-glow)`}
-                className="dv-wave-line"
-              />
-              {s.values.map((v, i) => (
-                <circle
-                  key={i}
-                  cx={xFor(i).toFixed(1)}
-                  cy={yFor(v).toFixed(1)}
-                  r="2.6"
-                  fill="#ffffff"
-                  stroke={s.color}
-                  strokeWidth="1.6"
+          {/* Horizontal dashed cyber grid */}
+          {[0, 0.33, 0.66, 1].map((t, idx) => {
+            const y = padT + t * ch;
+            const rawRatio = 1 - t;
+            const v = Math.round((usePower ? Math.pow(rawRatio, 1 / 0.58) : rawRatio) * maxVal);
+            return (
+              <g key={idx}>
+                <line
+                  x1={padL}
+                  y1={y.toFixed(1)}
+                  x2={w - padR}
+                  y2={y.toFixed(1)}
+                  stroke="rgba(56, 189, 248, 0.14)"
+                  strokeDasharray="3 3"
                 />
-              ))}
-            </g>
-          );
-        })}
+                <text x={padL - 5} y={(y + 3).toFixed(1)} textAnchor="end" fill="#6ea6d8" fontSize="9.5">
+                  {v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v}
+                </text>
+              </g>
+            );
+          })}
 
-        {/* Animated sweeping vertical laser scan beam */}
-        <g className="dv-scan-beam">
-          <rect x={padL} y={padT} width="18" height={ch} fill={`url(#${uid}-scan)`} opacity="0.32" />
-          <line x1={padL + 9} y1={padT} x2={padL + 9} y2={h - padB} stroke="#7ef9ff" strokeWidth="1.2" opacity="0.85" />
-        </g>
+          {/* Multi-hue glowing waves */}
+          {series.map((s, idx) => {
+            const line = smoothPath(s.values);
+            if (!line) return null;
+            const area = `${line} L ${xFor(s.values.length - 1).toFixed(1)} ${(h - padB).toFixed(1)} L ${xFor(0).toFixed(1)} ${(h - padB).toFixed(1)} Z`;
+            return (
+              <g key={s.name}>
+                <path d={area} fill={`url(#${uid}-g-${idx})`} />
+                <path
+                  d={line}
+                  fill="none"
+                  stroke={s.color}
+                  strokeWidth="2.3"
+                  filter={`url(#${uid}-glow)`}
+                  className="dv-wave-line"
+                />
+                {s.values.map((v, i) => (
+                  <circle
+                    key={i}
+                    cx={xFor(i).toFixed(1)}
+                    cy={yFor(v).toFixed(1)}
+                    r="2.8"
+                    fill="#ffffff"
+                    stroke={s.color}
+                    strokeWidth="1.6"
+                  />
+                ))}
+              </g>
+            );
+          })}
 
-        {/* X-axis labels */}
-        {labels.map((lbl, i) => {
-          const step = labels.length > 7 ? Math.ceil(labels.length / 6) : 1;
-          if (i % step !== 0 && i !== labels.length - 1) return null;
-          return (
-            <text
-              key={`${lbl}-${i}`}
-              x={xFor(i).toFixed(1)}
-              y={h - 6}
-              textAnchor="middle"
-              fill="#7ab4e6"
-              fontSize="9"
-            >
-              {lbl}
-            </text>
-          );
-        })}
-      </svg>
+          {/* Animated sweeping vertical laser scan beam matched to exact cw */}
+          <g>
+            <animateTransform
+              attributeName="transform"
+              type="translate"
+              from="0 0"
+              to={`${Math.max(20, cw - 16).toFixed(1)} 0`}
+              dur="4.8s"
+              repeatCount="indefinite"
+            />
+            <rect x={padL} y={padT} width="16" height={ch} fill={`url(#${uid}-scan)`} opacity="0.34" />
+            <line x1={padL + 8} y1={padT} x2={padL + 8} y2={h - padB} stroke="#7ef9ff" strokeWidth="1.2" opacity="0.85" />
+          </g>
+
+          {/* X-axis labels */}
+          {labels.map((lbl, i) => {
+            const step = labels.length > 6 ? Math.ceil(labels.length / 6) : 1;
+            if (i % step !== 0 && i !== labels.length - 1) return null;
+            const anchor = i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle';
+            return (
+              <text
+                key={`${lbl}-${i}`}
+                x={xFor(i).toFixed(1)}
+                y={h - 6}
+                textAnchor={anchor}
+                fill="#80bce8"
+                fontSize="9.5"
+              >
+                {lbl}
+              </text>
+            );
+          })}
+        </svg>
+      </div>
     </div>
   );
 }
@@ -355,7 +398,6 @@ const BAR_PALETTE = [
 
 export function HoloVerticalBars({
   items,
-  height = 148,
   unit = '',
 }: {
   items: VerticalBarItem[];
@@ -363,11 +405,16 @@ export function HoloVerticalBars({
   unit?: string;
 }) {
   const maxV = Math.max(1, ...items.map((x) => x.value));
+  const sorted = [...items].map((x) => x.value).filter((v) => v > 0).sort((a, b) => a - b);
+  const med = sorted.length ? sorted[Math.floor(sorted.length / 2)] : maxV;
+  const usePower = med > 0 && maxV / med > 4;
+
   return (
-    <div className="dv-vbars" style={{ height }}>
+    <div className="dv-vbars">
       {items.map((it, idx) => {
         const [c1, c2] = BAR_PALETTE[idx % BAR_PALETTE.length];
-        const pct = Math.max(8, Math.round((it.value / maxV) * 100));
+        const ratio = Math.max(0, Math.min(1, it.value / maxV));
+        const pct = Math.max(16, Math.round((usePower ? Math.pow(ratio, 0.56) : ratio) * 100));
         return (
           <div key={`${it.label}-${idx}`} className="dv-vbar-col" title={`${it.label}: ${it.value}${unit}`}>
             <span className="dv-vbar-val" style={{ color: c1 }}>
@@ -453,20 +500,45 @@ export function HoloRankBars({
 }
 
 /* ============================================================================
- * 7. HoloScanRadar — 360° 持续旋转扫描五维雷达图（零标签裁切）
+ * 7. HoloScanRadar — 自适应容器满铺的 360° 持续旋转扫描五维雷达图（零标签裁切）
  * ========================================================================== */
 export function HoloScanRadar({
   items,
-  size = 186,
 }: {
   items: Array<{ label: string; score: number }>;
   size?: number;
 }) {
   const uid = useMemo(() => `hsr-${Math.random().toString(36).slice(2, 8)}`, []);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [box, setBox] = useState({ w: 260, h: 196 });
+
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    let raf = 0;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      const nw = Math.max(180, Math.round(r.width));
+      const nh = Math.max(148, Math.round(r.height));
+      setBox((prev) => (Math.abs(prev.w - nw) > 2 || Math.abs(prev.h - nh) > 2 ? { w: nw, h: nh } : prev));
+    };
+    measure();
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(measure);
+    });
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, []);
+
   if (!items.length) return null;
-  const cx = size / 2;
-  const cy = size / 2;
-  const maxR = size * 0.34;
+  const { w, h } = box;
+  const cx = w / 2;
+  const cy = h / 2 + 2;
+  const maxR = Math.max(42, Math.min((w - 132) / 2, (h - 44) / 2));
   const n = items.length;
   const polyPts = items
     .map((it, i) => {
@@ -477,99 +549,96 @@ export function HoloScanRadar({
     .join(' ');
 
   return (
-    <svg
-      width="100%"
-      height={size + 14}
-      viewBox={`-46 -12 ${size + 92} ${size + 24}`}
-      style={{ display: 'block', margin: '0 auto', maxHeight: 205 }}
-    >
-      <defs>
-        <radialGradient id={`${uid}-fill`} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#00e5ff" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="#2563eb" stopOpacity="0.12" />
-        </radialGradient>
-        <linearGradient id={`${uid}-sweep`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#00ffc8" stopOpacity="0.58" />
-          <stop offset="100%" stopColor="#00e5ff" stopOpacity="0" />
-        </linearGradient>
-      </defs>
+    <div ref={boxRef} className="dv-radar-stage">
+      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: 'block' }}>
+        <defs>
+          <radialGradient id={`${uid}-fill`} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#00e5ff" stopOpacity="0.45" />
+            <stop offset="100%" stopColor="#2563eb" stopOpacity="0.12" />
+          </radialGradient>
+          <linearGradient id={`${uid}-sweep`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#00ffc8" stopOpacity="0.58" />
+            <stop offset="100%" stopColor="#00e5ff" stopOpacity="0" />
+          </linearGradient>
+        </defs>
 
-      {/* Concentric rings */}
-      {[0.35, 0.68, 1.0].map((k) => {
-        const pts = items
-          .map((_, i) => {
-            const a = (i / n) * Math.PI * 2 - Math.PI / 2;
-            return `${(cx + maxR * k * Math.cos(a)).toFixed(1)},${(cy + maxR * k * Math.sin(a)).toFixed(1)}`;
-          })
-          .join(' ');
-        return (
-          <polygon
-            key={k}
-            points={pts}
-            fill="none"
-            stroke="rgba(56, 189, 248, 0.25)"
-            strokeWidth={k === 1 ? '1.2' : '0.85'}
-            strokeDasharray={k < 1 ? '2 2' : undefined}
+        {/* Concentric rings */}
+        {[0.35, 0.68, 1.0].map((k) => {
+          const pts = items
+            .map((_, i) => {
+              const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+              return `${(cx + maxR * k * Math.cos(a)).toFixed(1)},${(cy + maxR * k * Math.sin(a)).toFixed(1)}`;
+            })
+            .join(' ');
+          return (
+            <polygon
+              key={k}
+              points={pts}
+              fill="none"
+              stroke="rgba(56, 189, 248, 0.25)"
+              strokeWidth={k === 1 ? '1.2' : '0.85'}
+              strokeDasharray={k < 1 ? '2 2' : undefined}
+            />
+          );
+        })}
+
+        {/* Rotating 360° radar sweep sector */}
+        <g className="dv-radar-sweep" style={{ transformOrigin: `${cx}px ${cy}px` }}>
+          <path
+            d={`M ${cx} ${cy} L ${cx} ${(cy - maxR).toFixed(1)} A ${maxR} ${maxR} 0 0 1 ${(cx + maxR * 0.86).toFixed(1)} ${(cy - maxR * 0.5).toFixed(1)} Z`}
+            fill={`url(#${uid}-sweep)`}
           />
-        );
-      })}
+          <line x1={cx} y1={cy} x2={cx} y2={(cy - maxR).toFixed(1)} stroke="#5fffe0" strokeWidth="1.5" />
+        </g>
 
-      {/* Rotating 360° radar sweep sector */}
-      <g className="dv-radar-sweep" style={{ transformOrigin: `${cx}px ${cy}px` }}>
-        <path
-          d={`M ${cx} ${cy} L ${cx} ${(cy - maxR).toFixed(1)} A ${maxR} ${maxR} 0 0 1 ${(cx + maxR * 0.86).toFixed(1)} ${(cy - maxR * 0.5).toFixed(1)} Z`}
-          fill={`url(#${uid}-sweep)`}
+        {/* Axes & crisp labels */}
+        {items.map((it, i) => {
+          const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+          const cosA = Math.cos(a);
+          const sinA = Math.sin(a);
+          const x2 = cx + maxR * cosA;
+          const y2 = cy + maxR * sinA;
+          const lx = cx + (maxR + 14) * cosA;
+          const ly = cy + (maxR + 14) * sinA;
+          const anchor = cosA < -0.25 ? 'end' : cosA > 0.25 ? 'start' : 'middle';
+          return (
+            <g key={it.label}>
+              <line x1={cx} y1={cy} x2={x2.toFixed(1)} y2={y2.toFixed(1)} stroke="rgba(56, 189, 248, 0.22)" strokeWidth="1" />
+              <text x={lx.toFixed(1)} y={ly.toFixed(1)} textAnchor={anchor} dominantBaseline="middle" fill="#cdeaff" fontSize="10.5">
+                {it.label}{' '}
+                <tspan fill={it.score >= 85 ? '#34d399' : it.score >= 70 ? '#fbbf24' : '#fb7185'} fontWeight="700">
+                  {it.score}
+                </tspan>
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Glowing data polygon */}
+        <polygon
+          points={polyPts}
+          fill={`url(#${uid}-fill)`}
+          stroke="#00e5ff"
+          strokeWidth="2"
+          style={{ filter: 'drop-shadow(0 0 6px rgba(0,229,255,0.65))' }}
         />
-        <line x1={cx} y1={cy} x2={cx} y2={(cy - maxR).toFixed(1)} stroke="#5fffe0" strokeWidth="1.5" />
-      </g>
-
-      {/* Axes & crisp labels */}
-      {items.map((it, i) => {
-        const a = (i / n) * Math.PI * 2 - Math.PI / 2;
-        const cosA = Math.cos(a);
-        const sinA = Math.sin(a);
-        const x2 = cx + maxR * cosA;
-        const y2 = cy + maxR * sinA;
-        const lx = cx + (maxR + 16) * cosA;
-        const ly = cy + (maxR + 15) * sinA;
-        const anchor = cosA < -0.25 ? 'end' : cosA > 0.25 ? 'start' : 'middle';
-        return (
-          <g key={it.label}>
-            <line x1={cx} y1={cy} x2={x2.toFixed(1)} y2={y2.toFixed(1)} stroke="rgba(56, 189, 248, 0.22)" strokeWidth="1" />
-            <text x={lx.toFixed(1)} y={ly.toFixed(1)} textAnchor={anchor} dominantBaseline="middle" fill="#cdeaff" fontSize="10.5">
-              {it.label}{' '}
-              <tspan fill={it.score >= 85 ? '#34d399' : it.score >= 70 ? '#fbbf24' : '#fb7185'} fontWeight="700">
-                {it.score}
-              </tspan>
-            </text>
-          </g>
-        );
-      })}
-
-      {/* Glowing data polygon */}
-      <polygon
-        points={polyPts}
-        fill={`url(#${uid}-fill)`}
-        stroke="#00e5ff"
-        strokeWidth="2"
-        style={{ filter: 'drop-shadow(0 0 6px rgba(0,229,255,0.65))' }}
-      />
-      {items.map((it, i) => {
-        const a = (i / n) * Math.PI * 2 - Math.PI / 2;
-        const r = maxR * (Math.max(10, Math.min(100, it.score)) / 100);
-        return (
-          <circle
-            key={`pt-${it.label}`}
-            cx={(cx + r * Math.cos(a)).toFixed(1)}
-            cy={(cy + r * Math.sin(a)).toFixed(1)}
-            r="3"
-            fill="#ffffff"
-            stroke="#00e5ff"
-            strokeWidth="1.5"
-          />
-        );
-      })}
-    </svg>
+        {items.map((it, i) => {
+          const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+          const r = maxR * (Math.max(10, Math.min(100, it.score)) / 100);
+          return (
+            <circle
+              key={`pt-${it.label}`}
+              cx={(cx + r * Math.cos(a)).toFixed(1)}
+              cy={(cy + r * Math.sin(a)).toFixed(1)}
+              r="3"
+              fill="#ffffff"
+              stroke="#00e5ff"
+              strokeWidth="1.5"
+            />
+          );
+        })}
+      </svg>
+    </div>
   );
 }
 
@@ -716,7 +785,7 @@ export function HoloDroneCanvas({
 
       const cx = w / 2;
       const cy = h * 0.51;
-      const scale = Math.min(w * 0.27, h * 0.41);
+      const scale = Math.min(w * 0.31, h * 0.44);
       const yaw = t * 0.42;
       const pitch = 0.34 + Math.sin(t * 0.7) * 0.05;
       const hoverY = Math.sin(t * 1.9) * 0.065;
@@ -1140,9 +1209,9 @@ export function PengchengbaHoloMapCanvas({
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, w, h);
 
-      // Map bounds
-      const padX = w * 0.08;
-      const padY = h * 0.1;
+      // Map bounds — generously fill center stage
+      const padX = w * 0.04;
+      const padY = h * 0.06;
       const mw = w - padX * 2;
       const mh = h - padY * 2;
 

@@ -931,9 +931,19 @@ body[data-role="D"] .vignette {
 
 /* ==================== 7. ANIMATED CHARTS (WAVE / RINGS / BARS / RADAR / TICKER) ==================== */
 .dv-chart-wrap {
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+.dv-chart-stage,
+.dv-radar-stage {
+  flex: 1 1 0;
+  min-height: 120px;
+  width: 100%;
+  position: relative;
+  overflow: hidden;
 }
 .dv-wave-legend {
   display: flex;
@@ -941,6 +951,7 @@ body[data-role="D"] .vignette {
   gap: 10px;
   font-size: 10.5px;
   color: #8cc4ea;
+  flex-shrink: 0;
 }
 .dv-wave-leg-item {
   display: inline-flex;
@@ -958,16 +969,14 @@ body[data-role="D"] .vignette {
   font-size: 10px;
   color: #6ea4d2;
 }
-.dv-wave-svg { display: block; overflow: visible; }
-.dv-scan-beam {
-  animation: dvWaveScan 5.4s linear infinite;
-}
+.dv-wave-svg { display: block; width: 100%; height: 100%; }
 
 .dv-rings-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
   align-items: center;
+  padding: 4px 0 2px;
 }
 .dv-ring-item {
   display: flex;
@@ -986,6 +995,9 @@ body[data-role="D"] .vignette {
 }
 
 .dv-vbars {
+  flex: 1 1 0;
+  min-height: 126px;
+  height: 100%;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -1042,9 +1054,12 @@ body[data-role="D"] .vignette {
 }
 
 .dv-rank-list {
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  justify-content: space-evenly;
+  gap: 5px;
 }
 .dv-rank-row {
   display: flex;

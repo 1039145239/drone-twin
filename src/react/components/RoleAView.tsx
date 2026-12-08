@@ -492,7 +492,13 @@ export function RoleAView() {
                   <span className="dv-box-hatch" />
                 </div>
                 <HoloWaveChart
-                  labels={waveVillages.map((v) => v.name.replace(/^彭城坝[·\-]/, '').slice(0, 4))}
+                  labels={waveVillages.map(
+                    (v) =>
+                      v.name
+                        .replace(/^彭城坝[·\-]?/, '')
+                        .replace(/社区$|村$/, '')
+                        .slice(0, 3) || '彭城'
+                  )}
                   series={[
                     {
                       name: '吊运规模(kg)',
@@ -941,8 +947,8 @@ export function RoleAView() {
                 <div className="a-card">
                   <h3 className="panel-title">② 部件损耗五维雷达图</h3>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-                    <div style={{ flex: '0 0 220px' }}>
-                      <HoloScanRadar items={curHealth.radar} size={186} />
+                    <div style={{ flex: '0 0 248px', height: 210, display: 'flex' }}>
+                      <HoloScanRadar items={curHealth.radar} />
                     </div>
                     <div style={{ flex: 1, minWidth: 140 }}>
                       {curHealth.radar.map((r) => (

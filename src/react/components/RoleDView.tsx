@@ -296,20 +296,29 @@ export function RoleDView() {
   })();
   const hasTodayHourly = hourlyBins.some((b) => b.created > 0 || b.delivered > 0);
 
-  const dAlertTicker = (d1?.alerts || []).map((a, idx) => ({
-    id: `da-${idx}`,
-    tag: a.level === 'bad' ? '告警' : '超时',
-    tone: (a.level === 'bad' ? 'bad' : 'warn') as 'warn' | 'bad',
-    title: a.title,
-    detail:
-      typeof a.detail === 'string'
-        ? a.detail
-        : a.detail && typeof a.detail === 'object'
-          ? Object.entries(a.detail as Record<string, unknown>)
-              .map(([k, v]) => `${k}: ${String(v)}`)
-              .join(' · ')
-          : '',
-  }));
+  const dAlertTicker = [
+    ...(d1?.alerts || []).map((a, idx) => ({
+      id: `da-${idx}`,
+      tag: a.level === 'bad' ? '告警' : '超时',
+      tone: (a.level === 'bad' ? 'bad' : 'warn') as 'ok' | 'info' | 'warn' | 'bad',
+      title: a.title,
+      detail:
+        typeof a.detail === 'string'
+          ? a.detail
+          : a.detail && typeof a.detail === 'object'
+            ? Object.entries(a.detail as Record<string, unknown>)
+                .map(([k, v]) => `${k}: ${String(v)}`)
+                .join(' · ')
+            : '',
+    })),
+    ...(d1?.topRoutes || []).slice(0, 4).map((r, idx) => ({
+      id: `dr-${idx}`,
+      tag: '航线',
+      tone: 'info' as const,
+      title: `${r.route} · 累计 ${r.orders} 单`,
+      detail: `已结算 ¥${fmt(r.settledAmount, 2)} · 航路运行正常`,
+    })),
+  ];
 
   const routeBarItems = (d1?.topRoutes?.length
     ? d1.topRoutes
@@ -625,12 +634,12 @@ export function RoleDView() {
                     />
                   </div>
 
-                  <div className="dv-box">
+                  <div className="dv-box dv-box-compact">
                     <div className="dv-box-head">
                       <h3 className="dv-box-title">待核销回单快捷队列</h3>
                       <span className="dv-box-meta">{d1.pendingQueue.length} 笔待结</span>
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 152, overflowY: 'auto' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 136, overflowY: 'auto' }}>
                       {d1.pendingQueue.length ? (
                         d1.pendingQueue.slice(0, 5).map((o) => (
                           <div key={o.id} className="order" style={{ justifyContent: 'space-between', margin: 0 }}>
