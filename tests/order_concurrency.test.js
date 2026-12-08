@@ -256,6 +256,89 @@ test('a drone waits for cargo release at the pickup site and reports its return 
   assert.equal(drone.phase, 'idle');
 });
 
+test('weather grounding cancels a pending takeoff and releases its task and drone claim', async (t) => {
+  const { order, droneId } = await dispatchFixture(t);
+  const drone = sim.state.drones.get(droneId);
+  const previousWeather = sim.state.weatherMeltdown;
+  const previousGate = sim.state.fleetPolicy.manualTakeoffGate;
+  t.after(() => {
+    sim.state.weatherMeltdown = previousWeather;
+    sim.state.fleetPolicy.manualTakeoffGate = previousGate;
+  });
+  sim.state.weatherMeltdown = { ...previousWeather, active: false, landBatches: [] };
+  sim.state.fleetPolicy.manualTakeoffGate = true;
+
+  const { taskId } = await sim.dispatchManual(order.id, droneId, 'auto');
+  step(drone, 4);
+  assert.equal(drone.phase, 'awaiting_takeoff');
+
+  const grounding = sim.setWeatherMeltdown(true);
+  sim.setFleetPolicy({ manualTakeoffGate: false });
+  await assert.rejects(sim.droneCommand(droneId, 'takeoff', { source: 'B' }), { statusCode: 409, message: /气象熔断/ });
+  await grounding;
+  assert.throws(() => sim.manualControl(droneId, { on: true }), { statusCode: 409, message: /气象熔断/ });
+  step(drone, 6);
+  assert.equal(drone.phase, 'idle');
+  assert.equal(drone.alt, 0);
+  assert.equal(drone.orderId, null);
+  assert.equal(drone.taskId, null);
+  assert.equal(order.status, 'land_transfer');
+  assert.equal(order.assignedDrone, null);
+
+  const [stored] = await query(`SELECT o.status AS orderStatus, t.status AS taskStatus, d.current_task_id AS currentTaskId
+    FROM task t JOIN delivery_order o ON o.id=t.order_id JOIN drone d ON d.id=t.drone_id WHERE t.id=?`, [taskId]);
+  assert.deepEqual(stored, { orderStatus: 'cancelled', taskStatus: 'aborted', currentTaskId: null });
+});
+
+test('weather recall sends a paused airborne drone home without restarting its delivery', async (t) => {
+  const { order, droneId } = await dispatchFixture(t);
+  const drone = sim.state.drones.get(droneId);
+  const previousWeather = sim.state.weatherMeltdown;
+  t.after(() => { sim.state.weatherMeltdown = previousWeather; });
+  sim.state.weatherMeltdown = { ...previousWeather, active: false, landBatches: [] };
+
+  await sim.dispatchManual(order.id, droneId, 'auto');
+  await sim.droneCommand(droneId, 'takeoff', { source: 'B' });
+  step(drone, 2);
+  assert.ok(drone.alt > 2);
+  await sim.fleetBatchCommand('pause_all');
+
+  await sim.setWeatherMeltdown(true);
+  assert.equal(drone.phase, 'returning');
+  assert.equal(drone.paused, false);
+  assert.equal(drone.toId, drone.home.id);
+  assert.equal(drone.orderId, null);
+  step(drone, 1);
+  assert.equal(order.status, 'land_transfer');
+});
+
+test('fleet pause holds takeoff altitude and the countdown until resume', async (t) => {
+  const { order, droneId } = await dispatchFixture(t);
+  const drone = sim.state.drones.get(droneId);
+  await sim.dispatchManual(order.id, droneId, 'auto');
+  await sim.droneCommand(droneId, 'takeoff', { source: 'B' });
+  step(drone, 1);
+  const { alt, timer } = drone;
+  assert.ok(alt > 0);
+
+  const paused = await sim.fleetBatchCommand('pause_all');
+  assert.deepEqual(paused.affected, [droneId]);
+  for (let i = 0; i < 6; i++) step(drone, 1);
+  assert.equal(drone.phase, 'takeoff');
+  assert.equal(drone.alt, alt);
+  assert.equal(drone.timer, timer);
+  assert.equal(drone.vz, 0);
+  assert.equal(drone.speedCur, 0);
+  assert.equal(order.status, 'assigned');
+
+  await sim.fleetBatchCommand('resume_all');
+  step(drone, 1);
+  assert.ok(drone.alt > alt);
+  step(drone, timer);
+  assert.equal(drone.phase, 'enroute');
+  assert.equal(order.status, 'in_flight');
+});
+
 test('delivered drone stays on-site when battery >= 35% and returns home to charge when battery < 35%', async (t) => {
   const { order, droneId } = await dispatchFixture(t);
   const drone = sim.state.drones.get(droneId);

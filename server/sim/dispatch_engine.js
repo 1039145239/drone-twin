@@ -322,6 +322,7 @@ function checkDispatchCandidate(candidate, businessOverride = false) {
 }
 
 async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, allowHeld = true, businessOverride = false } = {}) {
+  if (state.weatherMeltdown.active) throw dispatchConflict('当前处于气象熔断状态，禁止派单');
   if (!d) throw new AppError('指定机体不存在', 404);
   if (d.manual || d.phase === 'manual') {
     throw new AppError(`互斥锁保护：${d.id} 正由 B岗人工驾驶中，平台不可抢控`, 409);
@@ -349,8 +350,9 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
   let reason;
   let plannedArrival;
   let queuedIds = [];
+  const finished = Promise.withResolvers();
   order._assigning = true;
-  d._assigning = true;
+  d._assigning = finished.promise;
   try {
     await order._insertPromise;
     await orderTransaction(async (tx) => {
@@ -411,6 +413,7 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
   } finally {
     delete order._assigning;
     delete d._assigning;
+    finished.resolve();
   }
 
   order.hold = false;

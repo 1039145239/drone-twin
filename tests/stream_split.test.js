@@ -1,5 +1,7 @@
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { runInNewContext } = require('node:vm');
 const { pool } = require('../server/db');
 const sim = require('../server/sim');
 const { buildTelemetryFrame, buildStateFrame, STATIC_DRONE_KEYS } = require('../server/routes/stream');
@@ -86,6 +88,41 @@ describe('SSE High/Low Frequency Separation', () => {
       JSON.stringify(tel).length < JSON.stringify(full).length,
       'telemetry frame should be strictly smaller than full snapshot'
     );
+  });
+
+  it('preserves fault and conflict notices across full snapshots and incremental SSE frames', () => {
+    let source;
+    class TestEventSource extends EventTarget {
+      constructor() {
+        super();
+        source = this;
+      }
+      close() {}
+    }
+    const window = { addEventListener() {} };
+    runInNewContext(readFileSync(require.resolve('../src/streamBus'), 'utf8'), { window, EventSource: TestEventSource });
+    let latest;
+    window.DroneStreamBus.subscribe((snapshot) => { latest = snapshot; });
+    const full = {
+      ...sim.snapshot(),
+      faultIncidents: [{ id: 'FLT-test', step: 'c_frozen' }],
+      bConflictNotices: [{ key: 'D01|D02' }],
+    };
+    const deliver = (type, data) => source.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) }));
+
+    try {
+      source.onmessage(new MessageEvent('message', { data: JSON.stringify(full) }));
+      deliver('telemetry', buildTelemetryFrame(full));
+      assert.equal(latest.faultIncidents?.[0]?.id, 'FLT-test');
+      assert.equal(latest.bConflictNotices?.[0]?.key, 'D01|D02');
+
+      deliver('state', buildStateFrame({ ...full, faultIncidents: [{ id: 'FLT-test', step: 'b_landed' }], bConflictNotices: [] }));
+      deliver('telemetry', buildTelemetryFrame(full));
+      assert.equal(latest.faultIncidents?.[0]?.step, 'b_landed');
+      assert.equal(latest.bConflictNotices?.length, 0);
+    } finally {
+      window.DroneStreamBus.disconnect();
+    }
   });
 
   it('emits initial full snapshot followed by high-frequency telemetry events and state events on mutation', async () => {

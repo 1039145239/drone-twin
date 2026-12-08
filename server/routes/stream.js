@@ -75,6 +75,8 @@ function buildStateFrame(snap) {
     weatherMeltdown: snap.weatherMeltdown,
     noflyZones: snap.noflyZones,
     alerts: snap.alerts,
+    faultIncidents: snap.faultIncidents,
+    bConflictNotices: snap.bConflictNotices,
     droneMeta: (snap.drones || []).map((d) => pickKeys(d, STATIC_DRONE_KEYS)),
   };
 }

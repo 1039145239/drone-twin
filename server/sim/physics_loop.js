@@ -210,6 +210,15 @@ function addMileage(d, fromLat, fromLon) {
   d.cumDistM += travelled;
 }
 
+function beginTakeoff(d) {
+  d.phase = 'takeoff';
+  d.takeoffAlt0 = d.alt || 0;
+  d.takeoffAlt1 = 30;
+  d.takeoffDur = d.stage === 'to_dest' && d.takeoffAlt0 > 4 ? 3.2 : 5.2;
+  d.timer = d.takeoffDur;
+  d.paused = false;
+}
+
 function step(d, dt) {
   const ts = state.timeScale || 1;
   const scaled = dt * ts;
@@ -359,8 +368,8 @@ function step(d, dt) {
       } else {
         d.vz = 0;
       }
-      if (d.timer <= 0) {
-        if (state.fleetPolicy?.manualTakeoffGate && !state.weatherMeltdown.active) {
+      if (d.timer <= 0 && !state.weatherMeltdown.active) {
+        if (state.fleetPolicy?.manualTakeoffGate) {
           d.phase = 'awaiting_takeoff';
           d.stage = d.stage || 'loading_cargo';
           d.alt = 0;
@@ -377,15 +386,19 @@ function step(d, dt) {
           );
           break;
         }
-        d.phase = 'takeoff';
-        d.takeoffAlt0 = d.alt || 0;
-        d.takeoffAlt1 = 30;
-        d.takeoffDur = d.stage === 'to_dest' && d.takeoffAlt0 > 4 ? 3.2 : 5.2;
-        d.timer = d.takeoffDur;
+        beginTakeoff(d);
       }
       break;
 
     case 'takeoff': {
+      if (d.paused) {
+        d.speedCur = 0;
+        d.simSpeedCur = 0;
+        d.vz = 0;
+        d.accelNorm = 0;
+        d.bankNorm = 0;
+        break;
+      }
       if (d.timer > 0) d.timer -= scaled;
       const dur = d.takeoffDur || 4.5;
       const u = Math.max(0, Math.min(1, 1 - Math.max(0, d.timer) / dur));
@@ -762,6 +775,10 @@ function checkOperationalTimers(now) {
 function manualControl(droneId, cmd) {
   const d = state.drones.get(droneId);
   if (!d) throw new AppError('机体不存在: ' + droneId, 404);
+  if (state.weatherMeltdown.active) {
+    if (cmd.on === false && !d.manual) return { ok: true, manual: false };
+    throw dispatchConflict('当前处于气象熔断状态，已停止手动操控');
+  }
   if (d.phase === 'awaiting_b' || d._confirming || d._assigning) {
     throw dispatchConflict('接单安检完成后才能手动操控');
   }
@@ -1002,6 +1019,9 @@ function injectConflict() {
 async function droneCommand(droneId, cmd, opts = {}) {
   const d = state.drones.get(droneId);
   if (!d) throw new AppError('机体不存在: ' + droneId, 404);
+  if (cmd === 'takeoff' && state.weatherMeltdown.active) {
+    throw dispatchConflict('当前处于气象熔断状态，禁止起飞');
+  }
   if (d._assigning && cmd !== 'estop') throw new AppError('机体正在接受调度', 409);
   if (d.phase === 'awaiting_b') {
     if (cmd === 'land') return { ok: true, note: '已在地面' };
@@ -1033,12 +1053,7 @@ async function droneCommand(droneId, cmd, opts = {}) {
     if (d.phase !== 'awaiting_takeoff' && d.phase !== 'loading') {
       throw new AppError(`${d.id} 当前不处于装货待起飞状态`, 409);
     }
-    d.phase = 'takeoff';
-    d.takeoffAlt0 = d.alt || 0;
-    d.takeoffAlt1 = 30;
-    d.takeoffDur = d.stage === 'to_dest' && d.takeoffAlt0 > 4 ? 3.2 : 5.2;
-    d.timer = d.takeoffDur;
-    d.paused = false;
+    beginTakeoff(d);
     logEvent('takeoff', 1, d.id, { cmd: 'b_manual_takeoff', orderId: d.orderId || null });
     return { ok: true, phase: 'takeoff', note: `${d.id} 已收到起飞指令，正在平稳升空` };
   }
@@ -1495,22 +1510,47 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
   }
 
   state.weatherMeltdown.startedAt = Date.now();
+  // Wait for assignments already committing so they can be recalled with the rest of the fleet.
+  const assignments = [...state.drones.values()].map((d) => d._assigning).filter(Boolean);
+  if (assignments.length) {
+    await Promise.all(assignments);
+    if (!state.weatherMeltdown.active) return { ok: true, active: false };
+  }
   let recalled = 0;
+  const writes = [];
   for (const d of state.drones.values()) {
-    if (d.phase === 'enroute' || d.phase === 'takeoff' || d.phase === 'loading' || d.phase === 'awaiting_b') {
-      if (d.alt > 2) {
-        d.toId = d.home.id;
-        setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22);
-        d.phase = 'returning';
-        d.stage = 'returning';
-      } else {
-        d.phase = 'idle';
-        d.stage = null;
-      }
-      d.orderId = null;
-      d.taskId = null;
-      recalled++;
+    if (!['enroute', 'takeoff', 'loading', 'awaiting_b', 'awaiting_takeoff', 'manual', 'hovering'].includes(d.phase)) continue;
+    const { taskId } = d;
+    d.orderId = null;
+    d.taskId = null;
+    d.paused = false;
+    d.manual = false;
+    d.manualHolder = null;
+    clearManualNfzState(d);
+    resetManualVelocity(d);
+    if (d.alt > 2) {
+      d.parkPort = d.home;
+      d.toId = d.home.id;
+      setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22, { allowStartInside: true, preserveAlt: true });
+      d.phase = 'returning';
+      d.stage = 'returning';
+    } else {
+      d.phase = 'idle';
+      d.stage = null;
+      d.timer = 0;
+      d.payloadLoaded = false;
     }
+    if (taskId) {
+      writes.push(query(
+        `UPDATE drone d JOIN task t ON t.id=d.current_task_id AND t.drone_id=d.id
+         SET d.current_task_id=NULL, t.status='aborted'
+         WHERE d.id=? AND t.id=? AND t.status IN ('assigned','takeoff','enroute','returning')`,
+        [d.id, taskId]
+      ).then(({ affectedRows }) => {
+        if (affectedRows && d.persistedTaskId === taskId) d.persistedTaskId = null;
+      }).catch(reportStateWriteFailure));
+    }
+    recalled++;
   }
 
   const liftAffected = [];
@@ -1523,18 +1563,18 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
         o.status = 'land_transfer';
         o.landBatch = '班线01 · 立即转运';
         liftAffected.push(o.id);
-        await query(
+        writes.push(query(
           "UPDATE delivery_order SET status='cancelled' WHERE id=? AND status IN ('pending','assigned','in_flight')",
           [o.id]
-        ).catch(reportStateWriteFailure);
+        ).catch(reportStateWriteFailure));
       } else {
         o.status = 'weather_postponed';
         o.reason = '气象顺延·待复飞改期';
         agriAffected.push(o.id);
-        await query(
+        writes.push(query(
           "UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('pending','assigned','in_flight')",
           [o.id]
-        ).catch(reportStateWriteFailure);
+        ).catch(reportStateWriteFailure));
       }
       o.hold = true;
     }
@@ -1543,6 +1583,7 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
   state.weatherMeltdown.landBatches = liftAffected.length
     ? [{ batchNo: '村镇接驳班线 01', departText: '立即转运', total: liftAffected.length, done: 0, remainSec: liftAffected.length * 6, orders: liftAffected }]
     : [];
+  await Promise.all(writes);
 
   pushAlert(
     'critical',
@@ -1580,12 +1621,8 @@ function setFleetPolicy(patch = {}) {
     if (!cur.manualTakeoffGate) {
       // 关闭人工装卸门控后，立即自动放行正在等待起飞或返航的机体
       for (const d of state.drones.values()) {
-        if (d.phase === 'awaiting_takeoff') {
-          d.phase = 'takeoff';
-          d.takeoffAlt0 = d.alt || 0;
-          d.takeoffAlt1 = 30;
-          d.takeoffDur = 5.2;
-          d.timer = d.takeoffDur;
+        if (d.phase === 'awaiting_takeoff' && !state.weatherMeltdown.active) {
+          beginTakeoff(d);
         } else if (d.phase === 'awaiting_return') {
           if (shouldAutoReturnForBattery(d) && d.home && (!d.parkPort || d.parkPort.id !== d.home.id)) {
             d.parkPort = d.home;
