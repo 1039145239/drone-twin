@@ -5,6 +5,7 @@ const { AppError } = require('../lib/errors');
 const { withAuthAttemptLimit } = require('../middleware/rate_limit');
 const { getBillingOrders, getPortsMap, orderFinancialState } = require('../order_reporting');
 const { createMiniappPayment, confirmMiniappPayment, refundCancelledMiniappOrder } = require('../miniapp_payments');
+const { syncFarmerCreditState, assertCanPlaceOrder, getFarmerProfitSummary } = require('../miniapp_credit');
 const {
   getDemoAccounts,
   sendVerificationCode,
@@ -26,7 +27,37 @@ const { bookingForNewOrder } = require('./orders');
 const getRoutes = {
   '/api/miniapp/auth/demo-accounts': async () => getDemoAccounts(query),
 
-  '/api/miniapp/me': async (input, reply, req, user) => getMe(query, user),
+  '/api/miniapp/me': async (input, reply, req, user) => {
+    const me = await getMe(query, user);
+    const credit = await syncFarmerCreditState(query, user);
+    return {
+      ...me,
+      user: {
+        ...me.user,
+        canCredit: credit ? credit.canCredit : me.user.canCredit,
+        creditLimit: credit?.creditLimit ?? 2000,
+        availableCredit: credit?.availableCredit ?? 0,
+        usedCredit: credit?.usedCredit ?? 0,
+        creditStatus: credit?.creditStatus ?? 'unverified',
+        overdueCount: credit?.overdueCount ?? 0,
+        overdueAmount: credit?.overdueAmount ?? 0,
+      },
+      credit,
+    };
+  },
+
+  '/api/miniapp/bills': async (input, reply, req, user) => {
+    const credit = await syncFarmerCreditState(query, user);
+    return { ok: true, credit };
+  },
+
+  '/api/miniapp/profit': async ({ period }, reply, req, user) => {
+    const summary = await getFarmerProfitSummary(query, {
+      userId: user.id,
+      period: ['7d', '30d', 'all'].includes(period) ? period : '30d',
+    });
+    return { ok: true, profit: summary };
+  },
 
   // ---- 农户端微信小程序专用读接口 ----
   '/api/miniapp/home': async () => {
@@ -529,6 +560,7 @@ const postRoutes = {
     if (!Number.isFinite(weightKg) || !Number.isFinite(amount) || amount <= 0 || amount > 99999999.99) {
       throw Object.assign(new Error('订单计价参数无效'), { statusCode: 400 });
     }
+    await assertCanPlaceOrder(query, user, payMode, amount);
 
     const extra = {
       source: 'miniapp',
@@ -536,7 +568,7 @@ const postRoutes = {
       acreage: serviceType === 'lift' ? 0 : Math.max(1, acreage || 10),
       crop: String(body.crop || '').slice(0, 32),
       material: String(body.material || '').slice(0, 40),
-      plotName: String(body.plotName || pTo.name).slice(0, 48),
+      plotName: String(serviceType === 'lift' ? pTo.name : (body.plotName || pTo.name)).slice(0, 48),
       ...bookingForNewOrder(body.schedule),
       userId: user.id,
       farmerName: String(user.name || body.farmerName || '彭城坝农户').slice(0, 24),
@@ -573,7 +605,8 @@ const postRoutes = {
     await assertPaymentOwner(query, paymentId, user);
     const { memberIds, releasedIds, ...result } = await confirmMiniappPayment(query, paymentId);
     if (memberIds) sim.markPaymentSucceeded(memberIds, releasedIds);
-    return result;
+    const credit = await syncFarmerCreditState(query, user).catch(() => null);
+    return { ...result, credit };
   },
 
   '/api/miniapp/order/cancel': async (body, req, res, user) => {

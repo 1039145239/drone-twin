@@ -21,10 +21,13 @@ const {
   confirmByB,
   switchToAuto,
   createSplitOrder,
+  confirmSplitOrder,
   redispatch,
 } = require('./sim/dispatch_engine');
 const {
   injectFault,
+  handleFaultCAction,
+  handleFaultBAction,
   setWeatherMeltdown,
   setFleetPolicy,
   fleetBatchCommand,
@@ -32,6 +35,7 @@ const {
   manualControl,
   injectConflict,
   resolveConflict,
+  pushConflictToB,
   injectAbort,
 } = require('./sim/physics_loop');
 const {
@@ -63,7 +67,10 @@ module.exports = {
   confirmByB,
   switchToAuto,
   createSplitOrder,
+  confirmSplitOrder,
   injectFault,
+  handleFaultCAction,
+  handleFaultBAction,
   setWeatherMeltdown,
   setFleetPolicy,
   fleetBatchCommand,
@@ -77,6 +84,7 @@ module.exports = {
   manualControl,
   injectConflict,
   resolveConflict,
+  pushConflictToB,
   redispatch,
   injectAbort,
   planSafePath,

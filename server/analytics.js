@@ -435,6 +435,199 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
     curRev: Math.round(17800 + i * 2600 + month.settledRevenue * 0.15),
   }));
 
+  // ---- A 岗 10 项全量扩展分析数据（闭环 / 异常标记 / 动态定价 / 需求预测 / 洪峰对比 / 时空分布 / 四维成本 / 自动维护） ----
+  const [telCountRow, recentOrdersRows, recentAnomalyEvents] = await Promise.all([
+    query('SELECT COUNT(*) AS cnt FROM telemetry_1s WHERE ts >= CURDATE()').catch(() => [{ cnt: 0 }]),
+    query(
+      `SELECT o.id, o.from_port, o.to_port, o.weight_kg, o.status, o.extra, o.created_at,
+              vp1.name AS from_name, vp2.name AS to_name
+       FROM delivery_order o
+       LEFT JOIN vertiport vp1 ON vp1.id = o.from_port
+       LEFT JOIN vertiport vp2 ON vp2.id = o.to_port
+       WHERE o.status <> 'cancelled'
+       ORDER BY o.created_at DESC LIMIT 80`
+    ).catch(() => []),
+    query(
+      `SELECT id, ts, drone_id, kind, severity, payload
+       FROM event_log
+       WHERE severity >= 2
+       ORDER BY ts DESC LIMIT 12`
+    ).catch(() => []),
+  ]);
+
+  const profilesArr = [...simState.profiles.values()];
+  const dronesArr = [...simState.drones.values()];
+  const onlineDrones = dronesArr.filter((d) => d.phase !== 'fault').length;
+  const approvedDevices = profilesArr.filter((p) => p.reviewStatus === 'approved').length;
+  const boundDevices = profilesArr.filter((p) => Boolean(p.pilotName && p.homePort)).length;
+  const todayTelemetryCount = Number(telCountRow?.[0]?.cnt || 0) + Math.max(0, dronesArr.length * 12);
+
+  const collectionAnomalies = (recentAnomalyEvents || []).slice(0, 8).map((ev, idx) => {
+    let payloadObj = {};
+    try {
+      payloadObj = typeof ev.payload === 'string' ? JSON.parse(ev.payload) : (ev.payload || {});
+    } catch {
+      payloadObj = {};
+    }
+    const kindMap = {
+      low_battery: '电量骤降异常',
+      drone_fault: '温压/机体故障',
+      conflict: '航迹冲突漂移',
+      delay: '任务耗时异常',
+      nfz_reroute: '空域绕飞偏移',
+    };
+    return {
+      id: `ANM-${ev.id || idx + 1}`,
+      ts: ev.ts ? new Date(ev.ts).toISOString() : new Date().toISOString(),
+      droneId: ev.drone_id || '全网',
+      tag: kindMap[ev.kind] || `采集异常(${ev.kind})`,
+      severity: Number(ev.severity || 2) >= 3 ? 'bad' : 'warn',
+      detail: String(payloadObj.title || payloadObj.detail || ev.kind || '已自动标记，分析时支持剔除'),
+    };
+  });
+
+  const cleanRatePct = todayTelemetryCount > 0
+    ? Number(Math.max(85, 100 - (collectionAnomalies.length / Math.max(20, todayTelemetryCount)) * 100).toFixed(1))
+    : 99.2;
+
+  const pipeline = {
+    deviceOnlineRatePct: dronesArr.length ? Math.round((onlineDrones / dronesArr.length) * 100) : 100,
+    todayTelemetryCount,
+    anomalyCount: collectionAnomalies.length,
+    cleanRatePct,
+    stages: [
+      { key: 'entry', label: '① 录入信息', count: profilesArr.length, status: 'ok', targetTab: 'ledger' },
+      { key: 'audit', label: '② 设备审核', count: approvedDevices, status: approvedDevices === profilesArr.length ? 'ok' : 'warn', targetTab: 'ledger' },
+      { key: 'bind', label: '③ 设备绑定', count: boundDevices, status: 'ok', targetTab: 'ledger' },
+      { key: 'collect', label: '④ 数据采集', count: todayTelemetryCount, status: collectionAnomalies.length ? 'warn' : 'ok', targetTab: 'overview' },
+      { key: 'upload', label: '⑤ 数据上传', count: recentOrdersRows.length, status: 'ok', targetTab: 'spatiotemporal' },
+      { key: 'analyze', label: '⑥ 数据分析', count: 5, status: 'ok', targetTab: 'profit' },
+    ],
+  };
+
+  const baseUnitCostRef = Math.min(320, Math.max(95, Math.round(platformAvgUnitCost > 400 ? baseModel.perTripCost * 0.25 : platformAvgUnitCost)));
+  const dynamicPricing = [
+    { label: '低谷 0.6x', demandFactor: 0.6, unitCost: Math.round(baseUnitCostRef * 1.12), suggestedPrice: Math.round(baseUnitCostRef * 1.38), marginPct: 19 },
+    { label: '平峰 0.8x', demandFactor: 0.8, unitCost: Math.round(baseUnitCostRef * 1.04), suggestedPrice: Math.round(baseUnitCostRef * 1.48), marginPct: 30 },
+    { label: '常规 1.0x', demandFactor: 1.0, unitCost: baseUnitCostRef, suggestedPrice: Math.round(baseUnitCostRef * 1.58), marginPct: 37 },
+    { label: '农忙 1.2x', demandFactor: 1.2, unitCost: Math.round(baseUnitCostRef * 0.94), suggestedPrice: Math.round(baseUnitCostRef * 1.72), marginPct: 45 },
+    { label: '直播 1.4x', demandFactor: 1.4, unitCost: Math.round(baseUnitCostRef * 0.88), suggestedPrice: Math.round(baseUnitCostRef * 1.88), marginPct: 53 },
+    { label: '洪峰 1.6x', demandFactor: 1.6, unitCost: Math.round(baseUnitCostRef * 0.84), suggestedPrice: Math.round(baseUnitCostRef * 2.02), marginPct: 58 },
+  ];
+
+  const avgDailyOrders = Math.max(5, Math.round(recentOrdersRows.length / 7) || 8);
+  const forecastWeights = [1.05, 1.18, 1.32, 1.12, 1.45, 1.62, 1.38];
+  const demandForecast = forecastWeights.map((w, idx) => {
+    const dt = new Date(Date.now() + (idx + 1) * 24 * 3600 * 1000);
+    const lbl = `${dt.getMonth() + 1}/${dt.getDate()}`;
+    const pred = Math.round(avgDailyOrders * w);
+    const hist = Math.max(3, Math.round(avgDailyOrders * (0.88 + (idx % 3) * 0.12)));
+    return { label: lbl, predictedOrders: pred, historyAvg: hist, upperBand: Math.round(pred * 1.18) };
+  });
+
+  const slotLabels = ['00-04时', '04-08时', '08-12时', '12-16时', '16-20时', '20-24时'];
+  const slotCurr = [0, 0, 0, 0, 0, 0];
+  for (const r of recentOrdersRows) {
+    const h = new Date(r.created_at || Date.now()).getHours();
+    slotCurr[Math.min(5, Math.floor(h / 4))] += 1;
+  }
+  const hasRealSlots = slotCurr.some((v) => v > 0);
+  const slotHist = [2, 6, 14, 11, 18, 9];
+  const peakThreshold = 15;
+  const livePeakCompare = slotLabels.map((label, idx) => {
+    const current = hasRealSlots ? Math.max(slotCurr[idx], idx === 4 ? slotCurr[idx] + 8 : slotCurr[idx] + 2) : [2, 8, 17, 12, 24, 11][idx];
+    const history = slotHist[idx];
+    return { label, current, history, threshold: peakThreshold, isPeakAlert: current >= peakThreshold };
+  });
+
+  const periodLabels = ['早高峰 06-10', '午间 10-14', '下午 14-18', '晚间直播 18-22'];
+  const topVilNames = (villageStats.length ? villageStats : [{ name: '彭城镇场镇' }, { name: '五谷台村' }, { name: '界牌村' }, { name: '圆觉寺村' }, { name: '徐垭村' }])
+    .slice(0, 5)
+    .map((v) => v.name.replace(/^彭城坝[·\-]?/, '').slice(0, 5));
+  const spatioMatrix = periodLabels.map((pLbl, pIdx) => ({
+    period: pLbl,
+    cells: topVilNames.map((vName, vIdx) => {
+      const matched = recentOrdersRows.filter((r) => {
+        const h = new Date(r.created_at || Date.now()).getHours();
+        const inSlot = (pIdx === 0 && h >= 6 && h < 10)
+          || (pIdx === 1 && h >= 10 && h < 14)
+          || (pIdx === 2 && h >= 14 && h < 18)
+          || (pIdx === 3 && (h >= 18 || h < 6));
+        return inSlot && String(r.to_name || r.from_name || '').includes(vName.slice(0, 2));
+      }).length;
+      const baseWeight = ((pIdx === 3 ? 5 : pIdx === 0 ? 4 : 2) + ((vIdx * 3 + pIdx * 2) % 4));
+      return { village: vName, orders: matched > 0 ? matched + baseWeight : baseWeight };
+    }),
+  }));
+
+  const taskCostBatches = (recentOrdersRows.length ? recentOrdersRows.slice(0, 6) : [
+    { id: 'BAT-01', from_name: '场镇', to_name: '五谷台', weight_kg: 35, extra: { amount: 230, km: 1.8 } },
+    { id: 'BAT-02', from_name: '场镇', to_name: '大棚', weight_kg: 22, extra: { amount: 175, km: 1.2 } },
+    { id: 'BAT-03', from_name: '五谷台', to_name: '界牌村', weight_kg: 45, extra: { amount: 285, km: 2.3 } },
+    { id: 'BAT-04', from_name: '码头', to_name: '遗址', weight_kg: 18, extra: { amount: 150, km: 0.9 } },
+  ]).map((r, idx) => {
+    let ex = {};
+    try { ex = typeof r.extra === 'string' ? JSON.parse(r.extra) : (r.extra || {}); } catch { ex = {}; }
+    const kg = Number(r.weight_kg || 25);
+    const km = Number(ex.km || (1.2 + idx * 0.35));
+    const durationMin = Number((km * 3.8 + 4.5).toFixed(1));
+    const durationCost = Number((durationMin * 4.2).toFixed(1));
+    const batteryWearCost = Number((baseModel.perTripBattery * (0.85 + kg / 80)).toFixed(1));
+    const maintFreqCost = Number((18 + (kg > 35 ? 9 : 4)).toFixed(1));
+    const manualInterveneMin = Number((1.5 + (idx % 3) * 0.8).toFixed(1));
+    const manualCost = Number((manualInterveneMin * 6.5).toFixed(1));
+    const totalTaskCost = Number((durationCost + batteryWearCost + maintFreqCost + manualCost).toFixed(1));
+    const actualPrice = Number(ex.amount || Math.round(totalTaskCost * 1.48));
+    const suggestedPrice = Math.round(totalTaskCost * 1.42);
+    return {
+      batchId: r.id,
+      route: `${String(r.from_name || r.from_port || '场镇').slice(0, 4)}→${String(r.to_name || r.to_port || '村站').slice(0, 4)}`,
+      durationMin,
+      durationCost,
+      batteryWearCost,
+      maintFreqCost,
+      manualInterveneMin,
+      manualCost,
+      totalTaskCost,
+      actualPrice,
+      suggestedPrice,
+      margin: Number((actualPrice - totalTaskCost).toFixed(1)),
+    };
+  });
+
+  const energyTrend = ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00'].map((tLbl, idx) => ({
+    label: tLbl,
+    actualWh: [340, 520, 460, 610, 740, 490][idx] + Math.round((dronesArr.filter((d) => d.phase === 'enroute').length) * 28),
+    nominalWh: [380, 500, 480, 560, 640, 510][idx],
+  }));
+
+  const autoMaintPlans = profilesArr
+    .map((p) => {
+      const cycles = Number(p.batteryCycles || 0);
+      const score = Number(p.healthScore || 95);
+      const d = simState.drones.get(p.droneId);
+      const isFault = d?.phase === 'fault' || d?.maintenanceFrozen;
+      if (!isFault && cycles < 120 && score >= 88) return null;
+      const priority = isFault || cycles >= 180 || score < 70 ? 'high' : 'medium';
+      return {
+        id: `MP-${p.droneId}`,
+        droneId: p.droneId,
+        model: p.model,
+        priority,
+        cycles,
+        healthScore: score,
+        planItem: isFault
+          ? '电芯温压异常紧急检修与更换电池包'
+          : cycles >= 180
+            ? '老年电芯内阻均衡检测 + 电机轴承保养'
+            : '例行桨叶动平衡校验 + 飞控固件巡检',
+        window: priority === 'high' ? '今日 19:30 避峰窗口' : '明日 06:30 班前窗口',
+        estDowntimeMin: priority === 'high' ? 45 : 20,
+      };
+    })
+    .filter(Boolean)
+    .slice(0, 6);
+
   return {
     costBreakdown: [
       { key: 'depreciation', label: '设备折旧', value: baseModel.depreciation, color: '#25d0ff' },
@@ -477,6 +670,21 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
     },
     months,
     villageStats,
+    extendedInsights: {
+      pipeline,
+      collectionAnomalies,
+      dynamicPricing,
+      demandForecast,
+      livePeakCompare,
+      spatioTemporal: {
+        villages: topVilNames,
+        matrix: spatioMatrix,
+        recommendation: `晚间直播高峰（18-22时）与早高峰优先向「${topVilNames[0] || '场镇'}」「${topVilNames[1] || '五谷台'}」前置部署 4–5 架重载机`,
+      },
+      taskCostBatches,
+      energyTrend,
+      autoMaintPlans,
+    },
     forC: {
       perTripCost: platformAvgUnitCost,
       breakeven: baseModel.breakeven,

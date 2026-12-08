@@ -8,12 +8,12 @@ const persistence = require('../server/sim/persistence');
 
 const EXPECTED_EXPORTS = [
   'start', 'snapshot', 'state', 'setTimeScale', 'setConfirmMode', 'refreshDispatchCostModel',
-  'confirmOrder', 'addManualOrder', 'releaseOrderHold', 'cancelOrder', 'markPaymentSucceeded',
+  'confirmOrder', 'confirmSplitOrder', 'addManualOrder', 'releaseOrderHold', 'cancelOrder', 'markPaymentSucceeded',
   'scoreForOrder', 'dispatchManual', 'confirmByB', 'switchToAuto', 'createSplitOrder',
-  'injectFault', 'setWeatherMeltdown', 'setFleetPolicy', 'fleetBatchCommand',
+  'injectFault', 'handleFaultCAction', 'handleFaultBAction', 'setWeatherMeltdown', 'setFleetPolicy', 'fleetBatchCommand',
   'createDroneProfile', 'updateProfile', 'judgeProfile',
   'getPilotDevices', 'manageZone', 'getLedger', 'droneCommand', 'manualControl',
-  'injectConflict', 'resolveConflict', 'redispatch', 'injectAbort',
+  'injectConflict', 'pushConflictToB', 'resolveConflict', 'redispatch', 'injectAbort',
   'planSafePath', 'segmentHitsActiveNoFly', 'pointInActiveNoFly',
 ];
 

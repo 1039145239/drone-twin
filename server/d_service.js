@@ -211,12 +211,22 @@ async function getD1Overview({ query, simState }) {
     recentAlerts.push({ ts: a.ts, level: a.level || 'warn', kind: a.kind || 'alert', title: a.title, detail: a.detail || '' });
   }
   for (const e of events.filter((ev) => Number(ev.severity || 1) >= 2).slice(0, 8)) {
+    let detailStr = '';
+    if (e.payload && typeof e.payload === 'object') {
+      detailStr = Object.entries(e.payload)
+        .filter(([, v]) => v != null && v !== '')
+        .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+        .join(' · ')
+        .slice(0, 100);
+    } else if (e.payload != null) {
+      detailStr = String(e.payload).slice(0, 100);
+    }
     recentAlerts.push({
       ts: new Date(e.ts).getTime(),
       level: Number(e.severity) >= 3 ? 'bad' : 'warn',
       kind: e.kind,
       title: `${e.drone_id || '系统'} · ${e.kind}`,
-      detail: e.payload ? String(e.payload).slice(0, 80) : '',
+      detail: detailStr,
     });
   }
 

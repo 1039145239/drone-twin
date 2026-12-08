@@ -65,21 +65,23 @@ export function DroneCard({ role }: { role: AdminRole }) {
 
   return (
     <div className="sel-box">
-      <div className="panel-head">
-        <h3 className="panel-title">
-          {d.id} · {d.model || 'DJI T100S'}
+      <div className="panel-head" style={{ gap: 6, flexWrap: 'nowrap' }}>
+        <h3 className="panel-title" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+          {d.id} · {(d.model || 'T100S').replace(/^DJI\s+/i, '')}
         </h3>
-        <div style={{ display: 'flex', gap: 4 }}>
+        <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
           <button
             type="button"
             className="cmd tiny"
+            style={{ whiteSpace: 'nowrap' }}
             onClick={() => twinStore.openDroneDetailModal(d.id)}
           >
-            全档案/规划
+            档案
           </button>
           <button
             type="button"
             className="cmd tiny"
+            style={{ whiteSpace: 'nowrap' }}
             onClick={() => twinStore.pickDrone(null)}
           >
             取消
@@ -108,7 +110,7 @@ export function DroneCard({ role }: { role: AdminRole }) {
             className={`cmd tiny${bCamMode === 'fpv' ? ' on' : ''}`}
             onClick={() => handleFollow('fpv')}
           >
-            第一人称视角
+            第一人称
           </button>
           {bCamMode && (
             <button type="button" className="cmd tiny" onClick={() => handleFollow(null)}>

@@ -48,8 +48,10 @@
     <view class="row">
       <text class="lbl">结算方式</text>
       <view class="pills">
-        <view class="pill {{payMode==='wechat'?'on':''}}" data-val="wechat" bindtap="onPayPick">模拟在线支付</view>
-        <view class="pill {{payMode==='credit'?'on':''}} {{canCredit?'':'disabled'}}" data-val="credit" bindtap="onPayPick">先干活后结账（挂账）</view>
+        <view class="pill {{payMode==='wechat'?'on':''}}" data-val="wechat" bindtap="onPayPick">立即支付</view>
+        <view class="pill {{payMode==='credit'?'on':''}} {{canCredit?'':'disabled'}}" data-val="credit" bindtap="onPayPick">
+          {{canCredit ? ('先用后付 · 可用¥' + availableCredit) : '暂未开通先用后付'}}
+        </view>
       </view>
       <view class="credit-tip" wx:if="{{!canCredit}}">{{creditTip}}</view>
     </view>
@@ -72,5 +74,25 @@
       <text class="pdesc">{{estDesc}}</text>
     </view>
     <button class="btn-pine sub-btn" bindtap="onSubmit" loading="{{submitting}}">确认发布订单</button>
+  </view>
+
+  <!-- 下单支付方式二选一对话框：【立即支付】/【先用后付】 -->
+  <view class="pay-mask" wx:if="{{showPayDialog}}" bindtap="closePayDialog">
+    <view class="pay-dialog" catchtap="noop">
+      <view class="pd-title">选择下单结算方式</view>
+      <view class="pd-sub">预估费用 ¥{{estAmount}} · 请选择后正式提交调度</view>
+      <view class="pd-opt primary" data-mode="wechat" bindtap="confirmPayChoice">
+        <view class="pd-opt-title">💳 立即支付</view>
+        <view class="pd-opt-desc">在线完成支付，立即进入调度派单</view>
+      </view>
+      <view class="pd-opt {{canCredit ? 'credit' : 'disabled'}}" data-mode="credit" bindtap="confirmPayChoice">
+        <view class="pd-opt-top">
+          <text class="pd-opt-title">🌾 先用后付</text>
+          <text class="pd-opt-badge">{{canCredit ? ('可用额度 ¥' + availableCredit + '/¥' + creditLimit) : '暂未开通先用后付'}}</text>
+        </view>
+        <view class="pd-opt-desc">{{canCredit ? '直接提交派单作业，完工后生成待付款账单' : creditTip}}</view>
+      </view>
+      <button class="pd-cancel" bindtap="closePayDialog">返回修改订单</button>
+    </view>
   </view>
 </view>

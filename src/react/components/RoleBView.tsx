@@ -5,21 +5,26 @@ import { showAlert, showConfirm } from '../utils/dialog';
 import { FleetPool } from './FleetPool';
 import { DualJoystick } from './DualJoystick';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
-import type { AwaitingBOrder, DroneSnapshot, FleetPolicy, MaintAdviceItem, TwinSnapshot } from '../../types/twin';
+import { SciFiViewportHud } from './HoloVisuals';
+import type { AwaitingBOrder, DroneSnapshot, FaultIncident, FleetPolicy, MaintAdviceItem, NoFlyZone, TwinSnapshot } from '../../types/twin';
+
+type ExtendedZone = NoFlyZone & { areaSqM?: number };
 
 const KIND_STATUS: Record<string, string> = {
   idle: '待机可接单',
   awaiting_b: '待B确认',
+  awaiting_takeoff: '装货待起飞',
+  awaiting_return: '卸货待返航',
   loading: '装货备飞',
   takeoff: '起飞爬升',
   enroute: '航线巡航',
   hovering: '悬停作业',
   returning: '自动返航',
-  landing: '进场降落',
+  landing: '缓降接地',
   charging: '充电中',
   manual: 'B岗驾驶中',
   standby: '备降离线',
-  fault: '维修/故障',
+  fault: '检修冻结/故障',
 };
 
 const CONTROL_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
@@ -52,6 +57,13 @@ export function RoleBView() {
   const [policySaving, setPolicySaving] = useState(false);
   const [batchBusy, setBatchBusy] = useState<string | null>(null);
   const [globalNotice, setGlobalNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [rightMode, setRightMode] = useState<'ops' | 'zones'>('ops');
+  const [editingZone, setEditingZone] = useState<ExtendedZone | null>(null);
+  const [zoneName, setZoneName] = useState('');
+  const [zoneRadius, setZoneRadius] = useState('160');
+  const [zoneError, setZoneError] = useState('');
+  const [faultBusyId, setFaultBusyId] = useState<string | null>(null);
+  const [gateBusyId, setGateBusyId] = useState<string | null>(null);
 
   const manualIdRef = useRef<string | null>(null);
   const manualConfirmedRef = useRef(false);
@@ -80,8 +92,13 @@ export function RoleBView() {
         if (!cancelled) setMaintAdvice(j.advice || []);
       })
       .catch(() => {});
+    const onNfzDone = () => {
+      void refreshSnapshot();
+    };
+    window.addEventListener('twin:nfz-done', onNfzDone);
     return () => {
       cancelled = true;
+      window.removeEventListener('twin:nfz-done', onNfzDone);
     };
   }, [role]);
 
@@ -284,6 +301,13 @@ export function RoleBView() {
         flashGlobalNotice(true, patch.returnHomeAfterDelivery ? '已切换：完单自动归巢充电' : '已切换：完单就地驿站待命');
       } else if (patch.cruiseSpeedMode !== undefined) {
         flashGlobalNotice(true, `全机队巡航速度已调至 ${data.cruiseMps ?? 11} m/s`);
+      } else if (patch.manualTakeoffGate !== undefined) {
+        flashGlobalNotice(
+          true,
+          patch.manualTakeoffGate
+            ? '已开启人工装卸放行：起飞与返航均需 B 岗下达指令'
+            : '已切换自动放行：装卸完毕自动起飞与返航'
+        );
       }
       await refreshSnapshot();
     } catch (error) {
@@ -322,6 +346,99 @@ export function RoleBView() {
     }
   }
 
+  async function sendTakeoffOrReturnCmd(droneId: string, cmd: 'takeoff' | 'return' | 'standby_here') {
+    if (gateBusyId) return;
+    setGateBusyId(droneId);
+    try {
+      const res = await fetch('/api/drone/cmd', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ droneId, cmd, source: 'B' }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string; note?: string };
+      if (!res.ok || !data.ok) throw new Error(data.error || '指令执行失败');
+      flashGlobalNotice(true, data.note || `${droneId} 指令已执行`);
+      await refreshSnapshot();
+    } catch (err) {
+      await showAlert(err instanceof Error ? err.message : '指令执行失败', { title: '起降放行失败', tone: 'bad' });
+    } finally {
+      setGateBusyId(null);
+    }
+  }
+
+  async function runFaultStep(inc: FaultIncident, action: 'rtb' | 'cool' | 'export_log' | 'confirm_maintenance') {
+    if (faultBusyId) return;
+    setFaultBusyId(inc.id);
+    try {
+      const res = await fetch('/api/fault/b-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ incidentId: inc.id, action }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string; filename?: string; logContent?: string };
+      if (!res.ok || !data.ok) throw new Error(data.error || '处置操作失败');
+      if (action === 'export_log' && data.logContent) {
+        const blob = new Blob([data.logContent], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = data.filename || `flight-log-${inc.droneId}.txt`;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        flashGlobalNotice(true, `已导出 ${inc.droneId} 飞行遥测日志（${a.download}）`);
+      } else if (action === 'rtb') {
+        flashGlobalNotice(true, `${inc.droneId} 已执行就近降点「${inc.nearestPortName}」慢速返航`);
+      } else if (action === 'cool') {
+        flashGlobalNotice(true, `${inc.droneId} 已完成断电冷却隔离，请导出飞行日志`);
+      } else if (action === 'confirm_maintenance') {
+        flashGlobalNotice(true, `${inc.droneId} 已置为「检修冻结」，订单已退回 C 岗待派池补派`);
+      }
+      await refreshSnapshot();
+    } catch (err) {
+      await showAlert(err instanceof Error ? err.message : '处置操作失败', { title: '故障处置失败', tone: 'bad' });
+    } finally {
+      setFaultBusyId(null);
+    }
+  }
+
+  function openZoneModal(z: ExtendedZone) {
+    setEditingZone(z);
+    setZoneName(z.name);
+    setZoneRadius(String(Number(z.radiusM || 160)));
+    setZoneError('');
+  }
+
+  async function handleSaveZone() {
+    if (!editingZone) return;
+    const isPoly = editingZone.shape === 'polygon';
+    const trimmed = zoneName.trim();
+    const radiusM = Number(zoneRadius);
+    if (!trimmed) {
+      setZoneError('请输入管控区域名称');
+      return;
+    }
+    if (!isPoly && (!Number.isFinite(radiusM) || radiusM < 60 || radiusM > 600)) {
+      setZoneError('半径需在 60 到 600 米之间');
+      return;
+    }
+    try {
+      const res = await fetch('/api/zones/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(isPoly ? { id: editingZone.id, name: trimmed } : { id: editingZone.id, name: trimmed, radiusM }),
+      });
+      const data = (await res.json()) as { error?: string; zone?: NoFlyZone };
+      if (!res.ok || data.error) throw new Error(data.error || '更新失败');
+      setEditingZone(null);
+      await refreshSnapshot();
+      flashGlobalNotice(true, `✓ 已更新空域 ${editingZone.id}：「${data.zone?.name || trimmed}」`);
+    } catch (err) {
+      setZoneError(err instanceof Error ? err.message : '保存失败');
+    }
+  }
+
   const active = role === 'B' ? getActiveBDrone(snap, selectedDroneId, manualId) : null;
 
   if (role !== 'B' || !leftEl || !rightEl) return null;
@@ -340,7 +457,14 @@ export function RoleBView() {
     lowBatteryThresholdPct: 30,
     returnHomeAfterDelivery: false,
     cruiseSpeedMode: 'standard',
+    manualTakeoffGate: true,
   };
+  const zones = (snap?.noflyZones || []) as ExtendedZone[];
+  const activeZoneCount = zones.filter((z) => z.active).length;
+  const takeoffWaitDrones = allDrones.filter((d) => d.status === 'awaiting_takeoff');
+  const returnWaitDrones = allDrones.filter((d) => d.status === 'awaiting_return');
+  const activeFaultsForB = (snap?.faultIncidents || []).filter((inc) => inc.step !== 'resolved');
+  const bConflictNotices = snap?.bConflictNotices || [];
 
   const spdMps = Number(active?.speedMps || 0);
   const spdKmh = (spdMps * 3.6).toFixed(1);
@@ -390,9 +514,302 @@ export function RoleBView() {
 
   return (
     <>
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <SciFiViewportHud
+            role="B"
+            activeCount={flyingCount}
+            alertCount={alertDroneCount + activeFaultsForB.length}
+            statusText={
+              manualId
+                ? `接管 ${manualId}`
+                : activeFaultsForB.length > 0
+                  ? `故障处置 ${activeFaultsForB.length}`
+                  : takeoffWaitDrones.length + returnWaitDrones.length > 0
+                    ? `待放行 ${takeoffWaitDrones.length + returnWaitDrones.length}`
+                    : '全机队受控'
+            }
+          />,
+          document.body
+        )}
       {createPortal(<FleetPool />, leftEl)}
       {createPortal(
-        !active ? (
+        <>
+          <div className="seg-row" style={{ marginBottom: 8 }}>
+            <button
+              type="button"
+              className={rightMode === 'ops' ? 'on' : ''}
+              onClick={() => setRightMode('ops')}
+            >
+              装备作业{takeoffWaitDrones.length + returnWaitDrones.length + activeFaultsForB.length > 0 ? ` (${takeoffWaitDrones.length + returnWaitDrones.length + activeFaultsForB.length})` : ''}
+            </button>
+            <button
+              type="button"
+              className={rightMode === 'zones' ? 'on' : ''}
+              onClick={() => setRightMode('zones')}
+            >
+              空域管控 ({activeZoneCount}/{zones.length})
+            </button>
+          </div>
+
+          {bConflictNotices.length > 0 && (
+            <div className="b-global-sec" style={{ marginBottom: 8 }}>
+              {bConflictNotices.slice(0, 2).map((n) => (
+                <div key={n.id} className="alert-card critical" style={{ marginBottom: 5 }}>
+                  <b>⚠️ 空域冲突预警 ({n.pushedBy})：{n.a} ↔ {n.b}</b>
+                  <span>水平 {n.dist}m · 高差 {n.dv}m，请及时核对航路或手动接管避让</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {activeFaultsForB.length > 0 && (
+            <div className="b-global-sec" style={{ marginBottom: 8 }}>
+              <div className="b-sec-label">
+                <span style={{ color: '#fda4af' }}>🔋 C 岗故障协同处置</span>
+                <em className="b-sec-count warn">{activeFaultsForB.length}</em>
+              </div>
+              {activeFaultsForB.map((inc) => {
+                const busy = faultBusyId === inc.id;
+                return (
+                  <div key={inc.id} className="b-confirm-card urgent" style={{ borderColor: 'rgba(244,63,94,0.55)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <button type="button" className="b-link-drone" onClick={() => twinStore.pickDrone(inc.droneId)}>
+                        🔋 {inc.droneId} · {inc.orderId || inc.id}
+                      </button>
+                      <span className="badge bad">{inc.batteryTempC}°C / Δ{inc.cellDeltaV}V</span>
+                    </div>
+                    <div className="muted small" style={{ marginBottom: 6 }}>
+                      电量 {inc.batteryPct}% · 就近降点：{inc.nearestPortName} ({inc.nearestDistM}m)
+                    </div>
+                    {inc.step === 'alerted' && (
+                      <div className="muted small">已上报温压告警，等待 C 岗标记异常并下发就近返航指令…</div>
+                    )}
+                    {inc.step === 'c_frozen' && (
+                      <button
+                        type="button"
+                        className="ctrl small warn"
+                        style={{ width: '100%' }}
+                        disabled={busy}
+                        onClick={() => void runFaultStep(inc, 'rtb')}
+                      >
+                        {busy ? '执行中…' : `↩ 核对动力状态 · 执行就近返航 (${inc.nearestPortName})`}
+                      </button>
+                    )}
+                    {inc.step === 'b_returning' && (
+                      <div style={{ fontSize: 11, color: '#fde68a' }}>
+                        ⏳ 正在缓速飞往「{inc.nearestPortName}」降落，接地后解锁断电冷却与日志导出…
+                      </div>
+                    )}
+                    {inc.step === 'b_landed' && (
+                      <button
+                        type="button"
+                        className="ctrl small warn"
+                        style={{ width: '100%' }}
+                        disabled={busy}
+                        onClick={() => void runFaultStep(inc, 'cool')}
+                      >
+                        {busy ? '执行中…' : '① 执行断电与电芯冷却'}
+                      </button>
+                    )}
+                    {inc.step === 'b_cooled' && (
+                      <button
+                        type="button"
+                        className="ctrl small"
+                        style={{ width: '100%' }}
+                        disabled={busy}
+                        onClick={() => void runFaultStep(inc, 'export_log')}
+                      >
+                        {busy ? '导出中…' : '② 导出异常飞行遥测日志 (.txt)'}
+                      </button>
+                    )}
+                    {inc.step === 'b_logged' && (
+                      <button
+                        type="button"
+                        className="ctrl small danger"
+                        style={{ width: '100%' }}
+                        disabled={busy}
+                        onClick={() => void runFaultStep(inc, 'confirm_maintenance')}
+                      >
+                        {busy ? '提交中…' : '③ 确认电池异常 · 检修冻结并退回订单至 C 岗'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {(takeoffWaitDrones.length > 0 || returnWaitDrones.length > 0) && rightMode === 'ops' && (
+            <div className="b-global-sec" style={{ marginBottom: 8 }}>
+              <div className="b-sec-label">
+                <span>装卸放行 · 起飞/返航指令</span>
+                <em className="b-sec-count warn">{takeoffWaitDrones.length + returnWaitDrones.length}</em>
+              </div>
+              {takeoffWaitDrones.map((dr) => (
+                <div key={`to-${dr.id}`} className="b-confirm-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <button type="button" className="b-link-drone" onClick={() => twinStore.pickDrone(dr.id)}>
+                      📦 {dr.id} · 装货待起飞
+                    </button>
+                    <span className="badge info">{dr.orderId || '待命任务'}</span>
+                  </div>
+                  <div className="muted small" style={{ marginBottom: 6 }}>
+                    当前位于 {dr.locationName}，请确认货物挂载锁紧后放行
+                  </div>
+                  <button
+                    type="button"
+                    className="ctrl small go"
+                    style={{ width: '100%' }}
+                    disabled={gateBusyId === dr.id}
+                    onClick={() => void sendTakeoffOrReturnCmd(dr.id, 'takeoff')}
+                  >
+                    {gateBusyId === dr.id ? '下达中…' : '🛫 确认装货完毕 · 下达起飞指令'}
+                  </button>
+                </div>
+              ))}
+              {returnWaitDrones.map((dr) => (
+                <div key={`rt-${dr.id}`} className="b-confirm-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <button type="button" className="b-link-drone" onClick={() => twinStore.pickDrone(dr.id)}>
+                      🛬 {dr.id} · 卸货待返航
+                    </button>
+                    <span className="badge ok">电量 {Number(dr.battery).toFixed(0)}%</span>
+                  </div>
+                  <div className="muted small" style={{ marginBottom: 6 }}>
+                    已于 {dr.locationName} 完成送达卸货，请选择返航回巢或就地待命
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="ctrl small go"
+                      disabled={gateBusyId === dr.id}
+                      onClick={() => void sendTakeoffOrReturnCmd(dr.id, 'return')}
+                    >
+                      ↩ 下达返航指令
+                    </button>
+                    <button
+                      type="button"
+                      className="ctrl small"
+                      disabled={gateBusyId === dr.id}
+                      onClick={() => void sendTakeoffOrReturnCmd(dr.id, 'standby_here')}
+                    >
+                      ✓ 就地待命
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {rightMode === 'zones' ? (
+            <div className="b-global-pane">
+              <div className="b-global-head">
+                <div className="b-global-title-wrap">
+                  <span className={`b-live-dot${activeZoneCount > 0 ? ' alert' : ''}`} />
+                  <div>
+                    <h3 className="b-global-title">空域禁飞区管控</h3>
+                    <span className="b-global-sub">NFZ CONTROL · {activeZoneCount}/{zones.length} 生效</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="cmd tiny warn"
+                  id="d-zone-add"
+                  onClick={() => window.dispatchEvent(new CustomEvent('twin:nfz-place', { detail: { on: true, returnRole: 'B' } }))}
+                >
+                  + 手绘禁飞区
+                </button>
+              </div>
+              <div className="muted small" style={{ marginBottom: 6, lineHeight: 1.45 }}>
+                点击「+ 手绘禁飞区」可在左侧三维地图框选任意多边形；启停、改名或删除均实时写入 MySQL 并同步 C 岗五道闸与 B 岗自动绕飞。
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7, overflowY: 'auto', flex: 1 }}>
+                {zones.length ? (
+                  zones.map((z) => {
+                    const areaHa = ((z.areaSqM || Math.PI * Number(z.radiusM || 150) ** 2) / 10000).toFixed(2);
+                    return (
+                      <div key={z.id} className={`dv-zone-card${z.active ? ' active-nfz' : ''}`}>
+                        <div className="dv-zone-card-top">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                            <span className={`dv-pulse-orb ${z.active ? 'bad' : 'cyan'}`} />
+                            <b style={{ color: '#7ef9ff', fontSize: 11 }}>{z.id}</b>
+                            <span style={{ color: '#e6f8ff', fontWeight: 600, fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {z.name}
+                            </span>
+                          </div>
+                          <span className={`badge ${z.active ? 'bad' : 'info'}`}>{z.active ? '生效中' : '未启用'}</span>
+                        </div>
+                        <div className="dv-zone-card-meta">
+                          <span>
+                            {z.shape === 'polygon' && Array.isArray(z.polygon)
+                              ? `多边形 ${z.polygon.length} 点 · ${areaHa}万㎡`
+                              : `圆形 R=${z.radiusM || 150}m · ${areaHa}万㎡`}
+                          </span>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <button
+                              type="button"
+                              className="cmd tiny"
+                              onClick={async () => {
+                                await fetch('/api/zones/toggle', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ id: z.id }),
+                                });
+                                await refreshSnapshot();
+                              }}
+                            >
+                              {z.active ? '撤除' : '启用'}
+                            </button>
+                            <button type="button" className="cmd tiny" onClick={() => openZoneModal(z)}>
+                              改名
+                            </button>
+                            <button
+                              type="button"
+                              className="cmd tiny warn"
+                              onClick={async () => {
+                                const ok = await showConfirm(`确认删除管控空域「${z.name}」(${z.id})？`, {
+                                  title: '删除管控空域',
+                                  detail: '删除后该空域限制将立即从三维地图和 MySQL zone 表移除，航线将重新规划。',
+                                  tone: 'bad',
+                                  confirmText: '确认删除',
+                                });
+                                if (!ok) return;
+                                try {
+                                  const res = await fetch('/api/zones/remove', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ id: z.id }),
+                                  });
+                                  const data = (await res.json()) as { error?: string };
+                                  if (!res.ok || data.error) throw new Error(data.error || '删除失败');
+                                  await refreshSnapshot();
+                                  flashGlobalNotice(true, `✓ 已删除管控空域「${z.name}」`);
+                                } catch (err) {
+                                  await showAlert(err instanceof Error ? err.message : '删除失败', { title: '删除空域失败', tone: 'bad' });
+                                }
+                              }}
+                            >
+                              删除
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <div className="muted small" style={{ padding: '14px 0', textAlign: 'center' }}>
+                    暂无管控空域，点击右上角「+ 手绘禁飞区」新增
+                  </div>
+                )}
+              </div>
+              {globalNotice && (
+                <div className={`b-global-feedback${globalNotice.ok ? ' ok' : ''}`} role="status">
+                  {globalNotice.text}
+                </div>
+              )}
+            </div>
+          ) : !active ? (
           <div className="b-global-pane">
             <div className="b-global-head">
               <div className="b-global-title-wrap">
@@ -515,6 +932,30 @@ export function RoleBView() {
                   </div>
                 </div>
               )}
+
+              <div className="b-policy-divider" />
+
+              <div className="b-policy-row">
+                <div className="b-policy-info">
+                  <b>装卸人工放行（起飞 / 返航）</b>
+                  <span>
+                    {fleetPolicy.manualTakeoffGate !== false
+                      ? '接单装货与送达卸货后均需 B 岗下达指令'
+                      : '已关闭：装卸完成后自动起飞与返航'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={fleetPolicy.manualTakeoffGate !== false}
+                  aria-label="装卸人工放行"
+                  className={`b-switch${fleetPolicy.manualTakeoffGate !== false ? ' on' : ''}`}
+                  disabled={policySaving}
+                  onClick={() => void updateFleetPolicy({ manualTakeoffGate: fleetPolicy.manualTakeoffGate === false })}
+                >
+                  <i />
+                </button>
+              </div>
 
               <div className="b-policy-divider" />
 
@@ -916,9 +1357,81 @@ export function RoleBView() {
                 </>
               )}
           </>
-        ),
+        )}
+        </>,
         rightEl
       )}
+      {editingZone &&
+        createPortal(
+          <div
+            className="wb-modal open"
+            id="zone-edit-modal"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setEditingZone(null);
+            }}
+          >
+            <div className="wb-box">
+              <div className="wb-head">
+                <div>
+                  <h3 style={{ margin: 0, color: '#fff', fontSize: 16 }}>编辑管控空域 · {editingZone.id}</h3>
+                  <div className="muted small" style={{ marginTop: 3 }}>
+                    修改区域名称{editingZone.shape === 'polygon' ? '' : '或管控半径'}后实时同步至 3D 地图、C 岗五道闸与 audit_log
+                  </div>
+                </div>
+                <button type="button" className="cmd tiny warn" onClick={() => setEditingZone(null)}>
+                  关闭 ✕
+                </button>
+              </div>
+              <div
+                className="a-form-grid"
+                style={{ gridTemplateColumns: editingZone.shape === 'polygon' ? '1fr' : '2fr 1fr' }}
+              >
+                <label>
+                  管控区域名称 *
+                  <input
+                    id="dz-name"
+                    maxLength={48}
+                    placeholder="例如：五谷台施工临时禁飞区"
+                    value={zoneName}
+                    onChange={(e) => setZoneName(e.target.value)}
+                  />
+                </label>
+                {editingZone.shape !== 'polygon' && (
+                  <label>
+                    管控半径 (60–600m)
+                    <input
+                      id="dz-radius"
+                      type="number"
+                      min={60}
+                      max={600}
+                      step={10}
+                      value={zoneRadius}
+                      onChange={(e) => setZoneRadius(e.target.value)}
+                    />
+                  </label>
+                )}
+              </div>
+              {editingZone.shape === 'polygon' && (
+                <div className="muted small" style={{ marginBottom: 10 }}>
+                  形状：任意多边形 · {editingZone.polygon?.length || 0} 个顶点 · 约{' '}
+                  {((editingZone.areaSqM || 0) / 10000).toFixed(2)} 万㎡
+                </div>
+              )}
+              <div id="dz-err" style={{ color: '#ff8a96', fontSize: 12, minHeight: 18, marginBottom: 8 }}>
+                {zoneError}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="ctrl small" onClick={() => setEditingZone(null)}>
+                  取消
+                </button>
+                <button type="button" className="ctrl small go" id="dz-save" onClick={() => void handleSaveZone()}>
+                  保存修改
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
       <ConsoleBottomBar slotEl={bottomEl} />
     </>
   );

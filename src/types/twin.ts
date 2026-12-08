@@ -69,6 +69,9 @@ export interface DroneSnapshot {
   manual: boolean;
   manualHolder: string | null;
   paused?: boolean;
+  faultFrozen?: boolean;
+  maintenanceFrozen?: boolean;
+  faultIncidentId?: string | null;
   battery: number;
   rangeKm: number;
   model: string;
@@ -117,6 +120,10 @@ export interface OrderItem {
   dispatchMode?: string;
   taskChainStage?: string;
   paymentStatus?: string;
+  needsSplitConfirm?: boolean;
+  suggestedBatches?: number;
+  maxPayloadCap?: number;
+  reason?: string | null;
   extra?: Record<string, unknown>;
 }
 
@@ -367,6 +374,75 @@ export interface AnalyticsPayload {
     daily?: AnalyticsComparePoint[];
     weekly?: AnalyticsComparePoint[];
   };
+  months?: Array<{ month: string; histCost: number; curCost: number; histRev: number; curRev: number }>;
+  extendedInsights?: {
+    pipeline: {
+      deviceOnlineRatePct: number;
+      todayTelemetryCount: number;
+      anomalyCount: number;
+      cleanRatePct: number;
+      stages: Array<{ key: string; label: string; count: number; status: 'ok' | 'warn'; targetTab: string }>;
+    };
+    collectionAnomalies: Array<{
+      id: string;
+      ts: string;
+      droneId: string;
+      tag: string;
+      severity: 'bad' | 'warn';
+      detail: string;
+    }>;
+    dynamicPricing: Array<{
+      label: string;
+      demandFactor: number;
+      unitCost: number;
+      suggestedPrice: number;
+      marginPct: number;
+    }>;
+    demandForecast: Array<{
+      label: string;
+      predictedOrders: number;
+      historyAvg: number;
+      upperBand: number;
+    }>;
+    livePeakCompare: Array<{
+      label: string;
+      current: number;
+      history: number;
+      threshold: number;
+      isPeakAlert: boolean;
+    }>;
+    spatioTemporal: {
+      villages: string[];
+      matrix: Array<{ period: string; cells: Array<{ village: string; orders: number }> }>;
+      recommendation: string;
+    };
+    taskCostBatches: Array<{
+      batchId: string;
+      route: string;
+      durationMin: number;
+      durationCost: number;
+      batteryWearCost: number;
+      maintFreqCost: number;
+      manualInterveneMin: number;
+      manualCost: number;
+      totalTaskCost: number;
+      actualPrice: number;
+      suggestedPrice: number;
+      margin: number;
+    }>;
+    energyTrend: Array<{ label: string; actualWh: number; nominalWh: number }>;
+    autoMaintPlans: Array<{
+      id: string;
+      droneId: string;
+      model: string;
+      priority: 'high' | 'medium';
+      cycles: number;
+      healthScore: number;
+      planItem: string;
+      window: string;
+      estDowntimeMin: number;
+    }>;
+  };
   sensitivity?: {
     model?: {
       trips: number;
@@ -586,6 +662,36 @@ export interface FleetPolicy {
   lowBatteryThresholdPct: 20 | 30 | 40 | number;
   returnHomeAfterDelivery: boolean;
   cruiseSpeedMode: 'eco' | 'standard' | 'fast';
+  manualTakeoffGate?: boolean;
+}
+
+export interface FaultIncident {
+  id: string;
+  droneId: string;
+  model: string;
+  orderId: string | null;
+  step: 'alerted' | 'c_frozen' | 'b_returning' | 'b_landed' | 'b_cooled' | 'b_logged' | 'resolved';
+  batteryTempC: number;
+  cellDeltaV: number;
+  batteryPct: number;
+  nearestPortId: string;
+  nearestPortName: string;
+  nearestDistM: number;
+  createdAt: number;
+  cooledAt?: number | null;
+  loggedAt?: number | null;
+  resolvedAt?: number | null;
+}
+
+export interface BConflictNotice {
+  id: string;
+  key: string;
+  a: string;
+  b: string;
+  dist: number;
+  dv: number;
+  pushedBy: string;
+  ts: number;
 }
 
 export interface TwinSnapshot {
@@ -622,4 +728,6 @@ export interface TwinSnapshot {
     approvedCount: number;
   };
   conflicts: ConflictItem[];
+  faultIncidents?: FaultIncident[];
+  bConflictNotices?: BConflictNotice[];
 }

@@ -72,9 +72,16 @@ export function openOrderSheet(svc, preset = null) {
       return;
     }
     state.form.serviceType = svc || 'lift';
-    if (preset) Object.assign(state.form, preset);
-    if (state.form.serviceType === 'lift' && state.form.fromPort === state.form.toPort) {
-      state.form.toPort = state.home?.vertiports?.find((p) => p.id !== state.form.fromPort)?.id || 'P05';
+    if (preset) {
+      Object.assign(state.form, preset);
+    } else if (state.form.serviceType === 'lift') {
+      state.form.plotName = '';
+    }
+    if (state.form.serviceType === 'lift') {
+      state.form.plotName = '';
+      if (state.form.fromPort === state.form.toPort) {
+        state.form.toPort = state.home?.vertiports?.find((p) => p.id !== state.form.fromPort)?.id || 'P05';
+      }
     }
     syncCreditCapability();
     syncFormUI();
@@ -480,17 +487,94 @@ export function bindOrderEvents() {
     })
   );
 
+function choosePayModeDialog(estAmountText) {
+  return new Promise((resolve) => {
+    const c = state.credit;
+    const canCredit = c ? Boolean(c.canCredit) : !!state.user?.canCredit;
+    const avail = Number(c?.availableCredit ?? state.user?.availableCredit ?? 2000);
+    const limit = Number(c?.creditLimit ?? state.user?.creditLimit ?? 2000);
+    const denyTxt = c?.creditDenyReason || '暂未开通先用后付';
+
+    const overlay = document.createElement('div');
+    overlay.style.cssText =
+      'position:fixed;inset:0;z-index:220;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(12,26,20,0.52);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);';
+    const card = document.createElement('div');
+    card.style.cssText =
+      'width:min(350px,100%);border-radius:20px;background:#fff;padding:18px;box-shadow:0 24px 56px rgba(10,25,18,0.28);';
+    card.innerHTML = `
+      <div style="font-size:16px;font-weight:700;color:#123c2c;margin-bottom:6px">选择下单结算方式</div>
+      <div style="font-size:12px;color:#5c7469;margin-bottom:14px">预估费用 <b style="color:#0f5132">${estAmountText}</b> · 请选择支付方式后正式提交</div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <button type="button" data-pick="wechat" style="text-align:left;padding:12px 14px;border-radius:14px;border:1.5px solid #16a34a;background:#f0fdf4;cursor:pointer">
+          <div style="font-size:14px;font-weight:700;color:#14532d">💳 立即支付</div>
+          <div style="font-size:11.5px;color:#166534;margin-top:3px">在线完成付款，订单立即进入智能调度派单</div>
+        </button>
+        <button type="button" data-pick="credit" ${canCredit ? '' : 'disabled'} style="text-align:left;padding:12px 14px;border-radius:14px;border:1.5px solid ${canCredit ? '#0284c7' : '#e2e8f0'};background:${canCredit ? '#f0f9ff' : '#f8fafc'};cursor:${canCredit ? 'pointer' : 'not-allowed'};opacity:${canCredit ? '1' : '0.68'}">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span style="font-size:14px;font-weight:700;color:${canCredit ? '#0c4a6e' : '#64748b'}">🌾 先用后付</span>
+            <span style="font-size:11px;font-weight:700;color:${canCredit ? '#0369a1' : '#94a3b8'}">${canCredit ? `可用额度 ¥${avail.toFixed(0)}/¥${limit.toFixed(0)}` : '暂未开通先用后付'}</span>
+          </div>
+          <div style="font-size:11.5px;color:${canCredit ? '#075985' : '#94a3b8'};margin-top:3px">
+            ${canCredit ? '免预付直接派单作业，完工后自动生成待付款账单' : denyTxt}
+          </div>
+        </button>
+      </div>
+      <button type="button" data-pick="cancel" style="width:100%;margin-top:12px;padding:9px;border-radius:12px;border:1px solid #d7e3dc;background:#f6faf7;color:#475569;font-weight:600;cursor:pointer">返回修改订单</button>
+    `;
+    const close = (val) => {
+      overlay.remove();
+      resolve(val);
+    };
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) close(null);
+    });
+    card.querySelectorAll('[data-pick]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const v = b.dataset.pick;
+        if (v === 'cancel') close(null);
+        else close(v);
+      })
+    );
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+  });
+}
+
   // 提交订单
   $('#submitOrderBtn').addEventListener('click', async () => {
     const btn = $('#submitOrderBtn');
     if (btn.disabled) return;
+    await loadMe(true);
+    // 规则 ③：逾期未付款强拦截，不结清不能下新单
+    if (state.credit && state.credit.overdueCount > 0) {
+      const goMine = await confirmMiniappSheet(
+        '存在逾期未付款账单',
+        `您当前有 ${state.credit.overdueCount} 笔逾期账单（欠款 ¥${Number(state.credit.overdueAmount).toFixed(2)}），结清欠款前无法下新单，是否立即前往「待付款账单」结账？`,
+        '前往待付款账单'
+      );
+      if (goMine) {
+        $('#orderSheet').classList.remove('open');
+        switchTab('mine');
+      }
+      return;
+    }
+    // 规则 ①：下单弹出【立即支付】/【先用后付】二选一对话框
+    const pickedPayMode = await choosePayModeDialog($('#estPrice').textContent || '¥140');
+    if (!pickedPayMode) return;
+    state.form.payMode = pickedPayMode;
+    $$('#payPills .choice-pill').forEach((x) => x.classList.toggle('active', x.dataset.val === pickedPayMode));
+
     btn.disabled = true;
     btn.textContent = '发布中...';
     try {
+      const isLift = state.form.serviceType === 'lift';
+      const toPortObj = (state.home?.vertiports || []).find((p) => p.id === state.form.toPort);
       const payload = {
         ...state.form,
+        payMode: pickedPayMode,
         remark: $('#inpRemark').value.trim(),
-        fromPort: state.form.serviceType === 'lift' ? state.form.fromPort : 'P04',
+        fromPort: isLift ? state.form.fromPort : 'P04',
+        plotName: isLift ? (toPortObj?.name || '') : state.form.plotName,
       };
       const res = await api('/api/miniapp/order', {
         method: 'POST',
@@ -503,9 +587,10 @@ export function bindOrderEvents() {
         try { await payMiniappOrder(res.order.id); }
         catch (e) { toast('付款未完成：' + e.message); }
       } else {
+        toast('已选先用后付，正在调度派单（完工后生成待付款账单）');
         openTrackView(res.order.id);
       }
-      Promise.all([loadOrders(), loadHome()]).catch(() => {});
+      Promise.all([loadOrders(), loadHome(), loadMe(true)]).catch(() => {});
     } catch (e) {
       toast('下单失败：' + e.message);
     } finally {

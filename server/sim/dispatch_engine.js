@@ -142,6 +142,8 @@ function scoreCandidates(order, {
     if (blockedZone) blockers.push(`起降点位于禁飞区(${blockedZone.name})`);
     else if (!deliveryPlan.ok || !approachPlan.ok || !returnPlan.ok) blockers.push('禁飞区完全阻断，无可行绕飞航线');
     if (d.manual || d.phase === 'manual') blockers.push('B岗驾驶中·锁定');
+    else if (d.maintenanceFrozen) blockers.push('检修冻结·待维护恢复');
+    else if (d.faultFrozen) blockers.push('故障处置冻结');
     else if (d.phase === 'fault' || d._faulting) blockers.push('机体故障停运');
     else if (d.phase === 'landed') blockers.push('已迫降待回巢');
     else if (d.phase !== 'idle' || (d._assigning && d.id !== reservedDroneId)) blockers.push('档期占用/忙');
@@ -568,14 +570,18 @@ async function switchToAuto(orderId) {
   return confirmByB(orderId, 'C');
 }
 
-async function autoSplitIfOverweight(order) {
-  if (order.extra?.splitGroupId || order._splitting) return;
-  const maxCap = Math.max(
+function getMaxApprovedPayloadKg() {
+  return Math.max(
     30,
     ...[...state.profiles.values()]
       .filter((p) => p.reviewStatus === 'approved')
       .map((p) => Number(p.maxPayloadKg) || 30)
   );
+}
+
+async function autoSplitIfOverweight(order) {
+  if (order.extra?.splitGroupId || order._splitting) return;
+  const maxCap = getMaxApprovedPayloadKg();
   const totalKg = Number(order.weight_kg || 0);
   if (totalKg <= maxCap) return;
 
@@ -649,6 +655,43 @@ async function autoSplitIfOverweight(order) {
   await invalidateReports();
 }
 
+async function confirmSplitOrder(orderId) {
+  const order = await getDispatchOrder(orderId);
+  assertPendingOrder(order);
+  const maxCap = getMaxApprovedPayloadKg();
+  const totalKg = Number(order.weight_kg || 0);
+  if (order.extra?.splitGroupId) {
+    return { ok: true, orderId, alreadySplit: true, splitGroupId: order.extra.splitGroupId };
+  }
+  if (totalKg <= maxCap) {
+    throw dispatchConflict(`该订单载重 ${totalKg}kg 未超过运力池单机上限 ${maxCap}kg，无需拆单`);
+  }
+  await autoSplitIfOverweight(order);
+  state.automaticMatchFailures.delete(order);
+  if (order.confirmStatus !== 'confirmed') {
+    await updatePendingControl(order, { confirmStatus: 'confirmed', hold: false });
+  } else if (order.hold) {
+    await updatePendingControl(order, { hold: false });
+  }
+  const groupId = order.extra?.splitGroupId;
+  if (groupId) {
+    for (const o of state.orders) {
+      if (o.extra?.splitGroupId === groupId && o.status === 'pending') {
+        o.confirmStatus = 'confirmed';
+        o.hold = false;
+        query("UPDATE delivery_order SET confirm_status='confirmed', dispatch_hold=0 WHERE id=? AND status='pending'", [o.id]).catch(() => {});
+      }
+    }
+  }
+  return {
+    ok: true,
+    orderId,
+    splitGroupId: groupId || null,
+    sorties: order.extra?.totalSorties || 2,
+    originalKg: totalKg,
+  };
+}
+
 async function tryDispatch() {
   if (state.weatherMeltdown.active) return;
   const now = Date.now();
@@ -656,7 +699,14 @@ async function tryDispatch() {
   state.lastDispatch = now;
 
   const flying = [...state.drones.values()].filter(
-    (d) => d.phase === 'enroute' || d.phase === 'returning' || d.phase === 'loading' || d.phase === 'takeoff' || d.phase === 'awaiting_b'
+    (d) =>
+      d.phase === 'enroute' ||
+      d.phase === 'returning' ||
+      d.phase === 'loading' ||
+      d.phase === 'takeoff' ||
+      d.phase === 'awaiting_b' ||
+      d.phase === 'awaiting_takeoff' ||
+      d.phase === 'awaiting_return'
   ).length;
   if (flying >= MAX_FLYING) return; // 留出预备队，别把机队一次打光
 
@@ -664,12 +714,20 @@ async function tryDispatch() {
     && o.confirmStatus === 'confirmed' && !requiresPayment(o) && !o._assigning && !o._updatingControl && !o._splitting);
   if (!pending.length) return;
 
+  const maxCap = getMaxApprovedPayloadKg();
   for (const order of pending) {
     if (checkBooking(order, now, 0)) {
       state.automaticMatchFailures.delete(order);
       continue;
     }
-    await autoSplitIfOverweight(order);
+    if (!order.extra?.splitGroupId && Number(order.weight_kg || 0) > maxCap) {
+      const mode = order.dispatchMode || state.defaultDispatchMode;
+      state.automaticMatchFailures.set(order, {
+        mode,
+        reason: `载重 ${order.weight_kg}kg 超出单机最大载重 ${maxCap}kg，请由 C 岗确认拆合多批次执行`,
+      });
+      continue;
+    }
     if (order.status !== 'pending' || order.hold || order._assigning || order._updatingControl || order._splitting) continue;
     const t0 = Date.now();
     const mode = order.dispatchMode || state.defaultDispatchMode;
@@ -741,7 +799,9 @@ async function confirmOrder(orderId, action = 'match', droneId = null, previewMo
   if (action !== 'match' && requiresPayment(order)) throw dispatchConflict('订单尚未支付，不能派单');
   const mode = action === 'to_b' ? 'confirm_b' : action === 'auto_dispatch' ? 'auto' : order.dispatchMode;
   await updatePendingControl(order, { confirmStatus: 'confirmed', hold: true, dispatchMode: mode });
-  if (!requiresPayment(order)) await autoSplitIfOverweight(order);
+  if (!order.extra?.splitGroupId && Number(order.weight_kg || 0) > getMaxApprovedPayloadKg()) {
+    throw dispatchConflict(`该订单载重 ${order.weight_kg}kg 超出单机最大载重，请先在待派池点击「确认拆合多批次执行」`);
+  }
 
   if (action === 'match') {
     return { ok: true, order, candidates: scoreCandidates(order, { mode: previewMode ?? mode }) };
@@ -929,7 +989,9 @@ module.exports = {
   preflightChecks,
   confirmByB,
   switchToAuto,
+  getMaxApprovedPayloadKg,
   autoSplitIfOverweight,
+  confirmSplitOrder,
   tryDispatch,
   addManualOrder,
   confirmOrder,

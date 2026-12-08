@@ -186,6 +186,19 @@ function createSimOpsRoutes({ getStreamStats }) {
     // 冲突处置：descend 降高 / avoid 避让 / hold 悬停
     '/api/conflict/resolve': async ({ a, b, action = 'descend' }) => sim.resolveConflict(a, b, action),
 
+    // C 岗推送空域冲突告警给 B 岗
+    '/api/conflict/push-b': async ({ a, b }) => {
+      const r = sim.pushConflictToB(a, b);
+      await writeAuditLog({
+        query,
+        actor: 'C岗调度',
+        actionType: 'conflict_push_b',
+        targetId: `${a}-${b}`,
+        summary: `C岗向B岗推送空域冲突告警：${a} ↔ ${b}`,
+      });
+      return r;
+    },
+
     // 演示用：把一架在飞的机电池打到 8%，触发弃单
     '/api/demo/abort': async () => sim.injectAbort(),
 
@@ -230,6 +243,30 @@ function createSimOpsRoutes({ getStreamStats }) {
 
     '/api/demo/fault': async (body) => sim.injectFault(body?.droneId),
 
+    '/api/fault/c-action': async ({ incidentId }) => {
+      const r = await sim.handleFaultCAction(incidentId);
+      await writeAuditLog({
+        query,
+        actor: 'C岗调度',
+        actionType: 'fault_c_freeze',
+        targetId: incidentId,
+        summary: `C岗标记故障单 ${incidentId} 为异常待处置，冻结 ${r.incident?.droneId} 并通知 B 岗就近返航`,
+      });
+      return r;
+    },
+
+    '/api/fault/b-action': async ({ incidentId, action }) => {
+      const r = await sim.handleFaultBAction(incidentId, action);
+      await writeAuditLog({
+        query,
+        actor: 'B岗作业',
+        actionType: `fault_b_${action}`,
+        targetId: incidentId,
+        summary: `B岗执行故障处置 ${action}（单号 ${incidentId} / 机体 ${r.incident?.droneId}）`,
+      });
+      return r;
+    },
+
     '/api/weather/meltdown': async (body) => sim.setWeatherMeltdown(!!body?.active, body?.reason),
 
     '/api/a/drone/create': async (body) => {
@@ -242,6 +279,33 @@ function createSimOpsRoutes({ getStreamStats }) {
         summary: `A岗录入无人机与飞手 ${r.droneId}（进入待审核）`,
       });
       return r;
+    },
+
+    '/api/a/push-peak-alert': async (body) => {
+      const slot = String(body?.slot || '16-20时直播高峰').slice(0, 32);
+      const count = Number(body?.count || 20);
+      const title = `📈 直播洪峰流量预警：${slot}（${count} 单/时段）`;
+      const detail = '超出历史同期洪峰阈值，A 岗已自动推送至 C 岗调度与 D 岗运营，请提前调度备机前置布防';
+      const item = {
+        id: 'PEAK-' + String(Date.now()).slice(-6),
+        ts: Date.now(),
+        level: 'warn',
+        kind: 'LIVE_PEAK_ALERT',
+        title,
+        detail,
+        droneId: null,
+        orderId: null,
+      };
+      sim.state.alerts.unshift(item);
+      if (sim.state.alerts.length > 30) sim.state.alerts.pop();
+      await writeAuditLog({
+        query,
+        actor: 'A岗分析',
+        actionType: 'live_peak_alert',
+        targetId: slot,
+        summary: title,
+      });
+      return { ok: true, alert: item };
     },
 
     '/api/pilot/register': async (body, req, res, user) => {

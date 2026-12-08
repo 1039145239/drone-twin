@@ -246,6 +246,34 @@
             <div class="kpi-box"><b id="kpiAcres">0亩</b><span>累计飞防面积</span></div>
           </div>
 
+          <!-- 先用后付授信额度 + 临期/逾期催收通知 + 待付款账单 -->
+          <div id="mineCreditCard" style="display:none;margin:0 14px 12px;background:#fff;border-radius:16px;padding:13px 14px;border:1px solid var(--line)">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <b style="font-size:13.5px;color:var(--pine)">💳 先用后付授信额度</b>
+              <span id="creditStatusPill" style="font-size:11px;padding:2px 8px;border-radius:99px;background:#e3f5eb;color:#16794c;font-weight:600">授信正常</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;background:#f7faf8;border-radius:10px;padding:8px 6px">
+              <div><div style="font-size:10.5px;color:var(--muted)">可用赊账额度</div><b id="creditAvailTxt" style="font-size:14px;color:var(--pine)">¥2000</b></div>
+              <div><div style="font-size:10.5px;color:var(--muted)">已用 / 待结</div><b id="creditUsedTxt" style="font-size:14px;color:#c76514">¥0</b></div>
+              <div><div style="font-size:10.5px;color:var(--muted)">总授信额度</div><b id="creditLimitTxt" style="font-size:14px;color:#334155">¥2000</b></div>
+            </div>
+            <div id="creditNoticeList" style="margin-top:8px"></div>
+            <div id="creditBillList" style="margin-top:8px"></div>
+          </div>
+
+          <!-- 农户视角经营收益看板（每日/每批次净收益 + 按周期对比历史收益） -->
+          <div id="mineProfitCard" style="display:none;margin:0 14px 12px;background:#fff;border-radius:16px;padding:13px 14px;border:1px solid var(--line)">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <b style="font-size:13.5px;color:var(--pine)">📈 我的农飞净收益看板</b>
+              <div style="display:flex;gap:4px" id="profitPeriodBtns">
+                <button type="button" class="f-chip active" data-p="7d" style="padding:3px 8px;font-size:11px">近7天</button>
+                <button type="button" class="f-chip" data-p="30d" style="padding:3px 8px;font-size:11px">近30天</button>
+                <button type="button" class="f-chip" data-p="all" style="padding:3px 8px;font-size:11px">全部</button>
+              </div>
+            </div>
+            <div id="profitSummaryBody" style="font-size:12px;color:var(--muted)">加载收益数据中…</div>
+          </div>
+
           <div class="menu-group">
             <div class="menu-row" id="menuCredit">
               <div class="menu-left">
@@ -456,10 +484,10 @@
 
             <div class="form-card">
               <div class="form-row">
-                <label>结算方式</label>
+                <label>结算方式（提交时亦可弹框二次确认）</label>
                 <div class="pill-group" id="payPills">
-                  <button class="choice-pill active" data-val="wechat">模拟在线支付</button>
-                  <button class="choice-pill" data-val="credit">先干活后结账（挂账）</button>
+                  <button class="choice-pill active" data-val="wechat">立即支付</button>
+                  <button class="choice-pill" data-val="credit">先用后付</button>
                 </div>
                 <div id="creditHint" style="font-size:11px;color:var(--amber);margin-top:4px;display:none"></div>
               </div>

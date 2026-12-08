@@ -120,11 +120,12 @@ describe('RBAC & Session Isolation', () => {
     assert.equal((await apiFetch('/api/orders/new', { method: 'POST', headers: { Cookie: a.cookie }, body: {} })).status, 403);
     assert.equal((await apiFetch('/api/admin/users', { headers: { Cookie: a.cookie } })).status, 403);
 
-    // role_b: allowed on /api/capacity & /api/b/maint-advice, 403 on A ledger & D zones
+    // role_b: allowed on /api/capacity, /api/b/maint-advice & /api/zones/* (v0.8.0 NFZ moved to B), 403 on A ledger & D settle
     assert.equal((await apiFetch('/api/capacity', { headers: { Cookie: b.cookie } })).status, 200);
     assert.equal((await apiFetch('/api/b/maint-advice', { headers: { Cookie: b.cookie } })).status, 200);
+    assert.equal((await apiFetch('/api/zones/add', { method: 'POST', headers: { Cookie: b.cookie }, body: {} })).status, 400);
     assert.equal((await apiFetch('/api/a/ledger', { headers: { Cookie: b.cookie } })).status, 403);
-    assert.equal((await apiFetch('/api/zones/add', { method: 'POST', headers: { Cookie: b.cookie }, body: {} })).status, 403);
+    assert.equal((await apiFetch('/api/settle/pending', { headers: { Cookie: b.cookie } })).status, 403);
 
     // role_c: allowed on /api/cost & /api/orders/score, 403 on /api/settle & /api/a/analytics
     assert.equal((await apiFetch('/api/cost', { headers: { Cookie: c.cookie } })).status, 200);

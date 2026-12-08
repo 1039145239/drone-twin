@@ -186,26 +186,41 @@ test('delivered drone stays on-site when battery >= 35% and returns home to char
   const { order, droneId } = await dispatchFixture(t);
   const drone = sim.state.drones.get(droneId);
   const dest = sim.state.ports.get('P05');
-  const home = sim.state.ports.get('P04');
+  const home = drone.homePort || sim.state.ports.get('P04');
+  const prevManualGate = sim.state.fleetPolicy.manualTakeoffGate;
 
-  // High battery (>= 35%): lands on-site at P05 and stays idle at P05
-  Object.assign(drone, { phase: 'delivering', timer: 0.05, alt: 12, battery: 82, lat: dest.lat, lon: dest.lon, toId: dest.id, orderId: order.id });
-  step(drone, 0.1);
-  assert.equal(drone.phase, 'landing');
-  assert.equal(drone.parkPort.id, dest.id);
-  drone.timer = 0.05;
-  step(drone, 0.1);
-  assert.equal(drone.phase, 'idle');
-  assert.equal(drone.parkPort.id, dest.id);
-  assert.equal(drone.lat, dest.lat);
-  assert.equal(drone.lon, dest.lon);
+  try {
+    // 1) When manualTakeoffGate is enabled (v0.8.0 default), landing transitions to awaiting_return for B-role release
+    sim.state.fleetPolicy.manualTakeoffGate = true;
+    Object.assign(drone, { phase: 'delivering', timer: 0.05, alt: 12, battery: 82, lat: dest.lat, lon: dest.lon, toId: dest.id, orderId: order.id });
+    step(drone, 0.1);
+    assert.equal(drone.phase, 'landing');
+    drone.timer = 0.05;
+    step(drone, 0.1);
+    assert.equal(drone.phase, 'awaiting_return');
 
-  // Low battery (< 35%): auto-returns to home base P04
-  Object.assign(drone, { phase: 'delivering', timer: 0.05, alt: 12, battery: 28, lat: dest.lat, lon: dest.lon, toId: dest.id, orderId: order.id });
-  step(drone, 0.1);
-  assert.equal(drone.phase, 'returning');
-  assert.equal(drone.toId, home.id);
-  assert.equal(drone.parkPort.id, home.id);
+    // 2) When manualTakeoffGate is disabled, high battery (>= 35%) lands on-site at P05 and stays idle
+    sim.state.fleetPolicy.manualTakeoffGate = false;
+    Object.assign(drone, { phase: 'delivering', timer: 0.05, alt: 12, battery: 82, lat: dest.lat, lon: dest.lon, toId: dest.id, orderId: order.id });
+    step(drone, 0.1);
+    assert.equal(drone.phase, 'landing');
+    assert.equal(drone.parkPort.id, dest.id);
+    drone.timer = 0.05;
+    step(drone, 0.1);
+    assert.equal(drone.phase, 'idle');
+    assert.equal(drone.parkPort.id, dest.id);
+    assert.equal(drone.lat, dest.lat);
+    assert.equal(drone.lon, dest.lon);
+
+    // 3) Low battery (< 35%): auto-returns to home base
+    Object.assign(drone, { phase: 'delivering', timer: 0.05, alt: 12, battery: 28, lat: dest.lat, lon: dest.lon, toId: dest.id, orderId: order.id });
+    step(drone, 0.1);
+    assert.equal(drone.phase, 'returning');
+    assert.equal(drone.toId, home.id);
+    assert.equal(drone.parkPort.id, home.id);
+  } finally {
+    sim.state.fleetPolicy.manualTakeoffGate = prevManualGate;
+  }
 });
 
 test('manual flight auto-loads at pickup and auto-delivers with receipt and auto-release at destination', async (t) => {
