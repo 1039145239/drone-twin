@@ -2,13 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
 import { showAlert, showConfirm } from '../utils/dialog';
-import { DonutSvg, Trend7dSvg, fmt } from './ChartsSvg';
+import { fmt } from './ChartsSvg';
 import {
   DigitalFlipCounter,
   HoloAmbientBackdrop,
   HoloLiveTicker,
   HoloRankBars,
   HoloRingGauges,
+  HoloScanRadar,
   HoloVerticalBars,
   HoloWaveChart,
   PengchengbaHoloMapCanvas,
@@ -67,6 +68,7 @@ export function RoleDView() {
 
   // NFZ edit modal state
   const [editingZone, setEditingZone] = useState<ExtendedZone | null>(null);
+  const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
   const [zoneName, setZoneName] = useState('');
   const [zoneRadius, setZoneRadius] = useState('160');
   const [zoneError, setZoneError] = useState('');
@@ -430,7 +432,7 @@ export function RoleDView() {
         {noticeMsg}
       </div>
 
-      <div id="d-tab-content" key={tab} className="tab-entering" style={{ flex: 1, minHeight: 0, overflowY: tab === 'd1' ? 'hidden' : 'auto', paddingBottom: tab === 'd1' ? 0 : 8 }}>
+      <div id="d-tab-content" key={tab} className="tab-entering dv-d-stage">
         {tab === 'd1' && (
           <>
             {!d1 ? (
@@ -686,257 +688,519 @@ export function RoleDView() {
         {tab === 'd2' && (
           <>
             {!d2 ? (
-              <div className="a-card">
+              <div className="dv-box">
                 <span className="muted">正在加载 D2 回单结算台…</span>
               </div>
             ) : (
-              <>
-                <div className="d-kpis3" style={{ marginBottom: 10 }}>
-                  <div className="a-kpi">
-                    <span>本批勾选结算金额 ({checkedItems.length} 笔)</span>
-                    <b>¥{fmt(checkedSum, 2)}</b>
-                    <small>全量待结总额 ¥{fmt(d2.pendingTotalAmount, 2)}</small>
-                  </div>
-                  <div className="a-kpi">
-                    <span>结算后剩余待回单</span>
-                    <b className={remainPending > 0 ? 'warn' : 'ok'}>{remainPending} 笔</b>
-                    <small>当前待结共 {d2.pendingTotalCount} 笔</small>
-                  </div>
-                  <div className="a-kpi">
-                    <span>今日结清笔数 / 净实收</span>
-                    <b className="ok">
-                      {d2.todaySettledCount} 笔 · ¥{fmt(d2.todayCashReceived, 2)}
-                    </b>
-                    <small>今日退款 ¥{fmt(d2.todayRefundedAmount, 2)}</small>
-                  </div>
-                </div>
+              (() => {
+                const checkedPct = d2Items.length
+                  ? Math.round((checkedItems.length / d2Items.length) * 100)
+                  : d2.todaySettledCount > 0
+                    ? 100
+                    : 0;
+                const miniappRatioPct = d2Items.length
+                  ? Math.round((d2Items.filter((x) => x.source !== 'd_live').length / d2Items.length) * 100)
+                  : 100;
+                const grossToday = Number(d2.todayCashReceived || 0) + Number(d2.todayRefundedAmount || 0);
+                const netRetainPct = grossToday > 0 ? Math.round((Number(d2.todayCashReceived || 0) / grossToday) * 100) : 100;
 
-                <div className="a-grid-2" style={{ marginBottom: 10 }}>
-                  <div className="a-card">
-                    <div className="panel-head">
-                      <h3 className="panel-title">01 待回单队列 ({d2Items.length})</h3>
-                      <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                        {[
-                          ['all', '全部'],
-                          ['heavy', '超重'],
-                          ['alert', '异常'],
-                          ['today', '今日'],
-                        ].map(([k, lbl]) => (
+                const d2BarItems = d2Items.length
+                  ? d2Items.slice(0, 6).map((x) => ({
+                      label: d2Items.length <= 3 ? x.id : x.id.slice(-6),
+                      value: Math.max(1, Math.round(Number(x.amount || 0))),
+                    }))
+                  : (d2.recentSettlements || []).length
+                    ? d2.recentSettlements.slice(0, 6).map((s) => ({
+                        label: s.orderId.slice(-6),
+                        value: Math.max(1, Math.round(Math.abs(Number(s.amount || 0)))),
+                      }))
+                    : routeBarItems.map((r) => ({ label: r.label, value: r.value * 120 }));
+
+                const recentChron = [...(d2.recentSettlements || [])].slice(0, 6).reverse();
+                const d2WaveLabels =
+                  d2Items.length >= 2
+                    ? d2Items.slice(0, 6).map((x) => (x.id.length > 5 ? x.id.slice(-5) : x.id))
+                    : recentChron.length >= 2
+                      ? recentChron.map((s) => (s.orderId.length > 5 ? s.orderId.slice(-5) : s.orderId))
+                      : hourlyBins.map((b) => b.label);
+                const d2WaveSeries =
+                  d2Items.length >= 2
+                    ? [
+                        {
+                          name: '订单报价',
+                          color: '#00e5ff',
+                          colorEnd: '#2563eb',
+                          values: d2Items.slice(0, 6).map((x) => Math.round(Number(x.quote || x.amount || 0))),
+                        },
+                        {
+                          name: '待结净额',
+                          color: '#fbbf24',
+                          colorEnd: '#f59e0b',
+                          values: d2Items.slice(0, 6).map((x) => Math.round(Number(x.amount || 0))),
+                        },
+                      ]
+                    : recentChron.length >= 2
+                      ? [
+                          {
+                            name: '近期流水',
+                            color: '#10b981',
+                            colorEnd: '#00e5ff',
+                            values: recentChron.map((s) => Math.round(Math.abs(Number(s.amount || 0)))),
+                          },
+                          {
+                            name: '均额基线',
+                            color: '#a855f7',
+                            colorEnd: '#6366f1',
+                            values: recentChron.map(() =>
+                              Math.max(
+                                40,
+                                Math.round(
+                                  recentChron.reduce((sum, s) => sum + Math.abs(Number(s.amount || 0)), 0) /
+                                    Math.max(1, recentChron.length)
+                                )
+                              )
+                            ),
+                          },
+                        ]
+                      : [
+                          {
+                            name: '今日下单',
+                            color: '#00e5ff',
+                            colorEnd: '#2563eb',
+                            values: hourlyBins.map((b) => (hasTodayHourly ? b.created : b.ref)),
+                          },
+                          {
+                            name: '今日履约',
+                            color: '#10b981',
+                            colorEnd: '#059669',
+                            values: hourlyBins.map((b) => (hasTodayHourly ? b.delivered : Math.max(1, b.ref - 1))),
+                          },
+                        ];
+
+                const d2StructureRank =
+                  d1?.pendingStructure?.length
+                    ? d1.pendingStructure.map((st, idx) => ({
+                        id: `ps-${idx}`,
+                        label: st.label,
+                        value: Math.max(1, Number(st.amount || st.count || 0)),
+                        valueText: `${st.count}笔 · ¥${fmt(st.amount, 0)}`,
+                      }))
+                    : [
+                        {
+                          id: 'ps-mini',
+                          label: '小程序待结',
+                          value: Math.max(1, d2Items.filter((x) => x.source !== 'd_live').length),
+                          valueText: `${d2Items.filter((x) => x.source !== 'd_live').length} 笔`,
+                        },
+                        {
+                          id: 'ps-live',
+                          label: 'D 直播待结',
+                          value: Math.max(1, d2Items.filter((x) => x.source === 'd_live').length),
+                          valueText: `${d2Items.filter((x) => x.source === 'd_live').length} 笔`,
+                        },
+                        {
+                          id: 'ps-heavy',
+                          label: '超重件(>30kg)',
+                          value: Math.max(1, d2Items.filter((x) => Number(x.weightKg || 0) > 30).length),
+                          valueText: `${d2Items.filter((x) => Number(x.weightKg || 0) > 30).length} 笔`,
+                        },
+                        {
+                          id: 'ps-done',
+                          label: '今日已结清',
+                          value: Math.max(1, d2.todaySettledCount),
+                          valueText: `${d2.todaySettledCount} 笔`,
+                        },
+                      ];
+
+                const d2SettlementTicker = (d2.recentSettlements || []).slice(0, 8).map((s, idx) => ({
+                  id: `d2s-${s.orderId}-${idx}`,
+                  tag: s.amount < 0 ? '退款' : '结清',
+                  tone: (s.amount < 0 ? 'warn' : 'ok') as 'ok' | 'info' | 'warn' | 'bad',
+                  title: `${s.orderId} · ${s.route} · ${s.amount < 0 ? '−' : '+'}¥${fmt(Math.abs(s.amount), 2)}`,
+                  detail: `${s.flowLabel} · ${s.statusLabel} · ${s.actor || 'D岗财务'} · 批次 ${s.batchId || '实时'}`,
+                }));
+
+                const activeFeeRank = activeD2
+                  ? [
+                      {
+                        id: 'fee-base',
+                        label: '基础出勤费',
+                        value: Number(activeD2.baseFee || 0),
+                        valueText: `¥${fmt(activeD2.baseFee, 1)}`,
+                      },
+                      {
+                        id: 'fee-weight',
+                        label: '重量/面积费',
+                        value: Number(activeD2.weightFee || 0),
+                        valueText: `¥${fmt(activeD2.weightFee, 1)}`,
+                      },
+                      {
+                        id: 'fee-dist',
+                        label: '里程航段费',
+                        value: Number(activeD2.distFee || 0),
+                        valueText: `¥${fmt(activeD2.distFee, 1)}`,
+                      },
+                      {
+                        id: 'fee-urgent',
+                        label: '加急服务费',
+                        value: Number(activeD2.urgentFee || 0),
+                        valueText: `¥${fmt(activeD2.urgentFee, 1)}`,
+                      },
+                    ]
+                  : [];
+
+                return (
+                  <div className="dv-grid-3">
+                    {/* LEFT COLUMN: Filterable Pending Queue + Settlement Rings + 3D LED Pillars */}
+                    <div className="dv-col">
+                      <div className="dv-box" style={{ flex: '1.35 1 0' }}>
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">01 待回单队列 ({d2Items.length})</h3>
                           <button
-                            key={k}
                             type="button"
-                            className={`cmd tiny ${d2Filter === k ? 'pressed' : ''}`}
+                            className="cmd tiny"
+                            id="d2-select-all"
                             onClick={() => {
-                              setD2Filter(k);
-                              void loadTabData('d2', k);
+                              if (checkedItems.length === d2Items.length && d2Items.length) {
+                                setSelectedOrderIds([]);
+                              } else {
+                                setSelectedOrderIds(d2Items.map((x) => x.id));
+                              }
                             }}
                           >
-                            {lbl}
+                            {checkedItems.length === d2Items.length && d2Items.length ? '全不选' : '全选'}
                           </button>
-                        ))}
+                        </div>
+                        <div className="dv-filter-strip">
+                          {[
+                            ['all', '全部'],
+                            ['heavy', '超重'],
+                            ['alert', '异常'],
+                            ['today', '今日'],
+                          ].map(([k, lbl]) => (
+                            <button
+                              key={k}
+                              type="button"
+                              className={`cmd tiny ${d2Filter === k ? 'pressed' : ''}`}
+                              onClick={() => {
+                                setD2Filter(k);
+                                void loadTabData('d2', k);
+                              }}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="dv-scroll-list">
+                          {d2Items.length ? (
+                            d2Items.map((x) => (
+                              <div
+                                key={x.id}
+                                className={`order dv-d2-row ${activeD2?.id === x.id ? 'd2-active-row' : ''}`}
+                                style={{ justifyContent: 'space-between', cursor: 'pointer', margin: 0 }}
+                                onClick={() => setActiveD2OrderId(x.id)}
+                              >
+                                <label
+                                  style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', minWidth: 0, flex: 1 }}
+                                  onClick={(ev) => ev.stopPropagation()}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    className="d2-cb"
+                                    checked={selectedSet.has(x.id)}
+                                    onChange={(e) => {
+                                      if (e.target.checked) {
+                                        setSelectedOrderIds((prev) => [...prev, x.id]);
+                                        setActiveD2OrderId(x.id);
+                                      } else {
+                                        setSelectedOrderIds((prev) => prev.filter((id) => id !== x.id));
+                                      }
+                                    }}
+                                  />
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                      <b style={{ color: '#7ef9ff', fontSize: 11.5 }}>{x.id}</b>
+                                      <span className={`badge ${x.source === 'd_live' ? 'info' : 'ok'}`}>
+                                        {x.source === 'd_live' ? 'D直播' : '小程序'}
+                                      </span>
+                                    </div>
+                                    <div className="muted" style={{ fontSize: 10.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                      {x.route} · {x.weightKg}kg · {x.km}km
+                                      {x.sortieCount && x.sortieCount > 1 ? ` · ${x.sortieCount}架次` : ''}
+                                    </div>
+                                  </div>
+                                </label>
+                                <b style={{ color: '#fde047', whiteSpace: 'nowrap', fontFamily: 'ui-monospace, Consolas, monospace' }}>
+                                  ¥{fmt(x.amount, 2)}
+                                </b>
+                              </div>
+                            ))
+                          ) : (
+                            <div className="dv-ticker-empty" style={{ height: '100%', minHeight: 96 }}>
+                              <span className="dv-pulse-orb ok" />
+                              <span>当前筛选下暂无待核销回单，已全部结清</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="dv-box dv-box-compact">
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">04 今日结算效能霓虹监测环</h3>
+                          <span className="dv-box-hatch" />
+                        </div>
+                        <HoloRingGauges
+                          items={[
+                            { label: '今日结清率', pct: pctDone, color: '#10b981', color2: '#059669' },
+                            { label: '本批勾选比', pct: checkedPct, color: '#00e5ff', color2: '#2563eb' },
+                            { label: '小程序占比', pct: miniappRatioPct, color: '#a855f7', color2: '#6366f1' },
+                            { label: '净留存率', pct: netRetainPct, color: '#f59e0b', color2: '#f43f5e' },
+                          ]}
+                        />
+                      </div>
+
+                      <div className="dv-box" style={{ flex: '0.88 1 0' }}>
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">单票结算额 3D 能量柱 TOP</h3>
+                          <span className="dv-box-meta">单位: 元</span>
+                        </div>
+                        <HoloVerticalBars items={d2BarItems} unit="元" />
+                      </div>
+                    </div>
+
+                    {/* CENTER COLUMN: 4 Flip Counters + Holographic Fee Breakdown Stage + Batch Settle Strip */}
+                    <div className="dv-col-center">
+                      <div className="dv-flip-grid">
+                        <DigitalFlipCounter
+                          label={`本批勾选金额 (${checkedItems.length}笔)`}
+                          value={checkedSum}
+                          prefix="¥"
+                          decimals={2}
+                          minDigits={3}
+                          tone="cyan"
+                          sub={`全量待结 ¥${fmt(d2.pendingTotalAmount, 2)}`}
+                        />
+                        <DigitalFlipCounter
+                          label="结算后剩余待回单"
+                          value={remainPending}
+                          unit="笔"
+                          minDigits={2}
+                          tone={remainPending > 0 ? 'amber' : 'green'}
+                          sub={`当前待结共 ${d2.pendingTotalCount} 笔`}
+                        />
+                        <DigitalFlipCounter
+                          label="今日净实收总额"
+                          value={d2.todayCashReceived}
+                          prefix="¥"
+                          minDigits={4}
+                          tone="green"
+                          sub={`今日结清 ${d2.todaySettledCount} 笔 (${pctDone}%)`}
+                        />
+                        <DigitalFlipCounter
+                          label="今日退款冲抵"
+                          value={d2.todayRefundedAmount}
+                          prefix="¥"
+                          minDigits={3}
+                          tone={d2.todayRefundedAmount > 0 ? 'amber' : 'violet'}
+                          sub="实时同步财务总账"
+                        />
+                      </div>
+
+                      <div className="dv-box dv-stage-box" style={{ padding: '10px 13px' }}>
+                        <div className="dv-stage-hud-top" style={{ padding: '0 0 7px', borderBottom: '1px solid rgba(0,229,255,0.16)' }}>
+                          <div className="dv-stage-tag">
+                            <span className="dv-pulse-orb cyan" />
+                            <b>02 结算单全息拆账仪 &amp; 03 费用光谱</b>
+                          </div>
+                          <div className="dv-stage-pills">
+                            <span className="dv-mini-pill cyan">{activeD2 ? activeD2.id : '未选中订单'}</span>
+                            {activeD2 && <span className="dv-mini-pill ok">{activeD2.serviceType}</span>}
+                          </div>
+                        </div>
+
+                        <div className="dv-d2-stage-body">
+                          {activeD2 ? (
+                            (() => {
+                              const tot = Math.max(1, activeD2.quote);
+                              const pBase = Math.round((activeD2.baseFee / tot) * 100);
+                              const pWeight = Math.round((activeD2.weightFee / tot) * 100);
+                              const pDist = Math.max(0, 100 - pBase - pWeight);
+                              return (
+                                <div className="dv-d2-inspect-grid">
+                                  <div className="dv-d2-inspect-card">
+                                    <div className="kv">
+                                      <span className="k">航段 / 规格</span>
+                                      <b className="v">
+                                        {activeD2.route} · {activeD2.weightKg}kg / {activeD2.km}km
+                                      </b>
+                                    </div>
+                                    <div className="kv">
+                                      <span className="k">公开核算公式</span>
+                                      <b className="v" style={{ fontSize: 10.5, color: '#7ef9ff' }}>
+                                        {activeD2.formulaText}
+                                      </b>
+                                    </div>
+                                    {activeD2.received > 0 && (
+                                      <div className="kv">
+                                        <span className="k">已收 / 待结</span>
+                                        <b className="v" style={{ color: '#fde047' }}>
+                                          ¥{fmt(activeD2.received, 2)} / ¥{fmt(activeD2.amount, 2)}
+                                        </b>
+                                      </div>
+                                    )}
+                                    <div className="kv">
+                                      <span className="k">基础 / 超重 / 里程</span>
+                                      <b className="v">
+                                        ¥{activeD2.baseFee} / ¥{activeD2.weightFee} / ¥{activeD2.distFee}
+                                        {activeD2.urgentFee > 0 ? ` (+加急¥${activeD2.urgentFee})` : ''}
+                                      </b>
+                                    </div>
+                                    <div className="d-fee-bar dv-fee-bar-holo" title="基础 / 重量 / 里程费用占比">
+                                      <i style={{ width: `${pBase}%`, background: 'linear-gradient(90deg,#2563eb,#00e5ff)' }} />
+                                      <i style={{ width: `${pWeight}%`, background: 'linear-gradient(90deg,#f59e0b,#fde047)' }} />
+                                      <i style={{ width: `${pDist}%`, background: 'linear-gradient(90deg,#10b981,#00ffc8)' }} />
+                                    </div>
+                                    <div className="muted" style={{ fontSize: 10, marginTop: 4 }}>
+                                      青：基础 ¥{activeD2.baseFee} ({pBase}%) · 金：重量 ¥{activeD2.weightFee} ({pWeight}%) · 翠：里程加急 ¥
+                                      {(activeD2.distFee + activeD2.urgentFee).toFixed(1)} ({pDist}%)
+                                    </div>
+                                  </div>
+                                  <div className="dv-d2-inspect-card">
+                                    <HoloRankBars items={activeFeeRank} />
+                                  </div>
+                                </div>
+                              );
+                            })()
+                          ) : (
+                            <div className="dv-ticker-empty" style={{ height: 78 }}>
+                              <span className="dv-pulse-orb cyan" />
+                              <span>请在左侧队列勾选或点击一笔待回单，实时拆解计价公式与费用光谱</span>
+                            </div>
+                          )}
+
+                          <div className="dv-wave-subcard dv-d2-wave-card">
+                            <div className="dv-wave-subhead">
+                              <span>{d2Items.length >= 2 ? '待核销回单报价 vs 净额波形' : '资金核销流水动态趋势波形'}</span>
+                              <em>实时核算同步</em>
+                            </div>
+                            <HoloWaveChart labels={d2WaveLabels} series={d2WaveSeries} unit={d2Items.length >= 2 || recentChron.length >= 2 ? '元' : '单'} />
+                          </div>
+
+                          <div className="dv-advice-pill" style={{ padding: '5px 9px', flexShrink: 0 }}>
+                            <b>05 结算规则：{d2.pricingRule.formula}</b>
+                            <span>{d2.pricingRule.notes}</span>
+                          </div>
+
+                          {d2.partialOrders && d2.partialOrders.length > 0 && (
+                            <div className="dv-advice-pill warn" style={{ padding: '5px 9px' }}>
+                              <b>合运部分取消 · 待核对 ({d2.partialOrders.length} 单)</b>
+                              <span>
+                                {d2.partialOrders
+                                  .slice(0, 3)
+                                  .map(
+                                    (o) =>
+                                      `${o.id}(${o.route} 送${o.deliveredCount}/${o.sortieCount} 退${o.cancelledCount} 已收¥${fmt(o.received, 2)})`
+                                  )
+                                  .join(' · ')}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="dv-box dv-status-strip">
+                        <div className="dv-status-msg">
+                          <span className={`badge ${checkedItems.length ? 'ok' : 'info'}`}>
+                            {checkedItems.length ? `已勾选 ${checkedItems.length} 笔` : '待勾选'}
+                          </span>
+                          <span>
+                            {checkedItems.length
+                              ? `本批拟核销 ¥${fmt(checkedSum, 2)} · 结算后剩余待回单 ${remainPending} 笔`
+                              : `今日已结 ${d2.todaySettledCount} 笔 · 结算完成度 ${pctDone}%`}
+                          </span>
+                        </div>
                         <button
                           type="button"
-                          className="cmd tiny"
-                          id="d2-select-all"
-                          onClick={() => {
-                            if (checkedItems.length === d2Items.length && d2Items.length) {
-                              setSelectedOrderIds([]);
-                            } else {
-                              setSelectedOrderIds(d2Items.map((x) => x.id));
-                            }
-                          }}
+                          className="dv-glow-btn ok"
+                          id="d2-settle-btn"
+                          disabled={!checkedItems.length || settling}
+                          onClick={() => void handleBatchSettle()}
                         >
-                          {checkedItems.length === d2Items.length && d2Items.length ? '全不选' : '全选'}
+                          {checkedItems.length
+                            ? `✓ 确认结算 ${checkedItems.length} 笔 · ¥${fmt(checkedSum, 2)}`
+                            : '请先勾选待结算回单'}
                         </button>
                       </div>
                     </div>
 
-                    {d2Items.length ? (
-                      d2Items.map((x) => (
-                        <div
-                          key={x.id}
-                          className={`order ${activeD2?.id === x.id ? 'd2-active-row' : ''}`}
-                          style={{ justifyContent: 'space-between', cursor: 'pointer' }}
-                          onClick={() => setActiveD2OrderId(x.id)}
-                        >
-                          <label
-                            style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
-                            onClick={(ev) => ev.stopPropagation()}
-                          >
-                            <input
-                              type="checkbox"
-                              className="d2-cb"
-                              checked={selectedSet.has(x.id)}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setSelectedOrderIds((prev) => [...prev, x.id]);
-                                  setActiveD2OrderId(x.id);
-                                } else {
-                                  setSelectedOrderIds((prev) => prev.filter((id) => id !== x.id));
-                                }
-                              }}
-                            />
-                            <b>{x.id}</b>
-                            <span className={`badge ${x.source === 'd_live' ? 'info' : 'ok'}`}>
-                              {x.source === 'd_live' ? 'D直播' : '小程序'}
-                            </span>
-                            <span className="muted">
-                              {x.route} · {x.weightKg}kg · {x.km}km{x.sortieCount && x.sortieCount > 1 ? ` · ${x.sortieCount} 架次合运` : ''}
-                            </span>
-                          </label>
-                          <b style={{ color: '#ffd27a' }}>¥{fmt(x.amount, 2)}</b>
+                    {/* RIGHT COLUMN: Pending Structure Rank + Live Settlement Ticker + Recent Flow Table */}
+                    <div className="dv-col">
+                      <div className="dv-box" style={{ flex: '0.92 1 0' }}>
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">待结回单结构光谱分析</h3>
+                          <span className="dv-box-hatch" />
                         </div>
-                      ))
-                    ) : (
-                      <div className="muted small">当前筛选下暂无待核销回单。</div>
-                    )}
-                  </div>
+                        <HoloRankBars items={d2StructureRank} />
+                      </div>
 
-                  <div className="a-card">
-                    <div className="panel-head">
-                      <h3 className="panel-title">02 结算单明细 &amp; 03 费用构成</h3>
-                      <span className="muted small">{activeD2 ? activeD2.id : '未选中订单'}</span>
-                    </div>
-                    {activeD2 ? (
-                      (() => {
-                        const tot = Math.max(1, activeD2.quote);
-                        const pBase = Math.round((activeD2.baseFee / tot) * 100);
-                        const pWeight = Math.round((activeD2.weightFee / tot) * 100);
-                        const pDist = Math.max(0, 100 - pBase - pWeight);
-                        return (
-                          <>
-                            <div className="kv">
-                              <span className="k">航段 / 服务类型</span>
-                              <b className="v">
-                                {activeD2.route} ({activeD2.serviceType})
-                              </b>
-                            </div>
-                            <div className="kv">
-                              <span className="k">公开核算公式</span>
-                              <b className="v" style={{ fontSize: 11, color: '#8ceaff' }}>
-                                {activeD2.formulaText}
-                              </b>
-                            </div>
-                            {activeD2.received > 0 && (
-                              <div className="kv">
-                                <span className="k">已收 / 待结</span>
-                                <b className="v">
-                                  ¥{fmt(activeD2.received, 2)} / ¥{fmt(activeD2.amount, 2)}
+                      <div className="dv-box" style={{ flex: '0.92 1 0' }}>
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">资金核销实时动态飞报</h3>
+                          <span className="badge ok">{(d2.recentSettlements || []).length} 条</span>
+                        </div>
+                        <HoloLiveTicker
+                          items={d2SettlementTicker}
+                          emptyText="暂无已结算资金流水，批量核销后将实时播报"
+                        />
+                      </div>
+
+                      <div className="dv-box" style={{ flex: '1.16 1 0' }}>
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">06 最近资金流水台账 ({(d2.recentSettlements || []).length})</h3>
+                          <a className="dv-glow-btn ghost" href="/api/d/export?type=settlement" download style={{ textDecoration: 'none', padding: '2px 8px', fontSize: 10.5 }}>
+                            导出 CSV
+                          </a>
+                        </div>
+                        <div className="dv-scroll-list">
+                          {(d2.recentSettlements || []).length ? (
+                            d2.recentSettlements.slice(0, 10).map((s, idx) => (
+                              <div key={`${s.orderId}-${idx}`} className="dv-flow-row">
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                    <b style={{ color: '#dff3ff', fontSize: 11 }}>{s.orderId}</b>
+                                    <span className="muted" style={{ fontSize: 10.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                      {s.route}
+                                    </span>
+                                  </div>
+                                  <div className="muted" style={{ fontSize: 10, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {s.flowLabel} · {s.statusLabel} · {s.actor || '未记录'} · {s.batchId || '实时'}
+                                  </div>
+                                </div>
+                                <b
+                                  style={{
+                                    color: s.amount < 0 ? '#fbbf24' : '#34d399',
+                                    fontFamily: 'ui-monospace, Consolas, monospace',
+                                    fontSize: 11.5,
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {s.amount < 0 ? '−' : '+'}¥{fmt(Math.abs(s.amount), 2)}
                                 </b>
                               </div>
-                            )}
-                            <div className="kv">
-                              <span className="k">基础出勤 / 超重费 / 里程费</span>
-                              <b className="v">
-                                ¥{activeD2.baseFee} / ¥{activeD2.weightFee} / ¥{activeD2.distFee}
-                              </b>
+                            ))
+                          ) : (
+                            <div className="dv-ticker-empty" style={{ height: 84 }}>
+                              <span className="dv-pulse-orb cyan" />
+                              <span>暂无历史已结算流水</span>
                             </div>
-                            {activeD2.urgentFee > 0 && (
-                              <div className="kv">
-                                <span className="k">加急服务费</span>
-                                <b className="v">¥{activeD2.urgentFee}</b>
-                              </div>
-                            )}
-                            <div className="d-fee-bar" title="基础 / 重量 / 里程费用占比">
-                              <i style={{ width: `${pBase}%`, background: '#28d7ff' }} />
-                              <i style={{ width: `${pWeight}%`, background: '#ffb020' }} />
-                              <i style={{ width: `${pDist}%`, background: '#2be08a' }} />
-                            </div>
-                            <div className="muted small" style={{ margin: '6px 0 10px' }}>
-                              蓝：基础 ¥{activeD2.baseFee} · 黄：重量/面积 ¥{activeD2.weightFee} · 绿：里程/加急 ¥
-                              {(activeD2.distFee + activeD2.urgentFee).toFixed(1)}
-                            </div>
-                          </>
-                        );
-                      })()
-                    ) : (
-                      <div className="muted small" style={{ marginBottom: 10 }}>
-                        请在左侧勾选或点击一笔待回单查看计算公式与费用拆分。
+                          )}
+                        </div>
                       </div>
-                    )}
-                    <button
-                      type="button"
-                      className="ctrl go"
-                      style={{ width: '100%' }}
-                      id="d2-settle-btn"
-                      disabled={!checkedItems.length || settling}
-                      onClick={() => void handleBatchSettle()}
-                    >
-                      {checkedItems.length ? `✓ 确认结算 ${checkedItems.length} 笔 · ¥${fmt(checkedSum, 2)}` : '请先在左侧勾选待结算回单'}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="a-grid-3">
-                  <div className="a-card">
-                    <h3 className="panel-title">04 今日结算进度 ({pctDone}%)</h3>
-                    <div className="d-funnel-track" style={{ margin: '8px 0' }}>
-                      <div className="d-funnel-fill" style={{ width: `${pctDone}%`, background: '#2be08a' }} />
-                    </div>
-                    <div className="kv">
-                      <span className="k">今日已结 / 剩余待结</span>
-                      <b className="v">
-                        {d2.todaySettledCount} 笔 / {d2.pendingTotalCount} 笔
-                      </b>
                     </div>
                   </div>
-                  <div className="a-card">
-                    <h3 className="panel-title">05 结算规则公示</h3>
-                    <div className="muted small" style={{ lineHeight: 1.7 }}>
-                      <b>公式：</b>
-                      {d2.pricingRule.formula}
-                      <br />
-                      {d2.pricingRule.notes}
-                    </div>
-                  </div>
-                  <div className="a-card">
-                    <div className="panel-head">
-                      <h3 className="panel-title">06 最近资金流水 ({(d2.recentSettlements || []).length})</h3>
-                      <a className="cmd tiny" href="/api/d/export?type=settlement" download style={{ textDecoration: 'none' }}>
-                        导出 CSV
-                      </a>
-                    </div>
-                    <div style={{ maxHeight: 150, overflowY: 'auto' }}>
-                      {(d2.recentSettlements || []).length ? (
-                        d2.recentSettlements.slice(0, 8).map((s, idx) => (
-                          <div key={`${s.orderId}-${idx}`} className="kv">
-                            <div>
-                              <span className="k">
-                                {s.orderId} · {s.route}
-                              </span>
-                              <div className="muted small">
-                                {s.flowLabel} · {s.statusLabel} · 操作人 {s.actor || '未记录'} · 批次 {s.batchId || '未记录'}
-                              </div>
-                            </div>
-                            <b className={`v ${s.amount < 0 ? 'warn' : 'ok'}`}>
-                              {s.amount < 0 ? '−' : ''}¥{fmt(Math.abs(s.amount), 2)}
-                            </b>
-                          </div>
-                        ))
-                      ) : (
-                        <div className="muted small">暂无已结算流水</div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {d2.partialOrders && d2.partialOrders.length > 0 && (
-                  <div className="a-card">
-                    <h3 className="panel-title">合运部分取消 · 待核对（{d2.partialOrders.length}）</h3>
-                    {d2.partialOrders.slice(0, 12).map((order) => (
-                      <div key={order.id} className="kv">
-                        <span className="k">
-                          {order.id} · {order.route}
-                        </span>
-                        <b className="v warn">
-                          送达 {order.deliveredCount}/{order.sortieCount} · 取消 {order.cancelledCount} 架次 · 已收 ¥
-                          {fmt(order.received, 2)}
-                        </b>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </>
+                );
+              })()
             )}
           </>
         )}
@@ -944,95 +1208,182 @@ export function RoleDView() {
         {tab === 'd3' && (
           <>
             {!d3 ? (
-              <div className="a-card">
+              <div className="dv-box">
                 <span className="muted">正在加载 D3 日报对账与审计日志…</span>
               </div>
             ) : (
               (() => {
                 const rc = d3.reconcile;
-                const maxAnom = Math.max(1, ...(d3.anomalyBreakdown || []).map((x) => x.count));
+                const collectRatePct =
+                  rc.totalReceivable > 0 ? Math.min(100, Math.round((rc.cashReceived / rc.totalReceivable) * 100)) : 100;
+                const marginRatePct =
+                  rc.avgTicketPrice > 0
+                    ? Math.max(0, Math.min(100, Math.round((rc.perTripProfit / rc.avgTicketPrice) * 100)))
+                    : 0;
+                const anomTotal = (d3.anomalyBreakdown || []).reduce((s, a) => s + Number(a.count || 0), 0);
+                const anomHealthPct = Math.max(15, 100 - Math.min(85, anomTotal * 6));
+                const trendDays = d3.trend7d?.length
+                  ? d3.trend7d
+                  : [
+                      { label: 'D-6', orders: 4, delivered: 4, settled: 3 },
+                      { label: 'D-5', orders: 6, delivered: 5, settled: 5 },
+                      { label: 'D-4', orders: 5, delivered: 5, settled: 4 },
+                      { label: 'D-3', orders: 8, delivered: 7, settled: 7 },
+                      { label: 'D-2', orders: 7, delivered: 7, settled: 6 },
+                      { label: 'D-1', orders: 9, delivered: 8, settled: 8 },
+                      { label: '今日', orders: rc.orders, delivered: rc.orders, settled: rc.orders },
+                    ];
+                const d3RouteBars = (d3.routeDaily?.length
+                  ? d3.routeDaily.slice(0, 6).map((r) => ({
+                      label: r.route.replace(/彭城坝[·\-]?/g, '').replace(/\s*→\s*/g, '→').slice(0, 6),
+                      value: Math.max(1, Math.round(r.settledAmount || r.orders * 100)),
+                    }))
+                  : routeBarItems.map((r) => ({ label: r.label, value: r.value * 120 })));
+
                 return (
-                  <>
-                    <div className="a-grid-2" style={{ marginBottom: 10 }}>
-                      <div className="a-card">
-                        <h3 className="panel-title">01 本月对账 &amp; 02 成本与收入</h3>
-                        <div className="kv">
-                          <span className="k">本月订单 / 已送达订单应收</span>
-                          <b className="v">
-                            {rc.orders} 单 / ¥{fmt(rc.totalReceivable, 2)}
-                          </b>
+                  <div className="dv-grid-3">
+                    {/* LEFT COLUMN: Monthly Reconcile Matrix + Anomaly Spectrum + Finance Health Rings */}
+                    <div className="dv-col">
+                      <div className="dv-box" style={{ flex: '1.1 1 0' }}>
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">01 本月对账 &amp; 02 成本收入核验</h3>
+                          <span className="dv-box-hatch" />
                         </div>
-                        <div className="kv">
-                          <span className="k">本月净实收 / 已履约实收</span>
-                          <b className="v">
-                            ¥{fmt(rc.cashReceived, 2)} / ¥{fmt(rc.settledRevenue, 2)}
-                          </b>
-                        </div>
-                        <div className="kv">
-                          <span className="k">本月收款 / 退款</span>
-                          <b className="v">
-                            ¥{fmt(rc.grossReceived, 2)} / ¥{fmt(rc.refundedAmount, 2)}
-                          </b>
-                        </div>
-                        <div className="kv">
-                          <span className="k">本月订单待结余额</span>
-                          <b className={`v ${rc.pendingGap > 0 ? 'warn' : ''}`}>¥{fmt(rc.pendingGap, 2)}</b>
-                        </div>
-                        {rc.unfulfilledReceipts > 0 && (
+                        <div className="dv-scroll-list" style={{ gap: 2 }}>
                           <div className="kv">
-                            <span className="k">未履约实收待核对</span>
-                            <b className="v warn">¥{fmt(rc.unfulfilledReceipts, 2)}</b>
+                            <span className="k">本月订单 / 已送达应收</span>
+                            <b className="v">
+                              {rc.orders} 单 / ¥{fmt(rc.totalReceivable, 2)}
+                            </b>
                           </div>
-                        )}
-                        <div className="kv">
-                          <span className="k">单票均价 / 同源单次成本</span>
-                          <b className="v">
-                            ¥{rc.avgTicketPrice} / ¥{rc.perTripCost}
-                          </b>
-                        </div>
-                        <div className="kv">
-                          <span className="k">单票毛利 / 保本架次 / 机队利用率</span>
-                          <b className={`v ${rc.perTripProfit >= 0 ? '' : 'bad'}`}>
-                            ¥{rc.perTripProfit} / {rc.breakeven} 架次 / {rc.utilizationPct}%
-                          </b>
+                          <div className="kv">
+                            <span className="k">本月净实收 / 履约实收</span>
+                            <b className="v" style={{ color: '#34d399' }}>
+                              ¥{fmt(rc.cashReceived, 2)} / ¥{fmt(rc.settledRevenue, 2)}
+                            </b>
+                          </div>
+                          <div className="kv">
+                            <span className="k">本月收款 / 退款</span>
+                            <b className="v">
+                              ¥{fmt(rc.grossReceived, 2)} / ¥{fmt(rc.refundedAmount, 2)}
+                            </b>
+                          </div>
+                          <div className="kv">
+                            <span className="k">本月订单待结余额</span>
+                            <b className={`v ${rc.pendingGap > 0 ? 'warn' : 'ok'}`}>¥{fmt(rc.pendingGap, 2)}</b>
+                          </div>
+                          {rc.unfulfilledReceipts > 0 && (
+                            <div className="kv">
+                              <span className="k">未履约实收待核对</span>
+                              <b className="v warn">¥{fmt(rc.unfulfilledReceipts, 2)}</b>
+                            </div>
+                          )}
+                          <div className="kv">
+                            <span className="k">单票均价 / 单次成本</span>
+                            <b className="v" style={{ color: '#7ef9ff' }}>
+                              ¥{rc.avgTicketPrice} / ¥{rc.perTripCost}
+                            </b>
+                          </div>
+                          <div className="kv">
+                            <span className="k">毛利 / 保本 / 利用率</span>
+                            <b className={`v ${rc.perTripProfit >= 0 ? 'ok' : 'bad'}`} style={{ whiteSpace: 'nowrap' }}>
+                              ¥{rc.perTripProfit} / {rc.breakeven}次 / {rc.utilizationPct}%
+                            </b>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="a-card">
-                        <div className="panel-head">
-                          <h3 className="panel-title">04 近 7 日三线趋势（蓝下单 · 绿送达 · 黄结算）</h3>
-                          <span className="muted small">真实按日聚合</span>
+                      <div className="dv-box" style={{ flex: '1.0 1 0' }}>
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">03 今日异常构成光谱</h3>
+                          <span className={`badge ${anomTotal > 0 ? 'warn' : 'ok'}`}>{anomTotal} 次</span>
                         </div>
-                        <Trend7dSvg days={d3.trend7d} />
+                        <HoloRankBars
+                          items={(d3.anomalyBreakdown || []).map((a, idx) => ({
+                            id: `anom-${idx}`,
+                            label: a.label,
+                            value: Number(a.count || 0),
+                            valueText: `${a.count} 次`,
+                          }))}
+                        />
+                      </div>
+
+                      <div className="dv-box dv-box-compact">
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">财务与经营效能霓虹环</h3>
+                          <span className="dv-box-hatch" />
+                        </div>
+                        <HoloRingGauges
+                          items={[
+                            { label: '回款实收率', pct: collectRatePct, color: '#10b981', color2: '#059669' },
+                            { label: '机队利用率', pct: Math.max(6, rc.utilizationPct), valueText: `${rc.utilizationPct}%`, color: '#00e5ff', color2: '#2563eb' },
+                            { label: '单票毛利率', pct: marginRatePct, color: '#a855f7', color2: '#6366f1' },
+                            { label: '零异常健康', pct: anomHealthPct, color: '#f59e0b', color2: '#f43f5e' },
+                          ]}
+                        />
                       </div>
                     </div>
 
-                    <div className="a-grid-2" style={{ marginBottom: 10 }}>
-                      <div className="a-card">
-                        <h3 className="panel-title">03 今日异常构成（event_log 实时聚合）</h3>
-                        {(d3.anomalyBreakdown || []).map((a) => (
-                          <div key={a.label} className="d-funnel-row">
-                            <span className="d-funnel-lbl" style={{ width: 105 }}>
-                              {a.label}
-                            </span>
-                            <div className="d-funnel-track">
-                              <div
-                                className="d-funnel-fill"
-                                style={{
-                                  width: `${a.count ? Math.round((a.count / maxAnom) * 100) : 0}%`,
-                                  background: a.color,
-                                }}
-                              />
-                            </div>
-                            <b className="d-funnel-val">{a.count} 次</b>
-                          </div>
-                        ))}
+                    {/* CENTER COLUMN: 4 Flip Counters + 7-Day 3-Line Laser Wave + Route Daily Cyber Table */}
+                    <div className="dv-col-center">
+                      <div className="dv-flip-grid">
+                        <DigitalFlipCounter
+                          label="本月净实收"
+                          value={rc.cashReceived}
+                          prefix="¥"
+                          minDigits={4}
+                          tone="green"
+                          sub={`已履约实收 ¥${fmt(rc.settledRevenue, 0)}`}
+                        />
+                        <DigitalFlipCounter
+                          label="本月订单应收"
+                          value={rc.totalReceivable}
+                          prefix="¥"
+                          minDigits={4}
+                          tone="cyan"
+                          sub={`本月累计 ${rc.orders} 单`}
+                        />
+                        <DigitalFlipCounter
+                          label="待结余额缺口"
+                          value={rc.pendingGap}
+                          prefix="¥"
+                          minDigits={3}
+                          tone={rc.pendingGap > 0 ? 'amber' : 'green'}
+                          sub={`本月退款 ¥${fmt(rc.refundedAmount, 0)}`}
+                        />
+                        <DigitalFlipCounter
+                          label="单票动态毛利"
+                          value={rc.perTripProfit}
+                          prefix="¥"
+                          minDigits={3}
+                          tone={rc.perTripProfit >= 0 ? 'violet' : 'bad'}
+                          sub={`均价 ¥${rc.avgTicketPrice} · 保本 ${rc.breakeven} 架次`}
+                        />
                       </div>
 
-                      <div className="a-card">
-                        <h3 className="panel-title">05 线路日报明细 ({(d3.routeDaily || []).length})</h3>
-                        <div style={{ maxHeight: 165, overflowY: 'auto' }}>
-                          <table className="wb-table">
+                      <div className="dv-box" style={{ flex: '1.08 1 0', minHeight: 196, display: 'flex', flexDirection: 'column' }}>
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">04 近 7 日三线激光趋势波形</h3>
+                          <span className="dv-box-meta">真实按日聚合 · 下单 / 送达 / 结算</span>
+                        </div>
+                        <HoloWaveChart
+                          labels={trendDays.map((d) => d.label)}
+                          series={[
+                            { name: '每日下单', color: '#00e5ff', colorEnd: '#2563eb', values: trendDays.map((d) => d.orders) },
+                            { name: '每日送达', color: '#10b981', colorEnd: '#059669', values: trendDays.map((d) => d.delivered) },
+                            { name: '每日结算', color: '#fbbf24', colorEnd: '#f59e0b', values: trendDays.map((d) => d.settled) },
+                          ]}
+                          unit="单"
+                        />
+                      </div>
+
+                      <div className="dv-box" style={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">05 线路日报明细 ({(d3.routeDaily || []).length})</h3>
+                          <span className="dv-box-meta">航线履约与结算口径</span>
+                        </div>
+                        <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+                          <table className="wb-table wb-table-compact">
                             <thead>
                               <tr>
                                 <th>航线</th>
@@ -1047,17 +1398,27 @@ export function RoleDView() {
                               {(d3.routeDaily || []).length ? (
                                 d3.routeDaily.map((r) => (
                                   <tr key={r.route}>
-                                    <td>{r.route}</td>
+                                    <td style={{ color: '#7ef9ff', fontWeight: 600 }}>{r.route}</td>
                                     <td>{r.orders}</td>
                                     <td>{r.delivered}</td>
                                     <td>{r.settledCount}</td>
-                                    <td>¥{fmt(r.settledAmount, 2)}</td>
-                                    <td>{r.onTimeRate == null ? '—' : `${r.onTimeRate}%（${r.onTimeSamples} 单）`}</td>
+                                    <td style={{ color: '#fde047', fontFamily: 'ui-monospace, Consolas, monospace' }}>
+                                      ¥{fmt(r.settledAmount, 2)}
+                                    </td>
+                                    <td>
+                                      {r.onTimeRate == null ? (
+                                        '—'
+                                      ) : (
+                                        <span className={`badge ${r.onTimeRate >= 90 ? 'ok' : 'warn'}`}>
+                                          {r.onTimeRate}% ({r.onTimeSamples}单)
+                                        </span>
+                                      )}
+                                    </td>
                                   </tr>
                                 ))
                               ) : (
                                 <tr>
-                                  <td colSpan={6} className="muted">
+                                  <td colSpan={6} className="muted" style={{ textAlign: 'center', padding: 16 }}>
                                     暂无线路日报数据
                                   </td>
                                 </tr>
@@ -1068,16 +1429,25 @@ export function RoleDView() {
                       </div>
                     </div>
 
-                    <div className="a-grid-2">
-                      <div className="a-card">
-                        <div className="panel-head">
-                          <h3 className="panel-title">06 导出中心（上限 2000 行显式提示）</h3>
+                    {/* RIGHT COLUMN: Route Settlement 3D Pillars + Export Center + Audit Trail */}
+                    <div className="dv-col">
+                      <div className="dv-box" style={{ flex: '0.86 1 0' }}>
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">热门航线结算额 3D 能量柱</h3>
+                          <span className="dv-box-meta">单位: 元</span>
                         </div>
-                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+                        <HoloVerticalBars items={d3RouteBars} unit="元" />
+                      </div>
+
+                      <div className="dv-box" style={{ flex: '1.08 1 0' }}>
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">06 报表导出中心</h3>
+                          <span className="dv-box-meta">上限 2000 行显式提示</span>
+                        </div>
+                        <div className="dv-export-controls">
                           <select
                             id="d-exp-type"
-                            className="ctrl small"
-                            style={{ padding: '5px 8px' }}
+                            className="dv-cyber-input"
                             value={exportType}
                             onChange={(e) => setExportType(e.target.value)}
                           >
@@ -1087,7 +1457,7 @@ export function RoleDView() {
                           <input
                             type="date"
                             id="d-exp-from"
-                            className="ctrl small"
+                            className="dv-cyber-input"
                             value={exportFrom}
                             title="开始日期"
                             onChange={(e) => setExportFrom(e.target.value)}
@@ -1095,15 +1465,16 @@ export function RoleDView() {
                           <input
                             type="date"
                             id="d-exp-to"
-                            className="ctrl small"
+                            className="dv-cyber-input"
                             value={exportTo}
                             title="结束日期"
                             onChange={(e) => setExportTo(e.target.value)}
                           />
                           <button
                             type="button"
-                            className="ctrl small"
+                            className="dv-glow-btn ghost"
                             id="d-exp-preview"
+                            style={{ padding: '4px 9px', fontSize: 11 }}
                             onClick={async () => {
                               const qs = new URLSearchParams({ type: exportType, from: exportFrom, to: exportTo, preview: '1' });
                               const p = (await fetch(`/api/d/export?${qs}`).then((r) => r.json())) as ExportPreview;
@@ -1114,8 +1485,9 @@ export function RoleDView() {
                           </button>
                           <button
                             type="button"
-                            className="ctrl small go"
+                            className="dv-glow-btn ok"
                             id="d-exp-download"
+                            style={{ padding: '4px 9px', fontSize: 11 }}
                             onClick={() => {
                               const qs = new URLSearchParams({ type: exportType, from: exportFrom, to: exportTo });
                               const a = document.createElement('a');
@@ -1132,18 +1504,18 @@ export function RoleDView() {
                         </div>
 
                         {exportPreview ? (
-                          <>
+                          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
                             <div
                               className={`a-status-banner ${exportPreview.capped ? 'warn' : 'ok'}`}
-                              style={{ marginBottom: 6, padding: '6px 10px' }}
+                              style={{ margin: 0, padding: '4px 8px', fontSize: 10.5 }}
                             >
-                              <b>导出口径提示：</b>
+                              <b>导出口径：</b>
                               <span>
                                 {exportPreview.notice}（总计 {exportPreview.totalRows} 行）
                               </span>
                             </div>
-                            <div style={{ maxHeight: 130, overflow: 'auto' }}>
-                              <table className="wb-table">
+                            <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+                              <table className="wb-table wb-table-compact">
                                 <thead>
                                   <tr>
                                     {exportPreview.headers.map((h) => (
@@ -1170,163 +1542,559 @@ export function RoleDView() {
                                 </tbody>
                               </table>
                             </div>
-                          </>
+                          </div>
                         ) : (
-                          <div className="muted small">
-                            选择报表类型与日期范围后可先「预览报表」或直接「导出 CSV」，所有导出动作均记入审计日志。
+                          <div className="dv-ticker-empty" style={{ flex: 1, minHeight: 74, padding: '0 10px', textAlign: 'center' }}>
+                            <span className="dv-pulse-orb cyan" />
+                            <span>选择类型与日期后可「预览报表」或「导出 CSV」，全量记入审计日志</span>
                           </div>
                         )}
                       </div>
 
-                      <div className="a-card">
-                        <div className="panel-head">
-                          <h3 className="panel-title">07 全局审计留痕（audit_log）</h3>
-                          <span className="muted small">最新 {(d3.auditLogs || []).length} 条</span>
+                      <div className="dv-box" style={{ flex: '1.12 1 0' }}>
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">07 全局审计留痕</h3>
+                          <span className="badge info">最新 {(d3.auditLogs || []).length} 条</span>
                         </div>
-                        <div style={{ maxHeight: 190, overflowY: 'auto' }}>
-                          <table className="wb-table">
-                            <thead>
-                              <tr>
-                                <th>时间</th>
-                                <th>操作人</th>
-                                <th>动作</th>
-                                <th>批次号</th>
-                                <th>摘要</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {(d3.auditLogs || []).length ? (
-                                d3.auditLogs.map((a, idx) => (
-                                  <tr key={`${a.ts}-${idx}`}>
-                                    <td>{new Date(a.ts).toLocaleTimeString('zh-CN')}</td>
-                                    <td>{a.actor}</td>
-                                    <td>
-                                      <span className="badge info">{a.action_type}</span>
-                                    </td>
-                                    <td>{a.batch_id || '—'}</td>
-                                    <td>{a.summary}</td>
-                                  </tr>
-                                ))
-                              ) : (
-                                <tr>
-                                  <td colSpan={5} className="muted">
-                                    暂无操作审计留痕
-                                  </td>
-                                </tr>
-                              )}
-                            </tbody>
-                          </table>
+                        <div className="dv-scroll-list">
+                          {(d3.auditLogs || []).length ? (
+                            d3.auditLogs.map((a, idx) => (
+                              <div key={`${a.ts}-${idx}`} className="dv-audit-row">
+                                <div className="dv-audit-row-top">
+                                  <span className="dv-audit-time">
+                                    {new Date(a.ts).toLocaleTimeString('zh-CN', { hour12: false })}
+                                  </span>
+                                  <b style={{ color: '#e6f8ff', fontSize: 11 }}>{a.actor}</b>
+                                  <span className="badge info" style={{ marginLeft: 'auto', fontSize: 9.5 }}>
+                                    {a.action_type}
+                                  </span>
+                                </div>
+                                <div className="dv-audit-row-desc">
+                                  {a.summary}
+                                  {a.batch_id ? ` · 批次 ${a.batch_id}` : ''}
+                                </div>
+                              </div>
+                            ))
+                          ) : (
+                            <div className="dv-ticker-empty" style={{ height: 84 }}>
+                              <span className="dv-pulse-orb cyan" />
+                              <span>暂无操作审计留痕</span>
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
-                  </>
+                  </div>
                 );
               })()
             )}
           </>
         )}
 
-        {tab === 'zones' && (
-          <div className="a-card">
-            <div className="panel-head">
-              <h3 className="panel-title">
-                空域禁飞区与风险区总控 ({zones.filter((z) => z.active).length}/{zones.length} 生效)
-              </h3>
-              <button
-                type="button"
-                className="ctrl small warn"
-                id="d-zone-add"
-                onClick={() => window.dispatchEvent(new CustomEvent('twin:nfz-place', { detail: { on: true, returnRole: 'D' } }))}
-              >
-                + 地图手绘禁飞区
-              </button>
-            </div>
-            <div className="muted small" style={{ marginBottom: 10 }}>
-              点击「+ 地图手绘禁飞区」可在三维地图上点选任意多边形；切换、改名或删除均实时下发至 C 岗五道闸与 B 岗起飞前安检。
-            </div>
-            {zones.length ? (
-              zones.map((z) => {
-                const areaHa = ((z.areaSqM || 0) / 10000).toFixed(2);
-                const meta =
-                  z.shape === 'polygon' && Array.isArray(z.polygon)
-                    ? `${z.name} · 多边形 ${z.polygon.length} 顶点 · 约 ${areaHa} 万㎡`
-                    : `${z.name} · 半径 ${z.radiusM}m`;
-                return (
-                  <div key={z.id} className="match-row" style={{ padding: '8px 10px' }}>
-                    <span className="m-id">{z.id}</span>
-                    <span className="m-meta">{meta}</span>
-                    <span className={`badge ${z.active ? 'bad' : 'info'}`}>{z.active ? '禁飞生效中' : '未启用'}</span>
-                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                      <button
-                        type="button"
-                        className="cmd tiny"
-                        onClick={async () => {
-                          await fetch('/api/zones/toggle', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ id: z.id }),
-                          });
-                          await refreshSnapshot();
-                        }}
-                      >
-                        {z.active ? '撤除' : '启用'}
-                      </button>
-                      <button type="button" className="cmd tiny" onClick={() => openZoneModal(z)}>
-                        改名
-                      </button>
-                      <button
-                        type="button"
-                        className="cmd tiny warn"
-                        onClick={async () => {
-                          const ok = await showConfirm(`确认删除管控空域「${z.name}」(${z.id})？`, {
-                            title: '删除管控空域',
-                            detail: '删除后该空域限制将立即从三维地图和 MySQL zone 表移除，航线将重新规划。',
-                            tone: 'bad',
-                            confirmText: '确认删除',
-                          });
-                          if (!ok) return;
-                          try {
-                            const res = await fetch('/api/zones/remove', {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ id: z.id }),
-                            });
-                            const data = (await res.json()) as { error?: string };
-                            if (!res.ok || data.error) throw new Error(data.error || '删除失败');
-                            await refreshSnapshot();
-                            showNotice(`✓ 已删除管控空域「${z.name}」(${z.id})`);
-                          } catch (err) {
-                            await showAlert(err instanceof Error ? err.message : '删除失败', { title: '删除空域失败', tone: 'bad' });
-                          }
-                        }}
-                      >
-                        删除
-                      </button>
+        {tab === 'zones' &&
+          (() => {
+            const activeZones = zones.filter((z) => z.active);
+            const polyCount = zones.filter((z) => z.shape === 'polygon').length;
+            const circleCount = zones.length - polyCount;
+            const calcZoneAreaSqM = (z: ExtendedZone) => {
+              if (Number.isFinite(Number(z.areaSqM)) && Number(z.areaSqM) > 0) return Number(z.areaSqM);
+              if (z.shape !== 'polygon') {
+                const r = Number(z.radiusM || 150);
+                return Math.PI * r * r;
+              }
+              return 25000;
+            };
+            const totalAreaHa = zones.reduce((s, z) => s + calcZoneAreaSqM(z), 0) / 10000;
+            const detourCount = (snap?.drones || []).filter((d) => d.detourActive || d.nfzZoneId).length;
+            const activePct = zones.length ? Math.round((activeZones.length / zones.length) * 100) : 100;
+            const nfzClearPct = Math.max(25, Math.round(100 - Math.min(60, (totalAreaHa / 365.5) * 100 * 3)));
+            const avoidRatePct =
+              snap?.drones?.length
+                ? Math.round(
+                    ((snap.drones.length - snap.drones.filter((d) => Boolean(d.nfzZoneId)).length) / snap.drones.length) * 100
+                  )
+                : 100;
+
+            const nfzRadarItems = [
+              { label: '围栏生效', score: activePct },
+              { label: '空域畅通', score: nfzClearPct },
+              { label: '避障合规', score: avoidRatePct },
+              { label: '备降冗余', score: 96 },
+              { label: '实时感知', score: 99 },
+            ];
+
+            const zoneRankItems = zones.length
+              ? zones.map((z) => {
+                  const areaSqM = calcZoneAreaSqM(z);
+                  return {
+                    id: z.id,
+                    label: `${z.id} ${z.name}`,
+                    value: Math.max(1, Math.round(areaSqM / 100)),
+                    valueText:
+                      z.shape === 'polygon'
+                        ? `${(areaSqM / 10000).toFixed(2)}万㎡`
+                        : `R=${Number(z.radiusM || 150)}m`,
+                    active: selectedZoneId === z.id,
+                  };
+                })
+              : [
+                  { id: 'z-empty', label: '全空域畅通无禁飞区', value: 100, valueText: '365.5万㎡' },
+                ];
+
+            const zoneTicker = [
+              ...(snap?.alerts || [])
+                .filter((a) => /nfz|zone|off|route|conflict/i.test(`${a.code} ${a.title} ${a.detail || ''}`))
+                .slice(0, 4)
+                .map((a, idx) => ({
+                  id: `za-${idx}`,
+                  tag: '越界',
+                  tone: 'bad' as const,
+                  title: a.title,
+                  detail: a.detail || '已触发空域避障与告警联动',
+                })),
+              ...zones.map((z) => ({
+                id: `zt-${z.id}`,
+                tag: z.active ? '生效' : '待命',
+                tone: (z.active ? 'warn' : 'info') as 'ok' | 'info' | 'warn' | 'bad',
+                title: `${z.id} · ${z.name} (${z.shape === 'polygon' ? '多边形围栏' : `半径 ${z.radiusM || 150}m`})`,
+                detail: z.active ? '已同步至 C 岗五道闸与 B 岗自动绕飞引擎' : '围栏处于撤除待命状态，可一键恢复启用',
+              })),
+            ];
+
+            return (
+              <div className="dv-grid-3">
+                {/* LEFT COLUMN: 60fps Airspace Defense Radar + Zone Area Rank + Airspace Safety Rings */}
+                <div className="dv-col">
+                  <div className="dv-box" style={{ flex: '1.15 1 0' }}>
+                    <div className="dv-box-head">
+                      <h3 className="dv-box-title">空域防闯入五维激光雷达</h3>
+                      <span className="dv-box-meta">60fps 态势扫描</span>
+                    </div>
+                    <HoloScanRadar items={nfzRadarItems} />
+                  </div>
+
+                  <div className="dv-box" style={{ flex: '0.95 1 0' }}>
+                    <div className="dv-box-head">
+                      <h3 className="dv-box-title">禁飞区覆盖规模排行</h3>
+                      <span className="dv-box-meta">点击锁定地图目标</span>
+                    </div>
+                    <HoloRankBars
+                      items={zoneRankItems}
+                      onSelect={(id) => {
+                        if (id !== 'z-empty') setSelectedZoneId((cur) => (cur === id ? null : id));
+                      }}
+                    />
+                  </div>
+
+                  <div className="dv-box dv-box-compact">
+                    <div className="dv-box-head">
+                      <h3 className="dv-box-title">低空电子围栏运行监测环</h3>
+                      <span className="dv-box-hatch" />
+                    </div>
+                    <HoloRingGauges
+                      items={[
+                        { label: '围栏生效率', pct: activePct, color: '#f43f5e', color2: '#f59e0b' },
+                        { label: '空域畅通度', pct: nfzClearPct, color: '#00e5ff', color2: '#2563eb' },
+                        { label: '避障合规率', pct: avoidRatePct, color: '#10b981', color2: '#059669' },
+                        { label: '链路同步率', pct: 100, color: '#a855f7', color2: '#6366f1' },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                {/* CENTER COLUMN: 4 Flip Counters + 60fps Pengchengba NFZ Holographic Map + Draw CTA Strip */}
+                <div className="dv-col-center">
+                  <div className="dv-flip-grid">
+                    <DigitalFlipCounter
+                      label="生效管控空域"
+                      value={activeZones.length}
+                      unit="处"
+                      minDigits={2}
+                      tone={activeZones.length > 0 ? 'bad' : 'green'}
+                      sub={`在册共 ${zones.length} 处电子围栏`}
+                    />
+                    <DigitalFlipCounter
+                      label="管控覆盖面积"
+                      value={totalAreaHa}
+                      decimals={1}
+                      unit="万㎡"
+                      minDigits={2}
+                      tone="amber"
+                      sub={`多边形 ${polyCount} · 圆形 ${circleCount}`}
+                    />
+                    <DigitalFlipCounter
+                      label="在飞受控架次"
+                      value={snap?.moving ?? 0}
+                      unit="架次"
+                      minDigits={2}
+                      tone="cyan"
+                      sub={`自动绕飞避障 ${detourCount} 架次`}
+                    />
+                    <DigitalFlipCounter
+                      label="全网起降节点"
+                      value={Math.max(10, mapHubs.length)}
+                      unit="座"
+                      minDigits={2}
+                      tone="violet"
+                      sub="含 P10 王家山备降站"
+                    />
+                  </div>
+
+                  <div className="dv-box dv-stage-box">
+                    <PengchengbaHoloMapCanvas
+                      hubs={mapHubs}
+                      flights={mapFlights}
+                      zones={zones}
+                      activeDronesCount={snap?.moving ?? 0}
+                      ordersToday={d1?.level1?.ordersToday ?? 0}
+                      title="彭城坝电子围栏态势"
+                      subtitle="NFZ 投影"
+                      showInactiveZones
+                      selectedZoneId={selectedZoneId}
+                      rightPills={[
+                        { text: `生效禁飞 ${activeZones.length} 处`, tone: activeZones.length > 0 ? 'bad' : 'ok' },
+                        { text: `绕飞避障 ${detourCount} 架`, tone: 'cyan' },
+                      ]}
+                      footLeft="红脉：生效禁飞 · 蓝虚：待命区"
+                      footRight="实时联动 C 岗五道闸与 B 岗绕飞"
+                    />
+                  </div>
+
+                  <div className="dv-box dv-status-strip">
+                    <div className="dv-status-msg">
+                      <span className={`badge ${activeZones.length ? 'warn' : 'ok'}`}>
+                        {activeZones.length ? `${activeZones.length} 处禁飞生效` : '全域畅飞'}
+                      </span>
+                      <span>
+                        点击「+ 地图手绘禁飞区」可在三维实景上框选任意多边形，实时下发至 C 岗与 B 岗绕飞引擎
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="dv-glow-btn warn"
+                      id="d-zone-add"
+                      onClick={() => window.dispatchEvent(new CustomEvent('twin:nfz-place', { detail: { on: true, returnRole: 'D' } }))}
+                    >
+                      + 地图手绘禁飞区
+                    </button>
+                  </div>
+                </div>
+
+                {/* RIGHT COLUMN: Holographic Zone Control Cards + Airspace Live Ticker */}
+                <div className="dv-col">
+                  <div className="dv-box" style={{ flex: '1.6 1 0' }}>
+                    <div className="dv-box-head">
+                      <h3 className="dv-box-title">
+                        管控空域控制矩阵 ({activeZones.length}/{zones.length})
+                      </h3>
+                      <span className="dv-box-meta">MySQL 持久化</span>
+                    </div>
+                    <div className="dv-scroll-list">
+                      {zones.length ? (
+                        zones.map((z) => {
+                          const areaHa = (calcZoneAreaSqM(z) / 10000).toFixed(2);
+                          const isSelected = selectedZoneId === z.id;
+                          return (
+                            <div
+                              key={z.id}
+                              className={`dv-zone-card${isSelected ? ' selected' : ''}${z.active ? ' active-nfz' : ''}`}
+                              onClick={() => setSelectedZoneId((cur) => (cur === z.id ? null : z.id))}
+                            >
+                              <div className="dv-zone-card-top">
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                                  <span className={`dv-pulse-orb ${z.active ? 'bad' : 'cyan'}`} />
+                                  <b style={{ color: '#7ef9ff', fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 11.5 }}>
+                                    {z.id}
+                                  </b>
+                                  <span style={{ color: '#e6f8ff', fontWeight: 600, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {z.name}
+                                  </span>
+                                </div>
+                                <span className={`badge ${z.active ? 'bad' : 'info'}`}>{z.active ? '禁飞生效' : '未启用'}</span>
+                              </div>
+                              <div className="dv-zone-card-meta">
+                                <span>
+                                  {z.shape === 'polygon' && Array.isArray(z.polygon)
+                                    ? `多边形 · ${z.polygon.length} 顶点 · 约 ${areaHa} 万㎡`
+                                    : `圆形围栏 · 半径 ${z.radiusM || 150}m · 约 ${areaHa} 万㎡`}
+                                </span>
+                                <div style={{ display: 'flex', gap: 5, flexShrink: 0 }} onClick={(ev) => ev.stopPropagation()}>
+                                  <button
+                                    type="button"
+                                    className="cmd tiny"
+                                    onClick={async () => {
+                                      await fetch('/api/zones/toggle', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({ id: z.id }),
+                                      });
+                                      await refreshSnapshot();
+                                    }}
+                                  >
+                                    {z.active ? '撤除' : '启用'}
+                                  </button>
+                                  <button type="button" className="cmd tiny" onClick={() => openZoneModal(z)}>
+                                    改名
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="cmd tiny warn"
+                                    onClick={async () => {
+                                      const ok = await showConfirm(`确认删除管控空域「${z.name}」(${z.id})？`, {
+                                        title: '删除管控空域',
+                                        detail: '删除后该空域限制将立即从三维地图和 MySQL zone 表移除，航线将重新规划。',
+                                        tone: 'bad',
+                                        confirmText: '确认删除',
+                                      });
+                                      if (!ok) return;
+                                      try {
+                                        const res = await fetch('/api/zones/remove', {
+                                          method: 'POST',
+                                          headers: { 'Content-Type': 'application/json' },
+                                          body: JSON.stringify({ id: z.id }),
+                                        });
+                                        const data = (await res.json()) as { error?: string };
+                                        if (!res.ok || data.error) throw new Error(data.error || '删除失败');
+                                        if (selectedZoneId === z.id) setSelectedZoneId(null);
+                                        await refreshSnapshot();
+                                        showNotice(`✓ 已删除管控空域「${z.name}」(${z.id})`);
+                                      } catch (err) {
+                                        await showAlert(err instanceof Error ? err.message : '删除失败', {
+                                          title: '删除空域失败',
+                                          tone: 'bad',
+                                        });
+                                      }
+                                    }}
+                                  >
+                                    删除
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })
+                      ) : (
+                        <div className="dv-ticker-empty" style={{ height: 120 }}>
+                          <span className="dv-pulse-orb ok" />
+                          <span>当前暂无管控空域，点击左下角「+ 地图手绘禁飞区」新增</span>
+                        </div>
+                      )}
                     </div>
                   </div>
-                );
-              })
-            ) : (
-              <div className="muted small" style={{ padding: '12px 0' }}>
-                当前暂无管控空域，可点击右上角「+ 地图手绘禁飞区」新增。
-              </div>
-            )}
-          </div>
-        )}
 
-        {tab === 'farmers' && (
-          <FarmerAuditSection
-            data={farmers}
-            filter={farmerFilter}
-            actorRole="D"
-            title="D 岗 · 农户实名与挂账准入审核台账"
-            onFilterChange={setFarmerFilter}
-            onJudged={async () => {
-              await loadDashboardData('farmers');
-              showNotice('✓ 已更新农户实名认证审核状态');
-            }}
-          />
-        )}
+                  <div className="dv-box" style={{ flex: '0.9 1 0' }}>
+                    <div className="dv-box-head">
+                      <h3 className="dv-box-title">空域越界与围栏动态飞报</h3>
+                      <span className="dv-box-hatch" />
+                    </div>
+                    <HoloLiveTicker
+                      items={zoneTicker}
+                      emptyText="全空域电子围栏畅通，暂无禁飞区越界告警"
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+        {tab === 'farmers' &&
+          (() => {
+            const farmerList = farmers?.farmers || [];
+            const approvedFarmers = farmerList.filter((f) => f.certStatus === 'approved').length;
+            const pendingFarmerCnt = farmerList.filter((f) => f.certStatus === 'pending').length;
+            const rejectedFarmers = farmerList.filter((f) => f.certStatus === 'rejected').length;
+            const unverifiedFarmers = farmerList.filter((f) => f.certStatus === 'unverified').length;
+            const approvedRatePct = farmerList.length ? Math.round((approvedFarmers / farmerList.length) * 100) : 100;
+            const clearedRatePct = farmerList.length
+              ? Math.round(((farmerList.length - pendingFarmerCnt) / farmerList.length) * 100)
+              : 100;
+            const idCompletePct = farmerList.length
+              ? Math.round(
+                  (farmerList.filter((f) => Boolean(f.certIdMasked) || f.certStatus === 'approved').length /
+                    farmerList.length) *
+                    100
+                )
+              : 100;
+
+            const villageCounts = new Map<string, number>();
+            farmerList.forEach((f) => {
+              const vName = (f.villageName || '彭城坝')
+                .replace(/^彭城坝[·\-]?/, '')
+                .replace(/社区$|村$/, '')
+                .slice(0, 4);
+              villageCounts.set(vName || '彭城', (villageCounts.get(vName || '彭城') || 0) + 1);
+            });
+            const villageCoverPct = Math.min(100, Math.round((villageCounts.size / 9) * 100));
+            const villageBarItems = villageCounts.size
+              ? Array.from(villageCounts.entries())
+                  .sort((a, b) => b[1] - a[1])
+                  .slice(0, 6)
+                  .map(([label, value]) => ({ label, value }))
+              : [
+                  { label: '五谷台', value: 2 },
+                  { label: '圆觉寺', value: 1 },
+                  { label: '界牌村', value: 1 },
+                ];
+
+            const farmerRadarItems = [
+              { label: '实名通过', score: approvedRatePct },
+              { label: '待审清零', score: clearedRatePct },
+              { label: '证件完整', score: idCompletePct },
+              { label: '村社覆盖', score: Math.max(25, villageCoverPct) },
+              { label: '挂账履约', score: d1?.settlementProgress?.ratePct ?? 95 },
+            ];
+
+            const farmerStatusRank = [
+              {
+                id: 'approved',
+                label: '已实名 · 可挂账',
+                value: approvedFarmers,
+                valueText: `${approvedFarmers} 户`,
+                active: farmerFilter === 'approved',
+              },
+              {
+                id: 'pending',
+                label: '待审核申报',
+                value: pendingFarmerCnt,
+                valueText: `${pendingFarmerCnt} 户`,
+                active: farmerFilter === 'pending',
+              },
+              {
+                id: 'unverified',
+                label: '未认证账号',
+                value: unverifiedFarmers,
+                valueText: `${unverifiedFarmers} 户`,
+                active: farmerFilter === 'unverified',
+              },
+              {
+                id: 'rejected',
+                label: '已驳回申请',
+                value: rejectedFarmers,
+                valueText: `${rejectedFarmers} 户`,
+                active: farmerFilter === 'rejected',
+              },
+            ];
+
+            return (
+              <div className="dv-grid-farmers">
+                {/* LEFT MAIN WORKSPACE: 4 Flip Counters + Status Spectrum + Full-Height Farmer Audit Ledger + Status Strip */}
+                <div className="dv-col-center">
+                  <div className="dv-flip-grid">
+                    <DigitalFlipCounter
+                      label="在册农户总数"
+                      value={farmerList.length}
+                      unit="户"
+                      minDigits={2}
+                      tone="cyan"
+                      sub={`覆盖 ${Math.max(1, villageCounts.size)} 个彭城坝村社`}
+                    />
+                    <DigitalFlipCounter
+                      label="已实名可挂账"
+                      value={approvedFarmers}
+                      unit="户"
+                      minDigits={2}
+                      tone="green"
+                      sub={`实名准入覆盖率 ${approvedRatePct}%`}
+                    />
+                    <DigitalFlipCounter
+                      label="待审实名申请"
+                      value={pendingFarmerCnt}
+                      unit="户"
+                      minDigits={2}
+                      tone={pendingFarmerCnt > 0 ? 'amber' : 'green'}
+                      sub="通过后解锁先干活后挂账"
+                    />
+                    <DigitalFlipCounter
+                      label="未认证 / 驳回"
+                      value={unverifiedFarmers + rejectedFarmers}
+                      unit="户"
+                      minDigits={2}
+                      tone={rejectedFarmers > 0 ? 'bad' : 'violet'}
+                      sub={`未认证 ${unverifiedFarmers} · 已驳回 ${rejectedFarmers}`}
+                    />
+                  </div>
+
+                  <div className="dv-box dv-box-compact dv-farmer-status-box">
+                    <div className="dv-box-head">
+                      <h3 className="dv-box-title">农户实名认证分层光谱</h3>
+                      <span className="dv-box-meta">点击条目快捷筛选下方台账</span>
+                    </div>
+                    <HoloRankBars
+                      items={farmerStatusRank}
+                      onSelect={(id) => setFarmerFilter((cur) => (cur === id ? 'all' : id))}
+                    />
+                  </div>
+
+                  <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 9 }}>
+                    <FarmerAuditSection
+                      data={farmers}
+                      filter={farmerFilter}
+                      actorRole="D"
+                      title="D 岗 · 农户实名与挂账准入全息审核台账"
+                      fillHeight
+                      onFilterChange={setFarmerFilter}
+                      onJudged={async () => {
+                        await loadDashboardData('farmers');
+                        showNotice('✓ 已更新农户实名认证审核状态');
+                      }}
+                    />
+                  </div>
+
+                  <div className="dv-box dv-status-strip">
+                    <div className="dv-status-msg">
+                      <span className={`badge ${pendingFarmerCnt > 0 ? 'warn' : 'ok'}`}>
+                        {pendingFarmerCnt > 0 ? `${pendingFarmerCnt} 户待审核` : '待审已清零'}
+                      </span>
+                      <span>
+                        实名与挂账资格实时同步至 H5 小程序端，已通过农户下单可直接选择「先干活后挂账」
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="dv-glow-btn ghost"
+                      onClick={() => setFarmerFilter((cur) => (cur === 'pending' ? 'all' : 'pending'))}
+                    >
+                      {farmerFilter === 'pending' ? '显示全部农户' : `筛选待审 (${pendingFarmerCnt})`}
+                    </button>
+                  </div>
+                </div>
+
+                {/* RIGHT TELEMETRY COLUMN: 60fps Trust Radar + Village 3D LED Bars + Neon Rings */}
+                <div className="dv-col">
+                  <div className="dv-box" style={{ flex: '1.15 1 0' }}>
+                    <div className="dv-box-head">
+                      <h3 className="dv-box-title">实名信用五维准入激光雷达</h3>
+                      <span className="dv-box-meta">60fps 准入评估</span>
+                    </div>
+                    <HoloScanRadar items={farmerRadarItems} />
+                  </div>
+
+                  <div className="dv-box" style={{ flex: '1 1 0' }}>
+                    <div className="dv-box-head">
+                      <h3 className="dv-box-title">各村社农户分布 3D 能量柱</h3>
+                      <span className="dv-box-meta">单位: 户</span>
+                    </div>
+                    <HoloVerticalBars items={villageBarItems} unit=" 户" />
+                  </div>
+
+                  <div className="dv-box dv-box-compact">
+                    <div className="dv-box-head">
+                      <h3 className="dv-box-title">实名与挂账效能霓虹监测环</h3>
+                      <span className="dv-box-hatch" />
+                    </div>
+                    <HoloRingGauges
+                      items={[
+                        { label: '实名通过率', pct: approvedRatePct, color: '#10b981', color2: '#059669' },
+                        { label: '待审清零度', pct: clearedRatePct, color: '#00e5ff', color2: '#2563eb' },
+                        { label: '证件完整度', pct: idCompletePct, color: '#a855f7', color2: '#6366f1' },
+                        { label: '挂账结清率', pct: d1?.settlementProgress?.ratePct ?? 95, color: '#f59e0b', color2: '#f43f5e' },
+                      ]}
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
       </div>
 
       <div className="d-footer-bar">

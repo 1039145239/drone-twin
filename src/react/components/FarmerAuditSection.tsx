@@ -21,6 +21,7 @@ interface FarmerAuditSectionProps {
   filter: string;
   actorRole: 'A' | 'D';
   title?: string;
+  fillHeight?: boolean;
   onFilterChange: (nextFilter: string) => void;
   onJudged: () => Promise<void> | void;
 }
@@ -30,6 +31,7 @@ export function FarmerAuditSection({
   filter,
   actorRole,
   title = '农户实名与挂账准入审核',
+  fillHeight = false,
   onFilterChange,
   onJudged,
 }: FarmerAuditSectionProps) {
@@ -66,46 +68,58 @@ export function FarmerAuditSection({
   return (
     <>
       {pendingList.length > 0 && (
-        <div className="dv-box" style={{ borderColor: 'rgba(245, 158, 11, 0.52)', marginBottom: 10 }}>
+        <div
+          className="dv-box dv-box-compact"
+          style={{ borderColor: 'rgba(245, 158, 11, 0.52)', marginBottom: fillHeight ? 0 : 10, flexShrink: 0 }}
+        >
           <div className="dv-box-head">
             <h3 className="dv-box-title" style={{ color: '#fde68a' }}>
               ⏳ 待审农户实名与挂账队列 ({pendingList.length} 人)
             </h3>
             <span className="dv-box-meta">小程序实名申报 · 通过后解锁「先干活后挂账」</span>
           </div>
-          {pendingList.map((f) => (
-            <div
-              key={f.id}
-              className="alert-card warn"
-              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
-            >
-              <div>
-                <b>
-                  {f.certRealName || f.name}（账号 {f.name}）· {f.maskedPhone}
-                </b>
-                <span>
-                  村社：{f.villageName} · 证件号：{f.certIdMasked || '—'} · 提交时间：{formatSubmitTime(f.certSubmittedAt)}
-                </span>
+          <div style={{ maxHeight: fillHeight ? 132 : undefined, overflowY: fillHeight ? 'auto' : undefined }}>
+            {pendingList.map((f) => (
+              <div
+                key={f.id}
+                className="alert-card warn"
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
+              >
+                <div>
+                  <b>
+                    {f.certRealName || f.name}（账号 {f.name}）· {f.maskedPhone}
+                  </b>
+                  <span>
+                    村社：{f.villageName} · 证件号：{f.certIdMasked || '—'} · 提交时间：{formatSubmitTime(f.certSubmittedAt)}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                  <button type="button" className="ctrl small go" onClick={() => void judgeFarmer(f.id, 'approved')}>
+                    ✓ 通过挂账资格
+                  </button>
+                  <button type="button" className="ctrl small danger" onClick={() => void judgeFarmer(f.id, 'rejected')}>
+                    ✗ 驳回
+                  </button>
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                <button type="button" className="ctrl small go" onClick={() => void judgeFarmer(f.id, 'approved')}>
-                  ✓ 通过挂账资格
-                </button>
-                <button type="button" className="ctrl small danger" onClick={() => void judgeFarmer(f.id, 'rejected')}>
-                  ✗ 驳回
-                </button>
-              </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       )}
 
-      <div className="dv-box" style={{ marginTop: 10 }}>
+      <div
+        className="dv-box"
+        style={
+          fillHeight
+            ? { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', marginTop: 0 }
+            : { marginTop: 10 }
+        }
+      >
         <div className="dv-box-head">
           <h3 className="dv-box-title">
             {title} ({filtered.length}/{farmers.length})
           </h3>
-          <div style={{ display: 'flex', gap: 5 }}>
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
             {[
               ['all', '全部'],
               ['pending', '待审核'],
@@ -124,8 +138,14 @@ export function FarmerAuditSection({
             ))}
           </div>
         </div>
-        <div style={{ overflowX: 'auto' }}>
-          <table className="wb-table">
+        <div
+          style={
+            fillHeight
+              ? { flex: 1, minHeight: 0, overflow: 'auto' }
+              : { overflowX: 'auto' }
+          }
+        >
+          <table className={`wb-table${fillHeight ? ' wb-table-compact' : ''}`}>
             <thead>
               <tr>
                 <th>用户/账号</th>

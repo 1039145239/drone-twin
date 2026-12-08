@@ -1781,11 +1781,321 @@ body[data-role="D"] .vignette {
 
 /* Compact tables inside A/D secondary tabs */
 .board-a .wb-table-compact th,
-.board-a .wb-table-compact td {
+.board-a .wb-table-compact td,
+.board-d .wb-table-compact th,
+.board-d .wb-table-compact td {
   padding: 6px 6px !important;
   font-size: 11.5px !important;
 }
-.board-a .wb-table-compact .cmd.tiny {
+.board-a .wb-table-compact .cmd.tiny,
+.board-d .wb-table-compact .cmd.tiny {
   padding: 2px 6px !important;
   font-size: 11px !important;
+}
+
+/* ==================== 11. ROLE D TABS 02 / 03 / 04 / 05 FLAGSHIP DATAV STYLING ==================== */
+.board-d #d-tab-content.dv-d-stage {
+  flex: 1;
+  min-height: 0;
+  overflow-y: hidden;
+  overflow-x: hidden;
+  padding-right: 0;
+}
+@media (max-width: 980px) {
+  .board-d #d-tab-content.dv-d-stage {
+    overflow-y: auto;
+    padding-bottom: 10px;
+  }
+  .board-d .dv-col > .dv-box {
+    flex: 0 0 auto !important;
+    min-height: 185px;
+  }
+  .board-d .dv-col > .dv-box.dv-box-compact {
+    min-height: auto;
+  }
+}
+
+.dv-pulse-orb.bad {
+  background: #fb7185;
+  box-shadow: 0 0 10px #f43f5e;
+}
+.dv-pulse-orb.warn {
+  background: #fbbf24;
+  box-shadow: 0 0 10px #f59e0b;
+}
+
+.dv-mini-pill.warn {
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.48);
+  color: #fde68a;
+}
+.dv-mini-pill.bad {
+  background: rgba(244, 63, 94, 0.2);
+  border: 1px solid rgba(251, 113, 133, 0.52);
+  color: #fecdd3;
+}
+
+.dv-glow-btn.ok {
+  border-color: rgba(52, 211, 153, 0.68);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(5, 150, 105, 0.48));
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.28);
+}
+.dv-glow-btn.ok:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.42), rgba(5, 150, 105, 0.65));
+  box-shadow: 0 0 20px rgba(52, 211, 153, 0.48);
+}
+.dv-glow-btn.warn {
+  border-color: rgba(251, 191, 36, 0.72);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.3), rgba(217, 119, 6, 0.48));
+  color: #fef3c7;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.3);
+}
+.dv-glow-btn.warn:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.44), rgba(217, 119, 6, 0.68));
+  box-shadow: 0 0 20px rgba(251, 191, 36, 0.5);
+}
+.dv-glow-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.dv-scroll-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 2px;
+}
+
+/* Tab 02: Settlement Command Stage */
+.dv-d2-row {
+  padding: 6px 8px !important;
+  border-radius: 5px !important;
+  background: rgba(5, 22, 54, 0.64) !important;
+  border: 1px solid rgba(0, 229, 255, 0.18) !important;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+.dv-d2-row:hover {
+  border-color: rgba(0, 229, 255, 0.5) !important;
+  background: rgba(0, 229, 255, 0.1) !important;
+}
+.dv-d2-row.d2-active-row {
+  border-color: rgba(0, 229, 255, 0.78) !important;
+  background: linear-gradient(90deg, rgba(0, 229, 255, 0.18), rgba(14, 78, 168, 0.24)) !important;
+  box-shadow: inset 2.5px 0 0 #00e5ff, 0 0 14px rgba(0, 229, 255, 0.18) !important;
+}
+
+.dv-filter-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+  flex-shrink: 0;
+}
+
+.dv-d2-stage-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  overflow-y: auto;
+}
+.dv-d2-inspect-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 8px;
+  flex-shrink: 0;
+}
+@media (max-width: 980px) {
+  .dv-d2-inspect-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.dv-d2-inspect-card {
+  padding: 7px 9px;
+  border-radius: 5px;
+  background: rgba(4, 18, 44, 0.74);
+  border: 1px solid rgba(0, 229, 255, 0.2);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  overflow: hidden;
+}
+.dv-d2-inspect-card .dv-rank-list {
+  flex: 0 0 auto;
+  justify-content: flex-start;
+  gap: 4px;
+}
+.dv-d2-wave-card {
+  flex: 1 1 155px;
+  min-height: 155px;
+}
+.dv-fee-bar-holo {
+  height: 7px !important;
+  margin-top: 6px;
+  border-radius: 99px;
+  overflow: hidden;
+  display: flex;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(0, 229, 255, 0.22);
+  box-shadow: inset 0 0 8px rgba(0, 229, 255, 0.18);
+}
+.dv-flow-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: rgba(5, 22, 54, 0.64);
+  border: 1px solid rgba(0, 229, 255, 0.16);
+  border-left: 2.5px solid #00e5ff;
+}
+
+/* Tab 03: Export Center & Audit Trail Cyber Controls */
+.dv-audit-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: rgba(5, 22, 54, 0.64);
+  border: 1px solid rgba(0, 229, 255, 0.16);
+  border-left: 2.5px solid #38bdf8;
+}
+.dv-audit-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dv-audit-time {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10.5px;
+  color: #5fffe0;
+  white-space: nowrap;
+}
+.dv-audit-row-desc {
+  font-size: 10.5px;
+  color: #a6d1f2;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.dv-export-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+  flex-shrink: 0;
+}
+.dv-cyber-input {
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 229, 255, 0.3);
+  background: rgba(3, 14, 34, 0.88);
+  color: #e6f8ff;
+  font-family: inherit;
+  font-size: 11px;
+  outline: none;
+  color-scheme: dark;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.dv-cyber-input:focus {
+  border-color: #00e5ff;
+  box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.18);
+}
+
+/* Tab 04: Airspace NFZ Control Cards */
+.dv-zone-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 5px;
+  background: rgba(5, 22, 54, 0.68);
+  border: 1px solid rgba(0, 229, 255, 0.2);
+  border-left: 2.5px solid #38bdf8;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.dv-zone-card.active-nfz {
+  border-left-color: #fb7185;
+  background: rgba(44, 12, 34, 0.54);
+  border-color: rgba(244, 63, 94, 0.32);
+}
+.dv-zone-card:hover {
+  border-color: rgba(0, 229, 255, 0.56);
+  background: rgba(0, 229, 255, 0.12);
+}
+.dv-zone-card.selected {
+  border-color: #00e5ff;
+  box-shadow: 0 0 14px rgba(0, 229, 255, 0.28), inset 0 0 12px rgba(0, 229, 255, 0.14);
+}
+.dv-zone-card.active-nfz.selected {
+  border-color: #fb7185;
+  box-shadow: 0 0 14px rgba(244, 63, 94, 0.34), inset 0 0 12px rgba(244, 63, 94, 0.16);
+}
+.dv-zone-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dv-zone-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: #8cc4ea;
+  flex-wrap: wrap;
+}
+
+/* Tab 05: Farmer Identity & Credit Full-Screen Grid */
+.dv-grid-farmers {
+  display: grid;
+  grid-template-columns: minmax(0, 1.56fr) minmax(260px, 1fr);
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+  align-items: stretch;
+}
+.dv-farmer-status-box .dv-rank-list {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+@media (max-width: 980px) {
+  .dv-grid-farmers {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+}
+
+/* Role D Footer Strip Holographic Polish */
+.board-d .d-footer-bar {
+  margin-top: 0;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(5, 20, 48, 0.78);
+  border: 1px solid rgba(0, 229, 255, 0.24);
+  box-shadow: inset 0 0 16px rgba(0, 229, 255, 0.06);
+  flex-shrink: 0;
+}
+.board-d .d-footer-metrics {
+  font-size: 11px;
+  color: #8cc4ea;
+}
+.board-d .d-footer-metrics b {
+  color: #5fffe0;
+  font-family: ui-monospace, Consolas, monospace;
 }

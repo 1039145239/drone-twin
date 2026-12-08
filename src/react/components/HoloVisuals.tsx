@@ -1837,20 +1837,38 @@ export function PengchengbaHoloMapCanvas({
   zones,
   activeDronesCount,
   ordersToday,
+  title = '彭城坝全域低空航网',
+  subtitle = 'GPS实景拓扑',
+  showInactiveZones = false,
+  selectedZoneId = null,
+  rightPills,
+  footLeft = '彭城坝实测轮廓 · P01–P10 真实经纬度投影',
+  footRight = '低空物流数字孪生实时推演',
 }: {
   hubs?: MapHubPoint[];
   flights?: MapActiveFlight[];
   zones?: MapNoFlyZone[];
   activeDronesCount: number;
   ordersToday: number;
+  title?: string;
+  subtitle?: string;
+  showInactiveZones?: boolean;
+  selectedZoneId?: string | null;
+  rightPills?: Array<{ text: string; tone?: 'cyan' | 'ok' | 'warn' | 'bad' }>;
+  footLeft?: string;
+  footRight?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hubsRef = useRef(hubs);
   const flightsRef = useRef(flights);
   const zonesRef = useRef(zones);
+  const showInactiveRef = useRef(showInactiveZones);
+  const selectedZoneRef = useRef(selectedZoneId);
   hubsRef.current = hubs;
   flightsRef.current = flights;
   zonesRef.current = zones;
+  showInactiveRef.current = showInactiveZones;
+  selectedZoneRef.current = selectedZoneId;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -2167,37 +2185,110 @@ export function PengchengbaHoloMapCanvas({
       ctx.stroke();
       ctx.restore();
 
-      // 3. Active No-Fly Zones (Real GPS overlay)
-      (zonesRef.current || []).forEach((z) => {
-        if (!z.active) return;
+      // 3. No-Fly Zones (Real GPS overlay + Airspace Command tactical highlight)
+      (zonesRef.current || []).forEach((z, zIdx) => {
+        const isActive = Boolean(z.active);
+        if (!isActive && !showInactiveRef.current) return;
+        const isSelected = Boolean(selectedZoneRef.current && selectedZoneRef.current === z.id);
+        const pulse = 0.5 + 0.5 * Math.sin(t * 3.2 + zIdx * 1.1);
+        let cxZone = 0;
+        let cyZone = 0;
+        let hasCenter = false;
+
         ctx.save();
         if (z.shape === 'polygon' && Array.isArray(z.polygon) && z.polygon.length >= 3) {
+          let sx = 0;
+          let sy = 0;
+          let validPts = 0;
           ctx.beginPath();
           z.polygon.forEach((pt, idx) => {
-            const plat = Array.isArray(pt) ? pt[0] : pt.lat;
-            const plon = Array.isArray(pt) ? pt[1] : pt.lon;
-            const [zx, zy] = geoToPx(Number(plat), Number(plon));
+            const plat = Number(Array.isArray(pt) ? pt[0] : pt.lat);
+            const plon = Number(Array.isArray(pt) ? pt[1] : pt.lon);
+            if (!Number.isFinite(plat) || !Number.isFinite(plon)) return;
+            const [zx, zy] = geoToPx(plat, plon);
             if (idx === 0) ctx.moveTo(zx, zy);
             else ctx.lineTo(zx, zy);
+            sx += zx;
+            sy += zy;
+            validPts += 1;
           });
           ctx.closePath();
-          ctx.fillStyle = 'rgba(244, 63, 94, 0.22)';
+          if (validPts >= 3) {
+            cxZone = sx / validPts;
+            cyZone = sy / validPts;
+            hasCenter = true;
+          }
+          ctx.fillStyle = isActive
+            ? isSelected
+              ? `rgba(244, 63, 94, ${(0.28 + pulse * 0.14).toFixed(2)})`
+              : `rgba(244, 63, 94, ${(0.18 + pulse * 0.08).toFixed(2)})`
+            : 'rgba(56, 189, 248, 0.09)';
           ctx.fill();
-          ctx.strokeStyle = 'rgba(251, 113, 133, 0.85)';
-          ctx.lineWidth = 1.4;
-          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = isActive
+            ? isSelected
+              ? '#fda4af'
+              : 'rgba(251, 113, 133, 0.88)'
+            : 'rgba(125, 211, 252, 0.45)';
+          ctx.lineWidth = isSelected ? 2.2 : 1.4;
+          if (isSelected) {
+            ctx.shadowColor = isActive ? '#f43f5e' : '#38bdf8';
+            ctx.shadowBlur = 12;
+          }
+          ctx.setLineDash(isSelected ? [6, 3] : [4, 3]);
+          ctx.lineDashOffset = -t * 14;
           ctx.stroke();
         } else if (Number.isFinite(Number(z.lat)) && Number.isFinite(Number(z.lon))) {
           const [zx, zy] = geoToPx(Number(z.lat), Number(z.lon));
+          cxZone = zx;
+          cyZone = zy;
+          hasCenter = true;
           const radPx = Math.max(10, metersToPx(Number(z.radiusM || 150)));
           ctx.beginPath();
           ctx.arc(zx, zy, radPx, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(244, 63, 94, 0.2)';
+          ctx.fillStyle = isActive
+            ? isSelected
+              ? `rgba(244, 63, 94, ${(0.28 + pulse * 0.14).toFixed(2)})`
+              : `rgba(244, 63, 94, ${(0.18 + pulse * 0.08).toFixed(2)})`
+            : 'rgba(56, 189, 248, 0.09)';
           ctx.fill();
-          ctx.strokeStyle = 'rgba(251, 113, 133, 0.85)';
-          ctx.lineWidth = 1.4;
-          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = isActive
+            ? isSelected
+              ? '#fda4af'
+              : 'rgba(251, 113, 133, 0.88)'
+            : 'rgba(125, 211, 252, 0.45)';
+          ctx.lineWidth = isSelected ? 2.2 : 1.4;
+          if (isSelected) {
+            ctx.shadowColor = isActive ? '#f43f5e' : '#38bdf8';
+            ctx.shadowBlur = 12;
+          }
+          ctx.setLineDash(isSelected ? [6, 3] : [4, 3]);
+          ctx.lineDashOffset = -t * 14;
           ctx.stroke();
+
+          if (isActive && showInactiveRef.current) {
+            const waveR = radPx * (0.35 + ((t * 0.65 + zIdx * 0.3) % 1) * 0.65);
+            ctx.setLineDash([]);
+            ctx.strokeStyle = `rgba(251, 113, 133, ${(1 - waveR / radPx) * 0.55})`;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(zx, zy, waveR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+        ctx.setLineDash([]);
+
+        if (hasCenter && (showInactiveRef.current || isSelected)) {
+          if (isSelected) {
+            ctx.strokeStyle = isActive ? '#fda4af' : '#7ef9ff';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.arc(cxZone, cyZone, 14, t * 2.2, t * 2.2 + Math.PI * 1.35);
+            ctx.stroke();
+          }
+          ctx.font = isSelected ? '700 10px ui-monospace, Consolas, monospace' : '600 9px ui-monospace, Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = isActive ? '#fecdd3' : '#93c5fd';
+          ctx.fillText(z.id, cxZone, cyZone + 3);
         }
         ctx.restore();
       });
@@ -2471,23 +2562,31 @@ export function PengchengbaHoloMapCanvas({
     };
   }, []);
 
+  const pills = rightPills ?? [
+    { text: `在飞 ${activeDronesCount} 架次`, tone: 'cyan' as const },
+    { text: `今日 ${ordersToday} 单`, tone: 'ok' as const },
+  ];
+
   return (
     <div className="dv-holo-stage">
       <div className="dv-stage-hud-top" style={{ flexWrap: 'nowrap' }}>
         <div className="dv-stage-tag" style={{ whiteSpace: 'nowrap', minWidth: 0, overflow: 'hidden' }}>
-          <span className="dv-pulse-orb green" />
-          <b>彭城坝全域低空航网</b>
-          <span style={{ fontSize: 11, color: '#7ab8e6' }}>GPS实景拓扑</span>
+          <span className={`dv-pulse-orb ${showInactiveZones ? 'cyan' : 'green'}`} />
+          <b>{title}</b>
+          <span style={{ fontSize: 11, color: '#7ab8e6' }}>{subtitle}</span>
         </div>
         <div className="dv-stage-pills" style={{ flexShrink: 0 }}>
-          <span className="dv-mini-pill cyan">在飞 {activeDronesCount} 架次</span>
-          <span className="dv-mini-pill ok">今日 {ordersToday} 单</span>
+          {pills.map((p, idx) => (
+            <span key={idx} className={`dv-mini-pill ${p.tone || 'cyan'}`}>
+              {p.text}
+            </span>
+          ))}
         </div>
       </div>
       <canvas ref={canvasRef} className="dv-holo-canvas" />
       <div className="dv-stage-hud-foot">
-        <span>彭城坝实测轮廓 · P01–P10 真实经纬度投影</span>
-        <span>低空物流数字孪生实时推演</span>
+        <span>{footLeft}</span>
+        <span>{footRight}</span>
       </div>
     </div>
   );
