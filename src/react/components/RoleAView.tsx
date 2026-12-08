@@ -642,43 +642,6 @@ export function RoleAView() {
         </div>
       </div>
 
-      {/* 6-Step Closed-Loop Data Flow Strip */}
-      <div className="dv-pipeline-bar" aria-label="低空设备与数据六步闭环流">
-        <span className="dv-pipeline-lead">
-          <span className="dv-pulse-orb green" />
-          全链路闭环
-        </span>
-        <div className="dv-pipeline-steps">
-          {pipeline.stages.map((st, idx) => {
-            const target = (
-              ['monitor', 'ledger', 'health', 'profit', 'spatiotemporal'].includes(st.targetTab)
-                ? st.targetTab
-                : 'monitor'
-            ) as RoleATab;
-            const isActive = tab === target;
-            return (
-              <React.Fragment key={st.key}>
-                <button
-                  type="button"
-                  className={`dv-pipe-node ${isActive ? 'active' : ''} ${st.status === 'warn' ? 'warn' : ''}`}
-                  onClick={() => {
-                    setTab(target);
-                    if (target === 'ledger') void loadFarmers();
-                    if (target === 'health') void loadHealth(selectedDroneId || ledger[0]?.droneId);
-                    if (target === 'profit') void loadFarmerProfit(farmerProfitPeriod);
-                  }}
-                >
-                  <span className="dv-pipe-idx">0{idx + 1}</span>
-                  <span>{st.label}</span>
-                  <span className="dv-pipe-cnt">{st.count}</span>
-                </button>
-                {idx < pipeline.stages.length - 1 && <span className="dv-pipe-arrow">▸</span>}
-              </React.Fragment>
-            );
-          })}
-        </div>
-      </div>
-
       <div id="a-content" key={tab} className="tab-entering dv-d-judge" style={{ flex: '1 1 0', minHeight: 0 }}>
         {/* ==================== TAB 01: 闭环总览与数据清洗 ==================== */}
         {tab === 'monitor' && (
