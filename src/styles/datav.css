@@ -1282,8 +1282,9 @@ body[data-role="D"] .vignette {
 .panel-left { left: 14px; bottom: 18px; }
 .panel-right { right: 14px; bottom: 70px; }
 .c-drone-float {
-  right: calc(clamp(232px, 21vw, 290px) + 26px);
-  width: clamp(248px, 22vw, 276px);
+  top: 128px;
+  right: calc(clamp(286px, 22vw, 310px) + 26px);
+  width: clamp(248px, 21vw, 276px);
 }
 .c-drone-float .kv .k { white-space: nowrap; }
 .c-drone-float .cam-row {
@@ -3350,25 +3351,25 @@ body.scene-preload .bc-viewport-hud {
 }
 .bc-hud-corner.tl {
   top: 72px;
-  left: calc(clamp(232px, 21vw, 290px) + 26px);
+  left: calc(clamp(286px, 22vw, 310px) + 24px);
   border-top-width: 2px;
   border-left-width: 2px;
 }
 .bc-hud-corner.tr {
   top: 72px;
-  right: calc(clamp(232px, 21vw, 290px) + 26px);
+  right: calc(clamp(286px, 22vw, 310px) + 24px);
   border-top-width: 2px;
   border-right-width: 2px;
 }
 .bc-hud-corner.bl {
   bottom: 84px;
-  left: calc(clamp(232px, 21vw, 290px) + 26px);
+  left: calc(clamp(286px, 22vw, 310px) + 24px);
   border-bottom-width: 2px;
   border-left-width: 2px;
 }
 .bc-hud-corner.br {
   bottom: 84px;
-  right: calc(clamp(232px, 21vw, 290px) + 26px);
+  right: calc(clamp(286px, 22vw, 310px) + 24px);
   border-bottom-width: 2px;
   border-right-width: 2px;
 }
