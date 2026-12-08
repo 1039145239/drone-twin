@@ -3380,15 +3380,7 @@ body.scene-preload .bc-viewport-hud {
   }
 }
 
-/* Role B & C Side Panels & Float Card Laser Scans + Entrance Motion */
-body[data-role="B"] .panel-left,
-body[data-role="C"] .panel-left {
-  animation: bcHudSlideL 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-body[data-role="B"] .panel-right,
-body[data-role="C"] .panel-right {
-  animation: bcHudSlideR 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
+/* Role B & C Side Panels & Float Card Laser Scans (avoid conflicting with .console.role-animating!) */
 .panel-left::before,
 .panel-right::before,
 .c-drone-float::before {
@@ -3557,7 +3549,6 @@ body[data-role="C"] .panel-right {
 .b-ctrl-dock {
   position: relative;
   overflow: hidden;
-  animation: bcDockRise 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .c-kpi-dock::before,
 .b-ctrl-dock::before {
@@ -3656,7 +3647,4 @@ body[data-role="C"] .panel-right {
 }
 .dv-zone-card.active-nfz {
   animation: bcDangerBreath 2.8s ease-in-out infinite;
-}
-.panel-right .alert-card {
-  animation: cRowReveal 0.25s ease-out both;
 }
