@@ -690,11 +690,12 @@ export function createFleet(scene, max = 64) {
       const targetRpm = targetRpmForStatus(b.status);
       st.rpm += (targetRpm - st.rpm) * Math.min(1, dt * (targetRpm > st.rpm ? 4.2 : 2.6));
 
-      // 飞行/悬停空气浮沉呼吸感；地面停机平稳
+      // 飞行/悬停空气浮沉呼吸感；地面停机时抬升至起落架底端稳立于全息停机坪表面之上（yBot = -0.56），彻底杜绝埋入/遮挡
       const airborne = b.status !== 'idle' && b.status !== 'charging' && b.status !== 'fault' && alt > 0.5;
       const hoverFactor = b.status === 'hovering' ? 1.35 : moving ? 0.75 : airborne ? 0.9 : 0;
       const bob = st.rpm > 0.25 && airborne ? Math.sin(nowMs * 0.0031 + st.phase) * 0.16 * s * hoverFactor : 0;
-      pos.set(st.sx, st.sy + bob, st.sz);
+      const skidGroundLift = 0.58 * s + 0.62;
+      pos.set(st.sx, st.sy + skidGroundLift + bob, st.sz);
 
       // 航向平滑 + 按真实速度/加减速仰俯/角速度压弯侧倾姿态
       const interpHeadingDeg = lerpAngleDeg(a.heading ?? 0, b.heading ?? 0, Math.min(1, t));
