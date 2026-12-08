@@ -2501,3 +2501,262 @@ body[data-role="D"] .vignette {
   background: rgba(225, 29, 72, 0.52);
   color: #ffffff;
 }
+
+/* ==================== 14. ROLE C STANDALONE 5-CONSTRAINT HOLOGRAPHIC MATCHING MODAL ==================== */
+.c-match-modal-backdrop {
+  background: rgba(2, 9, 24, 0.68) !important;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 65 !important;
+}
+#business-override-modal {
+  z-index: 75 !important;
+}
+.c-match-modal-box {
+  width: min(1020px, calc(100vw - 44px)) !important;
+  max-width: 1020px !important;
+  max-height: calc(100vh - 72px) !important;
+  display: flex !important;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px !important;
+  border-radius: 10px !important;
+  border: 1px solid rgba(0, 229, 255, 0.42) !important;
+  background:
+    radial-gradient(ellipse 60% 35% at 50% 0%, rgba(0, 229, 255, 0.14), transparent 72%),
+    linear-gradient(180deg, rgba(6, 22, 52, 0.96) 0%, rgba(3, 12, 30, 0.97) 100%) !important;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.7),
+    0 0 32px rgba(0, 229, 255, 0.2),
+    inset 0 0 24px rgba(0, 229, 255, 0.08) !important;
+  overflow: hidden !important;
+}
+.c-match-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(0, 229, 255, 0.24);
+  flex-shrink: 0;
+}
+.c-match-modal-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.c-match-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #f0faff;
+  letter-spacing: 0.03em;
+  text-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
+}
+.c-match-modal-sub {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #93c8ee;
+}
+.c-match-modal-sub b {
+  color: #e6f8ff;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.c-gate-grid5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  flex-shrink: 0;
+}
+@media (max-width: 960px) {
+  .c-gate-grid5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.c-gate-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 11px;
+  border-radius: 7px;
+  background: rgba(5, 22, 54, 0.76);
+  border: 1px solid rgba(0, 229, 255, 0.24);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.c-gate-card.pass {
+  border-color: rgba(16, 185, 129, 0.48);
+  background: linear-gradient(180deg, rgba(6, 42, 46, 0.62), rgba(4, 22, 42, 0.8));
+  box-shadow: inset 0 0 16px rgba(16, 185, 129, 0.12);
+}
+.c-gate-card.fail {
+  border-color: rgba(244, 63, 94, 0.56);
+  background: linear-gradient(180deg, rgba(58, 14, 34, 0.62), rgba(26, 10, 28, 0.82));
+  box-shadow: inset 0 0 16px rgba(244, 63, 94, 0.14);
+}
+.c-gate-card-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.c-gate-card-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #d8f1ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.c-gate-card-count {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 11.5px;
+  color: #8cc4ea;
+}
+.c-gate-card-count b {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 20px;
+  font-weight: 800;
+  color: #5fffe0;
+}
+.c-gate-card.fail .c-gate-card-count b {
+  color: #fb7185;
+}
+.c-gate-card-detail {
+  font-size: 11px;
+  line-height: 1.38;
+  color: #9ecdf0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.c-gate-card.fail .c-gate-card-detail {
+  color: #fda4af;
+}
+
+.c-match-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.c-match-summary-bar.ok {
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  color: #6ee7b7;
+}
+.c-match-summary-bar.warn {
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.48);
+  color: #fde68a;
+}
+.c-match-summary-bar.bad {
+  background: rgba(244, 63, 94, 0.15);
+  border: 1px solid rgba(244, 63, 94, 0.48);
+  color: #fda4af;
+}
+.c-match-summary-meta {
+  font-size: 11.5px;
+  font-weight: 500;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+.c-match-table-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  border-radius: 7px;
+  border: 1px solid rgba(0, 229, 255, 0.22);
+  background: rgba(3, 14, 34, 0.64);
+}
+.c-match-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.c-match-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: rgba(6, 26, 58, 0.96) !important;
+  color: #8eeeff !important;
+  font-size: 12px !important;
+  padding: 9px 10px !important;
+  border-bottom: 1px solid rgba(0, 229, 255, 0.3) !important;
+}
+.c-match-table tbody td {
+  padding: 9px 10px !important;
+  font-size: 12.5px !important;
+  border-bottom: 1px solid rgba(0, 229, 255, 0.12) !important;
+  vertical-align: middle;
+}
+.c-match-table tbody tr.is-rejected {
+  opacity: 0.56;
+}
+.c-match-table tbody tr.is-eligible {
+  background: rgba(16, 185, 129, 0.06);
+}
+.c-match-table tbody tr.is-override {
+  background: rgba(245, 158, 11, 0.07);
+}
+.c-mt-drone {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.c-mt-drone .m-id {
+  font-size: 13.5px;
+  color: #5fffe0;
+}
+.c-mt-drone span {
+  font-size: 11.5px;
+  color: #a6d6f7;
+}
+.c-mt-lamps {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.c-mt-lamps .gate-lamp {
+  width: 10px;
+  height: 10px;
+}
+.c-mt-reason {
+  font-size: 12px;
+  color: #9bbad4;
+}
+.c-mt-reason.warn {
+  color: #fde68a;
+}
+.c-mt-ok-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #a7f3d0;
+}
+.c-mt-override-btn {
+  padding: 5px 11px !important;
+  font-size: 12px !important;
+}
+.c-match-scanning {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px 16px;
+  font-size: 13.5px;
+  color: #7ef9ff;
+}

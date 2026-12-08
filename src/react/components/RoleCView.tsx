@@ -277,15 +277,20 @@ export function RoleCView() {
     }, 170);
   }
 
-  // Close override confirmation modal on Escape
+  // Close override confirmation modal (or match modal) on Escape
   useEffect(() => {
-    if (!overrideConfirm) return;
+    if (!overrideConfirm && !(pending && canShowMatch)) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !businessDispatching) closeOverrideModal();
+      if (e.key !== 'Escape') return;
+      if (overrideConfirm) {
+        if (!businessDispatching) closeOverrideModal();
+      } else if (pending && canShowMatch) {
+        setPending(null);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [overrideConfirm, businessDispatching, overrideClosing]);
+  }, [overrideConfirm, businessDispatching, overrideClosing, pending, canShowMatch]);
 
   // Clear open match if order cancelled or no longer pending
   useEffect(() => {
@@ -492,7 +497,10 @@ export function RoleCView() {
   const cands = pending?.candidates || [];
   const eligibleCount = cands.filter((c) => !c.reject).length;
   const overrideEligibleCount = cands.filter((c) => c.businessOverrideEligible).length;
-  const visibleCandidates = cands.slice(0, 6);
+  const portLabelById = (id?: string) => (id ? ports.find((p) => p.id === id)?.name || id : '');
+  const pendingFromName = pending ? (previewRow?.fromName || portLabelById(pending.order.from_port) || pending.order.from_port) : '';
+  const pendingToName = pending ? (previewRow?.toName || portLabelById(pending.order.to_port) || pending.order.to_port) : '';
+  const pendingEstRev = cands.find((c) => Number.isFinite(c.est_revenue))?.est_revenue;
 
   const pendingOrderCount = merged.filter((o) => {
     const mem = memOrders.find((x) => x.id === o.id) || o;
@@ -610,122 +618,6 @@ export function RoleCView() {
                   </div>
                 )}
               </div>
-
-              {pending && canShowMatch && (
-                <div className="c-match-card">
-                  <div className="panel-head" style={{ marginBottom: 6 }}>
-                    <div className="match-title" style={{ marginBottom: 0 }}>
-                      五约束亮灯撮合 · {pending.order.from_port}→{pending.order.to_port} ({pending.order.weight_kg}kg)
-                    </div>
-                    <button
-                      type="button"
-                      className="cmd tiny"
-                      onClick={() => setPending(null)}
-                    >
-                      收起撮合
-                    </button>
-                  </div>
-
-                  <div className="gate-list">
-                    {GATE_DEFS.map(([gKey, gLabel], idx) => {
-                      const lit = idx + 1 <= gateAnimStep;
-                      const passCnt = cands.filter((c) => c.gates?.[gKey]?.ok).length;
-                      const topCand = cands[0];
-                      const detail = lit
-                        ? `${passCnt}/${cands.length} 架达标` + (topCand?.gates?.[gKey]?.detail ? ` · ${topCand.gates[gKey].detail}` : '')
-                        : '校核中...';
-                      return (
-                        <div key={gKey} className="gate-item">
-                          <span className={`gate-lamp ${!lit ? 'wait' : passCnt > 0 ? 'pass' : 'fail'}`} />
-                          <span style={{ color: lit ? (passCnt > 0 ? '#cfe6ff' : '#ff9ca6') : '#8fb6cf' }}>
-                            {gLabel}：{detail}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {gateAnimStep >= 5 && (
-                    <>
-                      <div className={eligibleCount ? 'muted small' : overrideEligibleCount ? 'warn small' : 'bad small'} style={{ marginBottom: 4 }}>
-                        {eligibleCount
-                          ? `${eligibleCount} 架设备通过全部五项约束`
-                          : overrideEligibleCount
-                            ? `前四项达标 ${overrideEligibleCount} 架 · 第⑤项毛利未达标，可启用【经营特批派单】`
-                            : '当前没有设备同时通过五项约束'}
-                      </div>
-                      {visibleCandidates.map((c) => (
-                        <div
-                          key={c.drone}
-                          role="group"
-                          aria-label={`${c.drone} 派单校核`}
-                          className={`match-row${c.reject && !c.businessOverrideEligible ? ' rejected' : ''}`}
-                        >
-                          <span className="m-id">{c.drone}</span>
-                          <div className="m-meta">
-                            <div className="match-gates">
-                              {GATE_DEFS.map(([key, label]) => {
-                                const gate = c.gates?.[key];
-                                const description = `${label}${gate?.detail ? `：${gate.detail}` : ''}`;
-                                return (
-                                  <span
-                                    key={key}
-                                    className={`gate-lamp ${gate?.ok ? 'pass' : 'fail'}`}
-                                    role="img"
-                                    title={description}
-                                    aria-label={`${label} ${gate?.ok ? '达标' : '未达标'}`}
-                                  />
-                                );
-                              })}
-                            </div>
-                            {c.reject
-                              ? `${(c.model || '').replace(/^DJI\s+/i, '')} · ${c.reject}${c.businessOverrideEligible && Number.isFinite(c.unit_cost) ? ` · 动态成本¥${Number(c.unit_cost).toFixed(2)}` : ''}${c.is_aged ? ' [老年机·远距离降权]' : ''}`
-                              : `${(c.model || '').replace(/^DJI\s+/i, '')} · ${c.dist_m}m · ${c.battery}% · 成本¥${Number(c.unit_cost ?? 0).toFixed(2)}/利¥${Number(c.est_margin ?? 0).toFixed(2)}${c.is_aged ? ' [老年机·远距离降权]' : ''}`}
-                          </div>
-                          <b className="m-score">{c.reject ? '—' : c.score.toFixed(3)}</b>
-                          <div className="match-actions">
-                            {!c.reject && (
-                              <button
-                                type="button"
-                                className="cmd tiny"
-                                disabled={dispatchControlsBusy || isMelt}
-                                onClick={() => sendDispatchAction('/api/orders/dispatch', pending.order.id, { droneId: c.drone, mode: cDispatchMode })}
-                              >
-                                {dispatchToB ? '派给 B 岗' : '自动飞行派单'}
-                              </button>
-                            )}
-                            {c.businessOverrideEligible && (
-                              <button
-                                type="button"
-                                className="cmd tiny warn business-override"
-                                disabled={dispatchControlsBusy || isMelt || !matchVerified}
-                                title={matchVerified ? '前四项约束全部达标，点击可经营特批放行第⑤项毛利约束' : '正在同步最新五约束校核…'}
-                                onClick={() =>
-                                  setOverrideConfirm({
-                                    orderId: pending.order.id,
-                                    fromPort: pending.order.from_port,
-                                    toPort: pending.order.to_port,
-                                    weightKg: pending.order.weight_kg,
-                                    droneId: c.drone,
-                                    model: c.model || 'DJI T100S',
-                                    yearSorties: Number(c.year_sorties ?? 0),
-                                    estRevenue: c.est_revenue,
-                                    unitCost: c.unit_cost,
-                                    estMargin: c.est_margin,
-                                    mode: cDispatchMode,
-                                  })
-                                }
-                              >
-                                经营特批派单
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </>
-                  )}
-                </div>
-              )}
 
               {awaitingB.map((bo) => {
                 const key = String(bo.taskId ?? bo.id);
@@ -1301,6 +1193,216 @@ export function RoleCView() {
         rightEl
       )}
       <ConsoleBottomBar slotEl={bottomEl} />
+      {pending && canShowMatch && typeof document !== 'undefined' && createPortal(
+        <div
+          className="wb-modal open c-match-modal-backdrop"
+          id="five-gate-match-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="five-gate-match-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPending(null);
+          }}
+        >
+          <div className="wb-box c-match-modal-box">
+            <div className="c-match-modal-head">
+              <div className="c-match-modal-title-group">
+                <span className="dv-pulse-orb cyan" />
+                <div>
+                  <h3 id="five-gate-match-title" className="c-match-modal-title">
+                    五约束亮灯撮合指挥舱 · {pendingFromName} → {pendingToName}
+                  </h3>
+                  <div className="c-match-modal-sub">
+                    <span>订单号 <b>{pending.order.id}</b></span>
+                    <span>载荷 <b>{pending.order.weight_kg} kg</b></span>
+                    {Number.isFinite(pendingEstRev) && (
+                      <span>订单报价 <b style={{ color: '#5fffe0' }}>¥{Number(pendingEstRev).toFixed(2)}</b></span>
+                    )}
+                    <span>派单模式 <b>{dispatchToB ? '模式二 · 派给 B 岗安检' : '模式一 · 指令自动飞行'}</b></span>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="cmd tiny"
+                onClick={() => setPending(null)}
+              >
+                收起撮合 ✕
+              </button>
+            </div>
+
+            {/* 5-Column Horizontal Glowing Constraint Gate Cards */}
+            <div className="c-gate-grid5">
+              {GATE_DEFS.map(([gKey, gLabel], idx) => {
+                const lit = idx + 1 <= gateAnimStep;
+                const passCnt = cands.filter((c) => c.gates?.[gKey]?.ok).length;
+                const topCand = cands[0];
+                const stateCls = !lit ? 'wait' : passCnt > 0 ? 'pass' : 'fail';
+                const detailTxt = lit
+                  ? topCand?.gates?.[gKey]?.detail || (passCnt > 0 ? '已通过实时约束校核' : '暂无运力满足本项阈值')
+                  : '正在同步实时遥测与成本参数…';
+                return (
+                  <div key={gKey} className={`c-gate-card ${stateCls}`}>
+                    <div className="c-gate-card-top">
+                      <span className={`gate-lamp ${stateCls}`} />
+                      <span className="c-gate-card-name">{gLabel}</span>
+                    </div>
+                    <div className="c-gate-card-count">
+                      {lit ? (
+                        <>
+                          <b>{passCnt}</b>
+                          <span>/{cands.length} 架达标</span>
+                        </>
+                      ) : (
+                        <span>校核中…</span>
+                      )}
+                    </div>
+                    <div className="c-gate-card-detail" title={detailTxt}>{detailTxt}</div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {gateAnimStep >= 5 ? (
+              <>
+                <div className={`c-match-summary-bar ${eligibleCount ? 'ok' : overrideEligibleCount ? 'warn' : 'bad'}`}>
+                  <span>
+                    {eligibleCount
+                      ? `✓ 共 ${eligibleCount} 架运力通过全部五项约束，已按综合效能与成本排序，可直接一键派单`
+                      : overrideEligibleCount
+                        ? `⚠ 前四项安全/空域约束达标 ${overrideEligibleCount} 架 · 第⑤项综合毛利未达标，可启用【经营特批派单】`
+                        : '✗ 当前机队没有设备同时通过五项约束，请调整时段/空域或人工复核'}
+                  </span>
+                  <span className="c-match-summary-meta">共校核 {cands.length} 架在网运力</span>
+                </div>
+
+                <div className="c-match-table-wrap">
+                  <table className="wb-table wb-table-compact c-match-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 118 }}>机号 / 机型</th>
+                        <th style={{ width: 112 }}>五约束亮灯</th>
+                        <th style={{ width: 116 }}>距离 / 电量</th>
+                        <th style={{ width: 156 }}>动态成本 / 预计毛利</th>
+                        <th>综合评分与判定说明</th>
+                        <th style={{ width: 132, textAlign: 'right' }}>调度操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cands.map((c) => {
+                        const isRejectedHard = Boolean(c.reject && !c.businessOverrideEligible);
+                        const costTxt = Number.isFinite(c.unit_cost) ? `¥${Number(c.unit_cost).toFixed(2)}` : '—';
+                        const marginNum = Number(c.est_margin);
+                        const hasMargin = Number.isFinite(marginNum);
+                        return (
+                          <tr
+                            key={c.drone}
+                            aria-label={`${c.drone} 派单校核`}
+                            className={isRejectedHard ? 'is-rejected' : c.businessOverrideEligible ? 'is-override' : 'is-eligible'}
+                          >
+                            <td>
+                              <div className="c-mt-drone">
+                                <b className="m-id">{c.drone}</b>
+                                <span>{(c.model || '').replace(/^DJI\s+/i, '')}</span>
+                              </div>
+                              {c.is_aged && <span className="badge warn" style={{ fontSize: 10 }}>老年机降权</span>}
+                            </td>
+                            <td>
+                              <div className="match-gates c-mt-lamps">
+                                {GATE_DEFS.map(([key, label]) => {
+                                  const gate = c.gates?.[key];
+                                  const description = `${label}${gate?.detail ? `：${gate.detail}` : ''}`;
+                                  return (
+                                    <span
+                                      key={key}
+                                      className={`gate-lamp ${gate?.ok ? 'pass' : 'fail'}`}
+                                      role="img"
+                                      title={description}
+                                      aria-label={`${label} ${gate?.ok ? '达标' : '未达标'}`}
+                                    />
+                                  );
+                                })}
+                              </div>
+                            </td>
+                            <td style={{ fontFamily: 'ui-monospace, Consolas, monospace' }}>
+                              <div>{Number.isFinite(c.dist_m) ? `${c.dist_m} m` : '—'}</div>
+                              <div className="muted" style={{ fontSize: 11 }}>
+                                电量 {Number.isFinite(c.battery) ? `${c.battery}%` : '—'}
+                              </div>
+                            </td>
+                            <td style={{ fontFamily: 'ui-monospace, Consolas, monospace' }}>
+                              <div style={{ color: '#fde047' }}>成本 {costTxt}</div>
+                              <div style={{ fontSize: 11.5, color: hasMargin && marginNum >= 0 ? '#34d399' : '#fb7185' }}>
+                                毛利 {hasMargin ? `${marginNum < 0 ? '−' : '+'}¥${Math.abs(marginNum).toFixed(2)}` : '—'}
+                              </div>
+                            </td>
+                            <td>
+                              {c.reject ? (
+                                <span className={c.businessOverrideEligible ? 'c-mt-reason warn' : 'c-mt-reason'}>
+                                  {c.reject}
+                                </span>
+                              ) : (
+                                <div className="c-mt-ok-info">
+                                  <span className="badge ok">评分 {c.score.toFixed(3)}</span>
+                                  <span>全部五项约束通过，推荐优先指派</span>
+                                </div>
+                              )}
+                            </td>
+                            <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                              {!c.reject ? (
+                                <button
+                                  type="button"
+                                  className="ctrl small go"
+                                  disabled={dispatchControlsBusy || isMelt}
+                                  onClick={() => sendDispatchAction('/api/orders/dispatch', pending.order.id, { droneId: c.drone, mode: cDispatchMode })}
+                                >
+                                  {dispatchToB ? '派给 B 岗' : '自动飞行派单'}
+                                </button>
+                              ) : c.businessOverrideEligible ? (
+                                <button
+                                  type="button"
+                                  className="cmd tiny warn business-override c-mt-override-btn"
+                                  disabled={dispatchControlsBusy || isMelt || !matchVerified}
+                                  title={matchVerified ? '前四项约束全部达标，点击可经营特批放行第⑤项毛利约束' : '正在同步最新五约束校核…'}
+                                  onClick={() =>
+                                    setOverrideConfirm({
+                                      orderId: pending.order.id,
+                                      fromPort: pendingFromName,
+                                      toPort: pendingToName,
+                                      weightKg: pending.order.weight_kg,
+                                      droneId: c.drone,
+                                      model: c.model || 'DJI T100S',
+                                      yearSorties: Number(c.year_sorties ?? 0),
+                                      estRevenue: c.est_revenue,
+                                      unitCost: c.unit_cost,
+                                      estMargin: c.est_margin,
+                                      mode: cDispatchMode,
+                                    })
+                                  }
+                                >
+                                  经营特批派单
+                                </button>
+                              ) : (
+                                <span className="muted">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <div className="c-match-scanning">
+                <span className="dv-pulse-orb cyan" />
+                <span>正在逐项亮灯校核 5 维硬约束与单机动态成本…</span>
+              </div>
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
       {overrideConfirm && typeof document !== 'undefined' && createPortal(
         <div
           className={`wb-modal open${overrideClosing ? ' closing' : ''}`}
