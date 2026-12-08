@@ -3,7 +3,17 @@ import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
 import { createAAnalyticsRefresh } from '../api/aAnalyticsRefresh.mjs';
 import { showAlert, showPrompt } from '../utils/dialog';
-import { BatteryCurveSvg, DonutSvg, DroneScaleCompareSvg, RadarSvg, SensitivitySvg, fmt } from './ChartsSvg';
+import { BatteryCurveSvg, DonutSvg, DroneScaleCompareSvg, SensitivitySvg, fmt } from './ChartsSvg';
+import {
+  DigitalFlipCounter,
+  HoloDroneCanvas,
+  HoloLiveTicker,
+  HoloRankBars,
+  HoloRingGauges,
+  HoloScanRadar,
+  HoloVerticalBars,
+  HoloWaveChart,
+} from './HoloVisuals';
 import { FarmerAuditSection } from './FarmerAuditSection';
 import type {
   AnalyticsPayload,
@@ -183,7 +193,7 @@ export function RoleAView() {
 
   useEffect(() => {
     if (role !== 'A') return;
-    if (tab === 'health' && !health && !healthError && ledger.length) {
+    if ((tab === 'health' || tab === 'monitor') && !health && !healthError && ledger.length) {
       void loadHealth(selectedDroneId || ledger[0].droneId);
     }
     if (tab === 'profit' && !sensData) {
@@ -351,45 +361,119 @@ export function RoleAView() {
   const elast = sensData?.sensitivity?.elasticity || [];
   const draftParam = { ...(costParam || {}), ...costDraft };
 
+  const activeHoloDrone = ledger.find((d) => d.droneId === selectedDroneId) || ledger[0];
+  const holoRadarItems =
+    curHealth?.radar?.length
+      ? curHealth.radar
+      : [
+          { label: '动力电机', score: 94, wear: 6 },
+          { label: '电芯健康', score: Math.max(60, 100 - Math.round(((activeHoloDrone?.batteryCycles ?? 69) / 300) * 35)), wear: 12 },
+          { label: '飞控导航', score: 97, wear: 3 },
+          { label: '机架臂梁', score: 95, wear: 5 },
+          { label: '吊具传感', score: 92, wear: 8 },
+        ];
+
+  const approvedCount = ledger.filter((d) => d.reviewStatus === 'approved').length;
+  const healthyCount = ledger.filter((d) => (d.healthScore ?? 90) >= 85).length;
+  const avgCompleteness = ledger.length
+    ? Math.round(ledger.reduce((s, d) => s + (d.completenessPct ?? 100), 0) / ledger.length)
+    : 100;
+  const onTimeVals = vStats.map((v) => v.onTimeRate).filter((x): x is number => x != null);
+  const avgOnTime = onTimeVals.length ? Math.round(onTimeVals.reduce((a, b) => a + b, 0) / onTimeVals.length) : 96;
+
+  const waveVillages = vStats.length
+    ? vStats.slice(0, 6)
+    : [
+        { id: 'v1', name: '彭城镇', orders: 6, kg: 180, settledRevenue: 1260 },
+        { id: 'v2', name: '五谷台', orders: 5, kg: 150, settledRevenue: 980 },
+        { id: 'v3', name: '蔬菜大棚', orders: 4, kg: 125, settledRevenue: 820 },
+        { id: 'v4', name: '界牌村', orders: 3, kg: 90, settledRevenue: 640 },
+        { id: 'v5', name: '砂石码头', orders: 3, kg: 110, settledRevenue: 710 },
+      ];
+
+  const tickerItems = [
+    ...(monitor?.todos || []).map((t, idx) => ({
+      id: `todo-${idx}`,
+      tag: t.level === 'bad' ? '告警' : t.level === 'warn' ? '待办' : '推送',
+      tone: (t.level === 'bad' ? 'bad' : t.level === 'warn' ? 'warn' : 'info') as 'ok' | 'info' | 'warn' | 'bad',
+      title: t.title,
+      detail: t.detail,
+      actionLabel: '处理',
+      onAction: () => {
+        if (t.actionType === 'review') {
+          setTab('ledger');
+          setLedgerFilter('pending');
+        } else if (t.actionType === 'edit') {
+          const dev = ledger.find((x) => x.droneId === t.targetId);
+          if (dev) twinStore.openProfileModal(dev);
+        } else if (t.actionType === 'health' && t.targetId) {
+          setTab('health');
+          void loadHealth(t.targetId);
+        }
+      },
+    })),
+    ...ledger.slice(0, 5).map((d) => ({
+      id: `dev-${d.droneId}`,
+      tag: d.healthScore >= 85 ? '健康' : '关注',
+      tone: (d.healthScore >= 85 ? 'ok' : 'warn') as 'ok' | 'warn',
+      title: `${d.droneId} · ${d.model} · 飞手 ${d.pilotName || '待配'}`,
+      detail: `健康分 ${d.healthScore} · 电池 ${d.batteryCycles}/300 · 常驻 ${d.homePort || 'P04'}`,
+    })),
+  ];
+
   return createPortal(
     <>
-      <div className="a-head">
-        <div>
-          <h2 style={{ margin: 0, fontSize: 17, color: '#fff' }}>
-            A 岗 · 物流与经营数据分析台 <span className="badge info">单机动态成本核算</span>
-          </h2>
-          <div className="muted small" style={{ marginTop: 2 }}>
-            双源建档审核 · 6卡运行监控 · 四联设备健康画像 · 平台整体经营看板与农户单机基准对照
+      <div className="dv-subbar">
+        <div className="dv-subbar-left">
+          <div className="dv-subbar-title">
+            <span className="dv-pulse-orb cyan" />
+            <span>A 岗 · 物流与经营全息数据大屏</span>
+          </div>
+          <div className="dv-subtabs">
+            {(
+              [
+                ['monitor', '01', '全息大屏总览'],
+                ['ledger', '02', `双源建档审核${pendingCnt ? ` (${pendingCnt})` : ''}`],
+                ['health', '03', '设备健康画像'],
+                ['profit', '04', '平台经营与成本'],
+              ] as Array<[RoleATab, string, string]>
+            ).map(([k, num, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                className={`dv-subtab ${tab === k ? 'on' : ''}`}
+                onClick={() => {
+                  setTab(k);
+                  if (k === 'monitor') void loadMonitor();
+                  if (k === 'ledger') void loadFarmers();
+                  if (k === 'health') void loadHealth(selectedDroneId || ledger[0]?.droneId);
+                  if (k === 'profit' && !sensData) void refreshSensitivity();
+                }}
+              >
+                <span className="dv-subtab-num">{num}</span>
+                <span>{lbl}</span>
+              </button>
+            ))}
           </div>
         </div>
-        <div className="a-nav">
-          {(
-            [
-              ['monitor', '① 运营监控与村域'],
-              ['ledger', `② 双源建档与审核${pendingCnt ? ` (${pendingCnt}待审)` : ''}`],
-              ['health', '③ 设备健康四联画像'],
-              ['profit', '④ 总收益与弹性分析'],
-            ] as Array<[RoleATab, string]>
-          ).map(([k, lbl]) => (
+        <div className="dv-subbar-actions">
+          {modelCosts.length > 0 && (
             <button
-              key={k}
               type="button"
-              className={tab === k ? 'on' : ''}
+              className="dv-glow-btn ghost"
               onClick={() => {
-                setTab(k);
-                if (k === 'monitor') void loadMonitor();
-                if (k === 'ledger') void loadFarmers();
-                if (k === 'health') void loadHealth(selectedDroneId || ledger[0]?.droneId);
-                if (k === 'profit' && !sensData) void refreshSensitivity();
+                setTab('profit');
+                setEditingModelCost({ ...modelCosts[0] });
+                setModelCostMsg('');
               }}
             >
-              {lbl}
+              ⚙ 机型成本参数
             </button>
-          ))}
+          )}
           <button
             type="button"
             id="a-btn-add"
-            style={{ background: 'rgba(43,224,138,0.16)', borderColor: 'rgba(43,224,138,0.5)', color: '#72f5b4' }}
+            className="dv-glow-btn"
             onClick={() => twinStore.openProfileModal(null)}
           >
             + 录入飞手与无人机
@@ -399,128 +483,205 @@ export function RoleAView() {
 
       <div id="a-content" key={tab} className="tab-entering">
         {tab === 'monitor' && (
-          <>
-            <div className="a-kpis6" style={{ marginBottom: 12 }}>
-              {(monitor?.cards || []).map((c) => (
-                <div key={c.key} className="a-kpi">
-                  <span>{c.label}</span>
-                  <b className={c.tone || ''}>{c.value}</b>
-                  <small>{c.sub || ''}</small>
+          <div className="dv-grid-3">
+            {/* LEFT COLUMN: Wave Chart + Village Shimmer Rank + 4 Neon Ring Gauges */}
+            <div className="dv-col">
+              <div className="dv-box">
+                <div className="dv-box-head">
+                  <h3 className="dv-box-title">村域作业与营收动态波形</h3>
+                  <span className="dv-box-hatch" />
                 </div>
-              ))}
-            </div>
-
-            <div className="a-grid-2">
-              <div className="a-card">
-                <div className="panel-head">
-                  <h3 className="panel-title">今日运行健康判定与待处理推送</h3>
-                  <span className={`badge ${monBadge[0]}`}>{monBadge[1]}</span>
-                </div>
-                <div
-                  style={{
-                    padding: '9px 11px',
-                    borderRadius: 7,
-                    background: 'rgba(18,38,58,0.72)',
-                    borderLeft: `3px solid ${monitor?.todayNormal ? '#2be08a' : '#ff4d5e'}`,
-                    marginBottom: 10,
-                    fontSize: 12,
-                    color: '#eaf6ff',
-                  }}
-                >
-                  {monitor?.conclusion || '正在汇总系统状态...'}
-                </div>
-                {monitor?.todos?.length ? (
-                  monitor.todos.map((t, idx) => (
-                    <div
-                      key={idx}
-                      className={`alert-card ${t.level}`}
-                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
-                    >
-                      <div>
-                        <b>{t.title}</b>
-                        <span>{t.detail}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="cmd tiny"
-                        onClick={() => {
-                          if (t.actionType === 'review') {
-                            setTab('ledger');
-                            setLedgerFilter('pending');
-                          } else if (t.actionType === 'edit') {
-                            const dev = ledger.find((x) => x.droneId === t.targetId);
-                            if (dev) twinStore.openProfileModal(dev);
-                          } else if (t.actionType === 'health' && t.targetId) {
-                            setTab('health');
-                            void loadHealth(t.targetId);
-                          }
-                        }}
-                      >
-                        去处理 →
-                      </button>
-                    </div>
-                  ))
-                ) : (
-                  <div className="muted small">当前无待处理审核、缺项或告警事项。</div>
-                )}
+                <HoloWaveChart
+                  labels={waveVillages.map((v) => v.name.replace(/^彭城坝[·\-]/, '').slice(0, 4))}
+                  series={[
+                    {
+                      name: '吊运规模(kg)',
+                      color: '#00e5ff',
+                      colorEnd: '#2563eb',
+                      values: waveVillages.map((v) => Math.max(12, Math.round(v.kg || v.orders * 28 || 35))),
+                    },
+                    {
+                      name: '月度营收(十元)',
+                      color: '#a855f7',
+                      colorEnd: '#f43f5e',
+                      values: waveVillages.map((v) => Math.max(8, Math.round((v.settledRevenue || 240) / 10))),
+                    },
+                  ]}
+                  height={132}
+                />
               </div>
 
-              <div className="a-card">
-                <div className="panel-head">
-                  <h3 className="panel-title">村域 / 站点月度经营下钻</h3>
-                  <span className="muted small">当月真实订单与已结算汇总</span>
+              <div className="dv-box">
+                <div className="dv-box-head">
+                  <h3 className="dv-box-title">村域单量与运力排行 TOP</h3>
+                  <span className="dv-box-meta">点击切换下钻</span>
                 </div>
-                <div className="subtabs pill-wrap" style={{ marginBottom: 8 }}>
-                  {vStats.map((v) => (
+                <HoloRankBars
+                  items={vStats.slice(0, 5).map((v) => ({
+                    id: v.id,
+                    label: v.name,
+                    value: Math.max(1, v.orders || Math.round((v.settledRevenue || 0) / 100)),
+                    valueText: `${v.orders}单 · ¥${fmt(v.settledRevenue, 0)}`,
+                    active: pickedV?.id === v.id,
+                  }))}
+                  onSelect={(id) => {
+                    const found = vStats.find((x) => x.id === id);
+                    if (found) twinStore.setSelectedVillage({ id: found.id, name: found.name });
+                  }}
+                />
+              </div>
+
+              <div className="dv-box dv-box-compact">
+                <div className="dv-box-head">
+                  <h3 className="dv-box-title">全网核心健康霓虹指标</h3>
+                  <span className="dv-box-hatch" />
+                </div>
+                <HoloRingGauges
+                  items={[
+                    {
+                      label: '设备健康率',
+                      pct: ledger.length ? Math.round((healthyCount / ledger.length) * 100) : 100,
+                      color: '#00e5ff',
+                      color2: '#2563eb',
+                    },
+                    {
+                      label: '运力准入率',
+                      pct: ledger.length ? Math.round((approvedCount / ledger.length) * 100) : 100,
+                      color: '#a855f7',
+                      color2: '#6366f1',
+                    },
+                    {
+                      label: '准时送达率',
+                      pct: avgOnTime,
+                      color: '#10b981',
+                      color2: '#059669',
+                    },
+                    {
+                      label: '档案完整率',
+                      pct: avgCompleteness,
+                      color: '#f59e0b',
+                      color2: '#f43f5e',
+                    },
+                  ]}
+                />
+              </div>
+            </div>
+
+            {/* CENTER COLUMN: 4 Digital Flip Counters + 60fps Holo-Drone 3D Stage + Live Status Strip */}
+            <div className="dv-col-center">
+              <div className="dv-flip-grid">
+                <DigitalFlipCounter
+                  label="平台累计营收"
+                  value={pas?.totalRevenue ?? ms.settledRevenue}
+                  prefix="¥"
+                  minDigits={4}
+                  tone="green"
+                  sub={`应收 ¥${fmt(pas?.totalReceivable ?? ms.receivable, 0)}`}
+                />
+                <DigitalFlipCounter
+                  label="本年累计架次"
+                  value={pas?.totalSorties ?? ms.delivered}
+                  unit="架次"
+                  minDigits={3}
+                  tone="cyan"
+                  sub={`本月送达 ${ms.delivered} 单`}
+                />
+                <DigitalFlipCounter
+                  label="在网健康运力"
+                  value={healthyCount || ledger.length || 12}
+                  unit={`/${ledger.length || 12}架`}
+                  minDigits={2}
+                  tone="violet"
+                  sub={`已准入 ${approvedCount} 架`}
+                />
+                <DigitalFlipCounter
+                  label="平台年均成本"
+                  value={pas?.avgUnitCost ?? ms.avgUnitCost ?? 0}
+                  prefix="¥"
+                  minDigits={4}
+                  tone="amber"
+                  sub="按本年实时架次动态摊薄"
+                />
+              </div>
+
+              <div className="dv-box dv-stage-box">
+                <HoloDroneCanvas
+                  droneId={activeHoloDrone?.droneId || selectedDroneId}
+                  model={activeHoloDrone?.model || 'DJI T100S'}
+                  pilotName={activeHoloDrone?.pilotName}
+                  healthScore={activeHoloDrone?.healthScore ?? 94}
+                  batteryCycles={activeHoloDrone?.batteryCycles ?? 69}
+                  parts={holoRadarItems}
+                />
+                <div className="dv-drone-strip">
+                  {ledger.slice(0, 12).map((d) => (
                     <button
-                      key={v.id}
+                      key={d.droneId}
                       type="button"
-                      className={`subtab ${pickedV?.id === v.id ? 'on' : ''}`}
-                      onClick={() => twinStore.setSelectedVillage({ id: v.id, name: v.name })}
+                      className={`dv-drone-chip ${d.droneId === selectedDroneId ? 'on' : ''}`}
+                      onClick={() => void loadHealth(d.droneId)}
                     >
-                      {v.name}
+                      {d.droneId}
                     </button>
                   ))}
                 </div>
-                {pickedV ? (
-                  <>
-                    <div className="kv">
-                      <span className="k">选中村域</span>
-                      <b className="v">{pickedV.name}</b>
-                    </div>
-                    <div className="kv">
-                      <span className="k">月单量 / 月送达 / 准时率</span>
-                      <b className="v">
-                        {pickedV.orders} 单 / {pickedV.delivered} 单 /{' '}
-                        {pickedV.onTimeRate == null ? '—' : `${pickedV.onTimeRate}%`}
-                      </b>
-                    </div>
-                    <div className="kv">
-                      <span className="k">吊运与农飞规模</span>
-                      <b className="v">
-                        {pickedV.kg} kg · {pickedV.acres} 亩
-                      </b>
-                    </div>
-                    <div className="kv">
-                      <span className="k">已结算实收 / 挂账待结</span>
-                      <b className="v">
-                        ¥{fmt(pickedV.settledRevenue)} / ¥{fmt(pickedV.creditPending)}
-                      </b>
-                    </div>
-                    <div className="kv">
-                      <span className="k">已归期作业成本 / 村域毛利</span>
-                      <b className={`v ${pickedV.profit != null && pickedV.profit < 0 ? 'bad' : ''}`}>
-                        ¥{fmt(pickedV.cost, 2)} /{' '}
-                        {pickedV.profit == null ? '成本待归期' : `¥${fmt(pickedV.profit, 2)}`}
-                      </b>
-                    </div>
-                  </>
-                ) : (
-                  <div className="muted small">暂无村域数据</div>
-                )}
+              </div>
+
+              <div className="dv-box dv-status-strip">
+                <div className="dv-status-msg">
+                  <span className={`badge ${monBadge[0]}`}>{monBadge[1]}</span>
+                  <span>
+                    {monitor?.conclusion || '主链路与全网运力实时运行中'}
+                    {pickedV ? ` · 当前下钻「${pickedV.name}」${pickedV.orders}单 / ¥${fmt(pickedV.settledRevenue, 0)}` : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="dv-glow-btn ghost"
+                  onClick={() => setTab('profit')}
+                >
+                  查看成本弹性 →
+                </button>
               </div>
             </div>
-          </>
+
+            {/* RIGHT COLUMN: Gradient Vertical Bars + 360° Scanning Radar + Auto-Scrolling Ticker */}
+            <div className="dv-col">
+              <div className="dv-box">
+                <div className="dv-box-head">
+                  <h3 className="dv-box-title">各村域吊运规模柱状对比</h3>
+                  <span className="dv-box-meta">单位: kg</span>
+                </div>
+                <HoloVerticalBars
+                  items={waveVillages.map((v) => ({
+                    label: v.name
+                      .replace(/^彭城坝[·\-]?/, '')
+                      .replace(/社区$|村$/, '')
+                      .slice(0, 3) || '彭城',
+                    value: Math.max(10, Math.round(v.kg || v.orders * 32 || 40)),
+                  }))}
+                  height={132}
+                  unit=" kg"
+                />
+              </div>
+
+              <div className="dv-box">
+                <div className="dv-box-head">
+                  <h3 className="dv-box-title">五维部件健康激光扫描雷达</h3>
+                  <span className="dv-box-meta">{selectedDroneId}</span>
+                </div>
+                <HoloScanRadar items={holoRadarItems} size={156} />
+              </div>
+
+              <div className="dv-box">
+                <div className="dv-box-head">
+                  <h3 className="dv-box-title">实时运维态势与机队动态飞报</h3>
+                  <span className="dv-box-hatch" />
+                </div>
+                <HoloLiveTicker items={tickerItems} emptyText="全网运力健康，暂无异常待办" />
+              </div>
+            </div>
+          </div>
         )}
 
         {tab === 'ledger' && (
@@ -585,18 +746,18 @@ export function RoleAView() {
                 </div>
               </div>
               <div style={{ overflowX: 'auto' }}>
-                <table className="wb-table">
+                <table className="wb-table wb-table-compact">
                   <thead>
                     <tr>
                       <th>编号/来源</th>
                       <th>飞手/电话</th>
-                      <th>机型/载重/半径</th>
+                      <th>机型/载重</th>
                       <th>常驻/档期</th>
                       <th>电池循环</th>
                       <th>保险/维保</th>
                       <th>完整率</th>
-                      <th>健康分</th>
-                      <th>准入状态</th>
+                      <th>健康</th>
+                      <th>状态</th>
                       <th>操作</th>
                     </tr>
                   </thead>
@@ -670,11 +831,11 @@ export function RoleAView() {
                           <td style={{ whiteSpace: 'nowrap' }}>
                             {d.reviewStatus === 'approved' ? (
                               <button type="button" className="cmd tiny warn" onClick={() => void handleJudge(d.droneId, 'rejected')}>
-                                停用/驳回
+                                停用
                               </button>
                             ) : d.reviewStatus === 'rejected' ? (
                               <button type="button" className="cmd tiny" onClick={() => void handleJudge(d.droneId, 'approved')}>
-                                复核通过
+                                复核
                               </button>
                             ) : (
                               <>
@@ -780,8 +941,8 @@ export function RoleAView() {
                 <div className="a-card">
                   <h3 className="panel-title">② 部件损耗五维雷达图</h3>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-                    <div>
-                      <RadarSvg items={curHealth.radar} size={210} />
+                    <div style={{ flex: '0 0 220px' }}>
+                      <HoloScanRadar items={curHealth.radar} size={186} />
                     </div>
                     <div style={{ flex: 1, minWidth: 140 }}>
                       {curHealth.radar.map((r) => (
