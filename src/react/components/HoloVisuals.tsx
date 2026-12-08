@@ -1554,51 +1554,104 @@ export function HoloDroneCanvas({
 }
 
 /* ============================================================================
- * 10. PengchengbaHoloMapCanvas — D岗中央主视觉：彭城坝发光轮廓 + 动态弧形流光飞线地图
+ * 10. PengchengbaHoloMapCanvas — D岗中央主视觉：彭城坝真实地理边界(3.655km²) + GPS精确站点 + 流光飞线
  * ========================================================================== */
 export interface MapHubPoint {
   id: string;
   name: string;
-  lon?: number;
-  lat?: number;
-  x?: number;
-  z?: number;
+  lon?: number | string;
+  lat?: number | string;
+  role?: string;
 }
 
 export interface MapActiveFlight {
   id: string;
   fromId?: string;
   toId?: string;
+  lon?: number;
+  lat?: number;
+  status?: string;
   progress?: number;
 }
 
-const FALLBACK_HUBS: MapHubPoint[] = [
-  { id: 'P01', name: '彭城镇枢纽', lon: 106.013, lat: 31.464 },
-  { id: 'P02', name: '遗址台地', lon: 106.004, lat: 31.471 },
-  { id: 'P03', name: '蔬菜大棚', lon: 106.023, lat: 31.469 },
-  { id: 'P04', name: '五谷台村', lon: 106.008, lat: 31.456 },
-  { id: 'P05', name: '砂石码头', lon: 106.026, lat: 31.457 },
-  { id: 'P06', name: '果林示范区', lon: 105.999, lat: 31.462 },
-  { id: 'P07', name: '稻香片区', lon: 106.017, lat: 31.475 },
-  { id: 'P08', name: '界牌村路口', lon: 106.021, lat: 31.451 },
+export interface MapNoFlyZone {
+  id: string;
+  name: string;
+  active?: boolean;
+  lat?: number;
+  lon?: number;
+  radiusM?: number;
+  shape?: string;
+  polygon?: Array<[number, number] | { lat: number; lon: number }>;
+}
+
+// 彭城坝真实外轮廓（来自 data/geo_v2.json，面积 3.655 km²，[lat, lon]）
+const PENGCHENGBA_BOUNDARY_GPS: Array<[number, number]> = [
+  [31.482112, 106.003475],
+  [31.480099, 106.012487],
+  [31.474243, 106.021714],
+  [31.467838, 106.022787],
+  [31.462713, 106.015277],
+  [31.462347, 106.007767],
+  [31.466922, 106.002617],
+  [31.471498, 105.997682],
+  [31.476988, 105.997682],
 ];
+
+// 彭城坝东/北外侧嘉陵江江湾参考水道（[lat, lon]）
+const JIALING_RIVER_GPS: Array<[number, number]> = [
+  [31.4842, 106.0048],
+  [31.4818, 106.0138],
+  [31.4754, 106.0234],
+  [31.4676, 106.0246],
+  [31.4614, 106.0176],
+];
+
+// 真实 10 站点基准坐标（来自 data/geo_v2.json，用于后端未返回或缺经纬度时兜底）
+const REAL_PENGCHENGBA_HUBS: Record<
+  string,
+  { id: string; name: string; lat: number; lon: number; role: string; dx: number; dy: number; align: CanvasTextAlign }
+> = {
+  P01: { id: 'P01', name: '砂石码头', lat: 31.477354, lon: 106.012273, role: 'daily', dx: 8, dy: 4, align: 'left' },
+  P02: { id: 'P02', name: '遗址台地', lat: 31.479733, lon: 106.009912, role: 'daily', dx: 8, dy: -6, align: 'left' },
+  P03: { id: 'P03', name: '蔬菜大棚', lat: 31.464188, lon: 106.016994, role: 'daily', dx: 7, dy: 5, align: 'left' },
+  P04: { id: 'P04', name: '彭城镇场镇', lat: 31.464543, lon: 106.013346, role: 'daily', dx: -8, dy: 13, align: 'center' },
+  P05: { id: 'P05', name: '五谷台村', lat: 31.469302, lon: 106.009483, role: 'daily', dx: 9, dy: 3, align: 'left' },
+  P06: { id: 'P06', name: '圆觉寺村', lat: 31.466373, lon: 106.005621, role: 'daily', dx: -6, dy: 13, align: 'center' },
+  P07: { id: 'P07', name: '界牌村', lat: 31.470400, lon: 106.001759, role: 'daily', dx: -8, dy: 11, align: 'right' },
+  P08: { id: 'P08', name: '刘家庙村', lat: 31.476073, lon: 105.999827, role: 'daily', dx: 8, dy: -6, align: 'left' },
+  P09: { id: 'P09', name: '徐垭村', lat: 31.481563, lon: 106.003904, role: 'daily', dx: 0, dy: -11, align: 'center' },
+  P10: { id: 'P10', name: '王家山(备降)', lat: 31.473328, lon: 105.998111, role: 'standby', dx: 8, dy: 4, align: 'left' },
+};
+
+const FALLBACK_HUBS: MapHubPoint[] = Object.values(REAL_PENGCHENGBA_HUBS).map((p) => ({
+  id: p.id,
+  name: p.name,
+  lat: p.lat,
+  lon: p.lon,
+  role: p.role,
+}));
 
 export function PengchengbaHoloMapCanvas({
   hubs,
   flights,
+  zones,
   activeDronesCount,
   ordersToday,
 }: {
   hubs?: MapHubPoint[];
   flights?: MapActiveFlight[];
+  zones?: MapNoFlyZone[];
   activeDronesCount: number;
   ordersToday: number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hubsRef = useRef(hubs);
   const flightsRef = useRef(flights);
+  const zonesRef = useRef(zones);
   hubsRef.current = hubs;
   flightsRef.current = flights;
+  zonesRef.current = zones;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1628,30 +1681,41 @@ export function PengchengbaHoloMapCanvas({
     ro.observe(canvas);
 
     // Ambient map stars
-    const stars = Array.from({ length: 48 }, () => ({
+    const stars = Array.from({ length: 44 }, () => ({
       x: Math.random(),
       y: Math.random(),
-      r: 0.7 + Math.random() * 1.4,
+      r: 0.7 + Math.random() * 1.3,
       p: Math.random() * Math.PI * 2,
     }));
 
-    // Stylized Pengchengba regional contour (normalized 0..1)
-    const contour: Array<[number, number]> = [
-      [0.14, 0.36],
-      [0.24, 0.19],
-      [0.42, 0.14],
-      [0.64, 0.17],
-      [0.82, 0.28],
-      [0.89, 0.48],
-      [0.83, 0.71],
-      [0.68, 0.85],
-      [0.47, 0.88],
-      [0.27, 0.82],
-      [0.14, 0.68],
-      [0.09, 0.51],
+    // True metric aspect-ratio projection around Pengchengba center (31.472°N, 106.010°E)
+    const refLat = 31.472;
+    const cosLat = Math.cos((refLat * Math.PI) / 180); // ~0.8529
+    const allBoundaryLons = PENGCHENGBA_BOUNDARY_GPS.map(([, lon]) => lon);
+    const allBoundaryLats = PENGCHENGBA_BOUNDARY_GPS.map(([lat]) => lat);
+    const minLon = Math.min(...allBoundaryLons) - 0.0012;
+    const maxLon = Math.max(...allBoundaryLons) + 0.0022; // extra room on east for Jialing River bend
+    const minLat = Math.min(...allBoundaryLats) - 0.0012;
+    const maxLat = Math.max(...allBoundaryLats) + 0.0014;
+    const spanMetricX = (maxLon - minLon) * cosLat;
+    const spanMetricY = maxLat - minLat;
+
+    // Backbone network pairs grounded in real Pengchengba hub topology (P04/P05 hubs -> surrounding villages)
+    const backbonePairs: Array<[string, string, string, number]> = [
+      ['P04', 'P05', '#00e5ff', 0.34],
+      ['P04', 'P03', '#34d399', 0.42],
+      ['P04', 'P06', '#38bdf8', 0.36],
+      ['P04', 'P01', '#fbbf24', 0.28],
+      ['P05', 'P01', '#00e5ff', 0.32],
+      ['P05', 'P02', '#a855f7', 0.30],
+      ['P05', 'P07', '#38bdf8', 0.35],
+      ['P05', 'P08', '#a855f7', 0.29],
+      ['P05', 'P09', '#34d399', 0.27],
+      ['P01', 'P02', '#00ffc8', 0.44],
+      ['P06', 'P07', '#fbbf24', 0.38],
+      ['P08', 'P09', '#38bdf8', 0.36],
     ];
 
-    const arcColors = ['#00e5ff', '#38bdf8', '#a855f7', '#34d399', '#fbbf24'];
     const startTs = performance.now();
 
     const draw = (now: number) => {
@@ -1660,96 +1724,134 @@ export function PengchengbaHoloMapCanvas({
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, w, h);
 
-      // Map bounds — generously fill center stage
-      const padX = w * 0.04;
-      const padY = h * 0.06;
-      const mw = w - padX * 2;
-      const mh = h - padY * 2;
+      // Uniform aspect-preserving fit inside canvas
+      const padX = Math.max(26, w * 0.07);
+      const padY = Math.max(24, h * 0.07);
+      const availW = Math.max(120, w - padX * 2);
+      const availH = Math.max(120, h - padY * 2);
+      const degScale = Math.min(availW / spanMetricX, availH / spanMetricY);
+      const usedW = spanMetricX * degScale;
+      const usedH = spanMetricY * degScale;
+      const originX = (w - usedW) / 2;
+      const originY = (h - usedH) / 2;
+
+      const geoToPx = (lat: number, lon: number, dy = 0): [number, number] => {
+        const px = originX + (lon - minLon) * cosLat * degScale;
+        const py = originY + (maxLat - lat) * degScale + dy;
+        return [px, py];
+      };
+      const metersToPx = (meters: number) => (meters / 111320) * degScale;
 
       // Ambient nebula glow
       const bg = ctx.createRadialGradient(w * 0.5, h * 0.5, 16, w * 0.5, h * 0.5, Math.max(w, h) * 0.58);
-      bg.addColorStop(0, 'rgba(14, 116, 224, 0.26)');
-      bg.addColorStop(0.55, 'rgba(15, 23, 66, 0.14)');
+      bg.addColorStop(0, 'rgba(14, 116, 224, 0.24)');
+      bg.addColorStop(0.55, 'rgba(15, 23, 66, 0.12)');
       bg.addColorStop(1, 'rgba(2, 8, 24, 0)');
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
 
       // Twinkling background stars
       stars.forEach((s) => {
-        const a = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2.1 + s.p));
+        const a = 0.22 + 0.52 * (0.5 + 0.5 * Math.sin(t * 2.1 + s.p));
         ctx.fillStyle = `rgba(125, 211, 252, ${a.toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
         ctx.fill();
       });
 
-      // Helper to trace contour with Y offset for 3D extrusion thickness
-      const traceContour = (dy: number) => {
+      // 1. Jialing River Bend Ribbon along East / Northeast outer shoreline
+      ctx.save();
+      ctx.beginPath();
+      JIALING_RIVER_GPS.forEach(([lat, lon], idx) => {
+        const [rx, ry] = geoToPx(lat, lon);
+        if (idx === 0) ctx.moveTo(rx, ry);
+        else ctx.lineTo(rx, ry);
+      });
+      ctx.strokeStyle = 'rgba(14, 165, 233, 0.22)';
+      ctx.lineWidth = 14;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([8, 8]);
+      ctx.lineDashOffset = -t * 16;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const [rlx, rly] = geoToPx(31.4765, 106.0235);
+      ctx.font = '500 9.5px "Segoe UI", "PingFang SC", sans-serif';
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.72)';
+      ctx.textAlign = 'right';
+      ctx.fillText('嘉陵江湾', Math.min(w - 8, rlx + 10), rly - 4);
+      ctx.restore();
+
+      // 2. Real Pengchengba 3D-Extruded Boundary Polygon (from data/geo_v2.json)
+      const traceBoundary = (dy: number) => {
         ctx.beginPath();
-        contour.forEach(([nx, ny], idx) => {
-          const px = padX + nx * mw;
-          const py = padY + ny * mh + dy;
+        PENGCHENGBA_BOUNDARY_GPS.forEach(([lat, lon], idx) => {
+          const [px, py] = geoToPx(lat, lon, dy);
           if (idx === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         });
         ctx.closePath();
       };
 
-      // 3D Extruded glowing base plates
-      traceContour(11);
+      traceBoundary(11);
       ctx.fillStyle = 'rgba(8, 30, 82, 0.65)';
       ctx.fill();
       ctx.strokeStyle = 'rgba(37, 99, 235, 0.45)';
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      traceContour(5);
+      traceBoundary(5);
       ctx.fillStyle = 'rgba(12, 46, 112, 0.72)';
       ctx.fill();
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
       ctx.lineWidth = 1.2;
       ctx.stroke();
 
-      // Top glowing map face + clipped cyber grid & scan wave
+      // Top glowing map face + clipped real GPS grid & holographic scan wave
       ctx.save();
-      traceContour(0);
-      const mapFill = ctx.createLinearGradient(padX, padY, padX + mw, padY + mh);
-      mapFill.addColorStop(0, 'rgba(10, 42, 102, 0.82)');
-      mapFill.addColorStop(0.5, 'rgba(7, 29, 76, 0.88)');
-      mapFill.addColorStop(1, 'rgba(16, 36, 92, 0.82)');
+      traceBoundary(0);
+      const mapFill = ctx.createLinearGradient(originX, originY, originX + usedW, originY + usedH);
+      mapFill.addColorStop(0, 'rgba(10, 44, 106, 0.84)');
+      mapFill.addColorStop(0.5, 'rgba(7, 29, 76, 0.90)');
+      mapFill.addColorStop(1, 'rgba(16, 38, 96, 0.84)');
       ctx.fillStyle = mapFill;
       ctx.fill();
       ctx.clip();
 
-      // Fine lat/lon grid inside contour
+      // Metric lat/lon micro-grid (every ~250m)
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
       ctx.lineWidth = 0.8;
-      for (let gx = padX; gx < padX + mw; gx += 26) {
+      const gridStepPx = Math.max(18, metersToPx(250));
+      for (let gx = originX; gx < originX + usedW; gx += gridStepPx) {
         ctx.beginPath();
-        ctx.moveTo(gx, padY);
-        ctx.lineTo(gx, padY + mh);
+        ctx.moveTo(gx, originY);
+        ctx.lineTo(gx, originY + usedH);
         ctx.stroke();
       }
-      for (let gy = padY; gy < padY + mh; gy += 22) {
+      for (let gy = originY; gy < originY + usedH; gy += gridStepPx) {
         ctx.beginPath();
-        ctx.moveTo(padX, gy);
-        ctx.lineTo(padX + mw, gy);
+        ctx.moveTo(originX, gy);
+        ctx.lineTo(originX + usedW, gy);
         ctx.stroke();
       }
 
-      // Sweeping holographic wave across Pengchengba map
-      const sweepX = padX + (((t * 0.24) % 1.4) - 0.2) * mw;
+      // Sweeping holographic wave across real Pengchengba peninsula
+      const sweepX = originX + (((t * 0.24) % 1.4) - 0.2) * usedW;
       const swg = ctx.createLinearGradient(sweepX - 42, 0, sweepX + 42, 0);
       swg.addColorStop(0, 'rgba(0, 229, 255, 0)');
       swg.addColorStop(0.5, 'rgba(0, 229, 255, 0.22)');
       swg.addColorStop(1, 'rgba(0, 229, 255, 0)');
       ctx.fillStyle = swg;
-      ctx.fillRect(sweepX - 42, padY, 84, mh);
+      ctx.fillRect(sweepX - 42, originY, 84, usedH);
       ctx.restore();
 
-      // Bright neon outer boundary outline
+      // Bright neon outer Pengchengba boundary outline
       ctx.save();
-      traceContour(0);
+      traceBoundary(0);
       ctx.strokeStyle = '#00e5ff';
       ctx.lineWidth = 2;
       ctx.shadowColor = '#00e5ff';
@@ -1757,56 +1859,77 @@ export function PengchengbaHoloMapCanvas({
       ctx.stroke();
       ctx.restore();
 
-      // Arrange real hubs in a balanced star-burst radial topology around the central town hub
-      // so every village label & parabolic comet flight arc fans out cleanly across Pengchengba!
-      const srcHubs = hubsRef.current && hubsRef.current.length >= 3 ? hubsRef.current.slice(0, 10) : FALLBACK_HUBS;
-      const centerIdx = Math.max(
-        0,
-        srcHubs.findIndex((p) => /场镇|枢纽|彭城镇/.test(p.name))
-      );
-      const radialSlots: Array<[number, number]> = [
-        [0.50, 0.49], // central hub
-        [0.29, 0.28],
-        [0.64, 0.25],
-        [0.78, 0.43],
-        [0.73, 0.67],
-        [0.54, 0.77],
-        [0.31, 0.73],
-        [0.20, 0.54],
-        [0.45, 0.23],
-        [0.66, 0.52],
-      ];
+      // 3. Active No-Fly Zones (Real GPS overlay)
+      (zonesRef.current || []).forEach((z) => {
+        if (!z.active) return;
+        ctx.save();
+        if (z.shape === 'polygon' && Array.isArray(z.polygon) && z.polygon.length >= 3) {
+          ctx.beginPath();
+          z.polygon.forEach((pt, idx) => {
+            const plat = Array.isArray(pt) ? pt[0] : pt.lat;
+            const plon = Array.isArray(pt) ? pt[1] : pt.lon;
+            const [zx, zy] = geoToPx(Number(plat), Number(plon));
+            if (idx === 0) ctx.moveTo(zx, zy);
+            else ctx.lineTo(zx, zy);
+          });
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.22)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(251, 113, 133, 0.85)';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+        } else if (Number.isFinite(Number(z.lat)) && Number.isFinite(Number(z.lon))) {
+          const [zx, zy] = geoToPx(Number(z.lat), Number(z.lon));
+          const radPx = Math.max(10, metersToPx(Number(z.radiusM || 150)));
+          ctx.beginPath();
+          ctx.arc(zx, zy, radPx, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.2)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(251, 113, 133, 0.85)';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+        }
+        ctx.restore();
+      });
 
-      let slotPtr = 1;
-      const projected = srcHubs.map((p, idx) => {
-        const isCenter = idx === centerIdx;
-        const [rx, ry] = isCenter ? radialSlots[0] : radialSlots[slotPtr++ % radialSlots.length];
-        const px = padX + mw * rx;
-        const py = padY + mh * ry;
+      // 4. Project ALL 10 Real GPS Hubs (properly converting string DECIMALs via Number() + ensuring P10 standby is included)
+      const baseHubs = hubsRef.current && hubsRef.current.length >= 3 ? [...hubsRef.current] : [...FALLBACK_HUBS];
+      if (!baseHubs.some((h) => h.id === 'P10')) {
+        const p10 = REAL_PENGCHENGBA_HUBS.P10;
+        baseHubs.push({ id: p10.id, name: p10.name, lat: p10.lat, lon: p10.lon, role: p10.role });
+      }
+      const projected = baseHubs.map((p) => {
+        const ref = REAL_PENGCHENGBA_HUBS[p.id];
+        const parsedLat = Number(p.lat);
+        const parsedLon = Number(p.lon);
+        const lat = Number.isFinite(parsedLat) && parsedLat > 20 ? parsedLat : ref?.lat ?? refLat;
+        const lon = Number.isFinite(parsedLon) && parsedLon > 90 ? parsedLon : ref?.lon ?? 106.01;
+        const [px, py] = geoToPx(lat, lon);
+        const isMainHub = p.id === 'P04' || p.id === 'P05';
+        const isStandby = p.role === 'standby' || p.id === 'P10';
+        const cleanName =
+          ref?.name ||
+          p.name
+            .replace(/^彭城坝[·\-]/, '')
+            .replace(/村驿站|村聚居|村路口|村空坪|村垭口/g, '村')
+            .slice(0, 6);
         return {
           id: p.id,
-          name: p.name.replace(/^彭城坝[·\-]/, '').replace(/村驿站|村聚居|村路口|村空坪|村垭口/g, '村'),
+          name: cleanName,
           x: px,
           y: py,
-          major: isCenter || idx === 1 || idx === 3,
-          isCenter,
+          major: isMainHub,
+          standby: isStandby,
+          dx: ref?.dx ?? 0,
+          dy: ref?.dy ?? 13,
+          align: ref?.align ?? ('center' as CanvasTextAlign),
         };
       });
       const hubById = new Map(projected.map((p) => [p.id, p]));
 
-      // Build animated parabolic flight arcs radiating 360° from central hub + cross-village arcs
-      const pairs: Array<[number, number, string, number]> = [];
-      for (let i = 0; i < projected.length; i++) {
-        if (i === centerIdx) continue;
-        pairs.push([centerIdx, i, arcColors[i % arcColors.length], 0.30 + (i % 4) * 0.08]);
-      }
-      if (projected.length >= 6) {
-        pairs.push([1, 3, '#a855f7', 0.34]);
-        pairs.push([2, 5, '#34d399', 0.38]);
-        pairs.push([4, 6, '#fbbf24', 0.36]);
-        pairs.push([7, 2, '#00e5ff', 0.41]);
-      }
-
+      // 5. Animated Parabolic Comet Flight Arcs along Real Village Corridors
       const drawArc = (
         ax: number,
         ay: number,
@@ -1818,17 +1941,15 @@ export function PengchengbaHoloMapCanvas({
       ) => {
         const mx = (ax + bx) / 2;
         const dist = Math.hypot(bx - ax, by - ay);
-        const my = (ay + by) / 2 - Math.min(62, Math.max(24, dist * 0.32));
+        const my = (ay + by) / 2 - Math.min(54, Math.max(18, dist * 0.28));
 
-        // Base faint trajectory
         ctx.beginPath();
         ctx.moveTo(ax, ay);
         ctx.quadraticCurveTo(mx, my, bx, by);
-        ctx.strokeStyle = boost ? `${color}88` : `${color}36`;
-        ctx.lineWidth = boost ? 1.8 : 1.1;
+        ctx.strokeStyle = boost ? `${color}99` : `${color}34`;
+        ctx.lineWidth = boost ? 1.8 : 1.05;
         ctx.stroke();
 
-        // Comet trail shooting along Bezier curve
         const tailLen = 0.24;
         const steps = 14;
         for (let s = 0; s < steps; s++) {
@@ -1845,12 +1966,11 @@ export function PengchengbaHoloMapCanvas({
           ctx.lineTo(qx(u1), qy(u1));
           ctx.strokeStyle = color;
           ctx.globalAlpha = alpha;
-          ctx.lineWidth = (1 - s / steps) * (boost ? 3.2 : 2.3);
+          ctx.lineWidth = (1 - s / steps) * (boost ? 3.2 : 2.2);
           ctx.stroke();
         }
         ctx.globalAlpha = 1;
 
-        // Luminous comet head
         if (progress >= 0 && progress <= 1) {
           const u = progress;
           const hx = (1 - u) * (1 - u) * ax + 2 * (1 - u) * u * mx + u * u * bx;
@@ -1860,68 +1980,125 @@ export function PengchengbaHoloMapCanvas({
           ctx.shadowColor = color;
           ctx.shadowBlur = 12;
           ctx.beginPath();
-          ctx.arc(hx, hy, boost ? 3.4 : 2.5, 0, Math.PI * 2);
+          ctx.arc(hx, hy, boost ? 3.4 : 2.4, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
       };
 
-      pairs.forEach(([i, j, col, spd], idx) => {
-        const a = projected[i];
-        const b = projected[j];
+      backbonePairs.forEach(([fromId, toId, col, spd], idx) => {
+        const a = hubById.get(fromId);
+        const b = hubById.get(toId);
         if (!a || !b) return;
-        const p = (t * spd + idx * 0.23) % 1.25;
+        const p = (t * spd + idx * 0.21) % 1.25;
         drawArc(a.x, a.y, b.x, b.y, col, p);
       });
 
-      // Overlay real active flights brightly
+      // Overlay live active flights + live GPS drone blips
       (flightsRef.current || []).forEach((f, idx) => {
         const a = f.fromId ? hubById.get(f.fromId) : undefined;
         const b = f.toId ? hubById.get(f.toId) : undefined;
         if (a && b) {
           drawArc(a.x, a.y, b.x, b.y, '#00ffc8', f.progress ?? ((t * 0.5 + idx * 0.2) % 1), true);
         }
+        const dLat = Number(f.lat);
+        const dLon = Number(f.lon);
+        if (Number.isFinite(dLat) && Number.isFinite(dLon) && dLat > 20 && dLon > 90) {
+          const [dx, dy] = geoToPx(dLat, dLon);
+          ctx.save();
+          ctx.fillStyle = '#00ffc8';
+          ctx.shadowColor = '#00ffc8';
+          ctx.shadowBlur = 10;
+          ctx.beginPath();
+          ctx.arc(dx, dy, 3.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
       });
 
-      // Draw pulsing village hub beacons + light pillars + labels
+      // 6. Pulsing Village Hub Beacons + Light Pillars + Non-Overlapping Smart Labels
       projected.forEach((p, idx) => {
-        const pulse = (t * 0.8 + idx * 0.27) % 1;
-        // Expanding concentric ring
-        ctx.strokeStyle = p.major ? `rgba(251, 191, 36, ${(1 - pulse) * 0.78})` : `rgba(0, 229, 255, ${(1 - pulse) * 0.65})`;
-        ctx.lineWidth = 1.3;
+        const pulse = (t * 0.78 + idx * 0.23) % 1;
+        const ringColor = p.major
+          ? `rgba(251, 191, 36, ${(1 - pulse) * 0.82})`
+          : p.standby
+            ? `rgba(192, 132, 252, ${(1 - pulse) * 0.65})`
+            : `rgba(0, 229, 255, ${(1 - pulse) * 0.65})`;
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 1.25;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 4 + pulse * (p.major ? 18 : 13), 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 3.5 + pulse * (p.major ? 16 : 11), 0, Math.PI * 2);
         ctx.stroke();
 
-        // Vertical light pillar on major hubs
         if (p.major) {
-          const pg = ctx.createLinearGradient(p.x, p.y, p.x, p.y - 26);
+          const pg = ctx.createLinearGradient(p.x, p.y, p.x, p.y - 24);
           pg.addColorStop(0, 'rgba(251, 191, 36, 0.85)');
           pg.addColorStop(1, 'rgba(251, 191, 36, 0)');
           ctx.strokeStyle = pg;
-          ctx.lineWidth = 2.4;
+          ctx.lineWidth = 2.2;
           ctx.beginPath();
           ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x, p.y - 26);
+          ctx.lineTo(p.x, p.y - 24);
           ctx.stroke();
         }
 
-        // Hub core beacon
         ctx.save();
-        ctx.fillStyle = p.major ? '#fde047' : '#7ef9ff';
-        ctx.shadowColor = p.major ? '#f59e0b' : '#00e5ff';
-        ctx.shadowBlur = 10;
+        ctx.fillStyle = p.major ? '#fde047' : p.standby ? '#d8b4fe' : '#7ef9ff';
+        ctx.shadowColor = p.major ? '#f59e0b' : p.standby ? '#a855f7' : '#00e5ff';
+        ctx.shadowBlur = 9;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.major ? 4.2 : 3.2, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, p.major ? 4.0 : 3.0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
-        // Crisp label
+        // Crisp smart-offset label clamped inside canvas
+        const lx = Math.max(8, Math.min(w - 8, p.x + p.dx));
+        const ly = Math.max(14, Math.min(h - 10, p.y + p.dy));
         ctx.font = p.major ? '700 10.5px "Segoe UI", "PingFang SC", sans-serif' : '500 9.5px "Segoe UI", "PingFang SC", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = p.major ? '#fef08a' : '#bfe8ff';
-        ctx.fillText(p.name.slice(0, 6), p.x, p.y + 14);
+        ctx.textAlign = p.align;
+        ctx.fillStyle = p.major ? '#fef08a' : p.standby ? '#e9d5ff' : '#cdeaff';
+        ctx.fillText(p.name, lx, ly);
       });
+
+      // 7. Subtle North Compass Rose (top-left) & 500m Scale Bar (bottom-left)
+      ctx.save();
+      const nx = 22;
+      const ny = 24;
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.55)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(nx, ny, 10, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#5fffe0';
+      ctx.beginPath();
+      ctx.moveTo(nx, ny - 8);
+      ctx.lineTo(nx + 3, ny + 1);
+      ctx.lineTo(nx, ny - 1);
+      ctx.lineTo(nx - 3, ny + 1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.font = '700 8.5px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#7ef9ff';
+      ctx.fillText('N', nx, ny + 8);
+
+      // 500m real metric scale bar
+      const bar500 = Math.max(28, Math.round(metersToPx(500)));
+      const sx = 14;
+      const sy = h - 12;
+      ctx.strokeStyle = 'rgba(126, 204, 255, 0.7)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 4);
+      ctx.lineTo(sx, sy);
+      ctx.lineTo(sx + bar500, sy);
+      ctx.lineTo(sx + bar500, sy - 4);
+      ctx.stroke();
+      ctx.font = '600 9px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#7eb8e2';
+      ctx.fillText('500m · 3.655km²', sx + bar500 + 6, sy);
+      ctx.restore();
 
       ctx.restore();
       raf = requestAnimationFrame(draw);
@@ -1937,20 +2114,20 @@ export function PengchengbaHoloMapCanvas({
 
   return (
     <div className="dv-holo-stage">
-      <div className="dv-stage-hud-top">
-        <div className="dv-stage-tag">
+      <div className="dv-stage-hud-top" style={{ flexWrap: 'nowrap' }}>
+        <div className="dv-stage-tag" style={{ whiteSpace: 'nowrap', minWidth: 0, overflow: 'hidden' }}>
           <span className="dv-pulse-orb green" />
           <b>彭城坝全域低空航网</b>
-          <span>实时飞线态势</span>
+          <span style={{ fontSize: 11, color: '#7ab8e6' }}>GPS实景拓扑</span>
         </div>
-        <div className="dv-stage-pills">
+        <div className="dv-stage-pills" style={{ flexShrink: 0 }}>
           <span className="dv-mini-pill cyan">在飞 {activeDronesCount} 架次</span>
           <span className="dv-mini-pill ok">今日 {ordersToday} 单</span>
         </div>
       </div>
       <canvas ref={canvasRef} className="dv-holo-canvas" />
       <div className="dv-stage-hud-foot">
-        <span>彭城坝 10 站点实景拓扑 · 动态流光航线</span>
+        <span>彭城坝实测轮廓 · P01–P10 真实经纬度投影</span>
         <span>低空物流数字孪生实时推演</span>
       </div>
     </div>

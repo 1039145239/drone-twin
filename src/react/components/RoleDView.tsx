@@ -270,13 +270,17 @@ export function RoleDView() {
     name: p.name,
     lon: p.lon,
     lat: p.lat,
+    role: p.role,
   }));
   const mapFlights = (snap?.drones || [])
-    .filter((d) => d.fromId && d.toId && d.status !== 'idle')
+    .filter((d) => d.status !== 'idle')
     .map((d) => ({
       id: d.id,
       fromId: d.fromId || undefined,
       toId: d.toId || undefined,
+      lon: d.lon,
+      lat: d.lat,
+      status: d.status,
     }));
 
   const hourlyBins = (() => {
@@ -555,6 +559,7 @@ export function RoleDView() {
                       <PengchengbaHoloMapCanvas
                         hubs={mapHubs}
                         flights={mapFlights}
+                        zones={zones}
                         activeDronesCount={snap?.moving ?? 0}
                         ordersToday={d1.level1.ordersToday}
                       />
