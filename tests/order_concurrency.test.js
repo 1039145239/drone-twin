@@ -8,7 +8,7 @@ const { refundCancelledMiniappOrder } = require('../server/miniapp_payments');
 const sim = require('../server/sim');
 const { pendingDispatchStage } = require('../server/sim/state');
 const { tryDispatch } = require('../server/sim/dispatch_engine');
-const { step } = require('../server/sim/physics_loop');
+const { checkOperationalTimers, step } = require('../server/sim/physics_loop');
 
 after(() => pool.end());
 
@@ -45,7 +45,10 @@ async function dispatchFixture(t, { currentTask = null, extra = {} } = {}) {
   await query("INSERT INTO drone (id, status, home_vertiport, current_task_id) VALUES (?, 'idle', 'P04', ?)", [droneId, currentTask]);
   sim.state.ports.set(from.id, from);
   sim.state.ports.set(to.id, to);
-  sim.state.drones.set(droneId, { id: droneId, home: from, parkPort: from, phase: 'idle', battery: 100, lat: from.lat, lon: from.lon, alt: 0 });
+  sim.state.drones.set(droneId, {
+    id: droneId, home: from, parkPort: from, phase: 'idle', battery: 100,
+    lat: from.lat, lon: from.lon, alt: 0, heading: 0, cumDistM: 0,
+  });
   sim.state.profiles.set(droneId, {
     droneId, model: 'DJI T100S', maxPayloadKg: 50, radiusKm: 5, healthScore: 95, reviewStatus: 'approved',
     serviceTypes: 'lift', weeklySlots: '全周 全天', airspaceZone: '全区适飞走廊', unitCost: 32,
@@ -180,6 +183,77 @@ test('C-role Gate 5 uses drone_model_cost dynamic sortie cost and allows busines
   assert.equal(order.status, 'assigned');
   const [decision] = await query('SELECT reason FROM dispatch_decision WHERE order_id=? ORDER BY id DESC LIMIT 1', [order.id]);
   assert.match(decision.reason, /经营特批/);
+});
+
+test('a drone waiting for B takeoff release stays assigned and visible until it is released', async (t) => {
+  const { order, droneId } = await dispatchFixture(t);
+  const drone = sim.state.drones.get(droneId);
+  const lastOrphanCheck = sim.state._lastOrphanCheck;
+  t.after(() => { sim.state._lastOrphanCheck = lastOrphanCheck; });
+  sim.state._lastOrphanCheck = 0;
+
+  const { taskId } = await sim.dispatchManual(order.id, droneId, 'confirm_b');
+  await sim.confirmByB(order.id, 'B', taskId);
+  step(drone, 4);
+  assert.equal(drone.phase, 'awaiting_takeoff');
+
+  const now = Date.now();
+  checkOperationalTimers(now);
+  checkOperationalTimers(now + 5000);
+  checkOperationalTimers(now + 10000);
+  const [storedOrder] = await query('SELECT status FROM delivery_order WHERE id=?', [order.id]);
+  assert.equal(order.status, 'assigned');
+  assert.equal(storedOrder.status, 'assigned');
+  assert.equal(drone.taskId, taskId);
+  const reported = sim.snapshot().drones.find((d) => d.id === droneId);
+  assert.equal(reported.status, 'awaiting_takeoff');
+  assert.equal(reported.orderId, order.id);
+
+  await sim.droneCommand(droneId, 'takeoff', { source: 'B' });
+  step(drone, 6);
+  assert.equal(drone.phase, 'enroute');
+  assert.equal(order.status, 'in_flight');
+});
+
+test('a drone waits for cargo release at the pickup site and reports its return gate after delivery', async (t) => {
+  const { order, droneId } = await dispatchFixture(t);
+  const drone = sim.state.drones.get(droneId);
+  const pickup = sim.state.ports.get(order.from_port);
+  const away = sim.state.ports.get(order.to_port);
+  Object.assign(drone, { parkPort: away, lat: away.lat, lon: away.lon });
+
+  await sim.dispatchManual(order.id, droneId, 'auto');
+  step(drone, 4);
+  await sim.droneCommand(droneId, 'takeoff', { source: 'B' });
+  step(drone, 6);
+  assert.equal(drone.stage, 'to_pickup');
+  for (let i = 0; i < 240 && drone.phase === 'enroute'; i++) step(drone, 1);
+  assert.equal(drone.phase, 'loading');
+  step(drone, 3);
+  step(drone, 1);
+  step(drone, 1);
+
+  const waiting = sim.snapshot().drones.find((d) => d.id === droneId);
+  assert.equal(waiting.status, 'awaiting_takeoff');
+  assert.equal(waiting.locationName, pickup.name);
+  assert.equal(waiting.lat, pickup.lat);
+  assert.equal(waiting.lon, pickup.lon);
+
+  await sim.droneCommand(droneId, 'takeoff', { source: 'B' });
+  step(drone, 6);
+  assert.equal(drone.stage, 'to_dest');
+  assert.deepEqual(drone.from, { lat: pickup.lat, lon: pickup.lon });
+  for (let i = 0; i < 240 && drone.phase === 'enroute' && drone.prog < 1; i++) step(drone, 1);
+  for (let i = 0; i < 40 && order.status !== 'delivered'; i++) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.equal(order.status, 'delivered');
+  step(drone, 6);
+  assert.equal(drone.phase, 'landing');
+  step(drone, drone.landingDur);
+  assert.equal(sim.snapshot().drones.find((d) => d.id === droneId).status, 'awaiting_return');
+  await sim.droneCommand(droneId, 'standby_here', { source: 'B' });
+  assert.equal(drone.phase, 'idle');
 });
 
 test('delivered drone stays on-site when battery >= 35% and returns home to charge when battery < 35%', async (t) => {

@@ -121,6 +121,7 @@ export function RoleCView() {
   const role = useTwinSelector((s) => s.role);
   const authenticated = useTwinSelector((s) => s.authUser !== null);
   const snap = useTwinSelector((s) => s.snapshot);
+  const manualTakeoffGate = snap?.fleetPolicy?.manualTakeoffGate !== false;
   const orders = useTwinSelector((s) => s.orders);
   const ports = useTwinSelector((s) => s.ports);
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
@@ -340,7 +341,9 @@ export function RoleCView() {
       if (confirmationNotice) {
         setCDispatchNotice(confirmationNotice);
       } else if (data.taskId) {
-        const stage = data.mode === 'confirm_b' ? '等待 B 岗安检' : '按指令自动飞行';
+        const stage = data.mode === 'confirm_b'
+          ? '等待 B 岗安检'
+          : manualTakeoffGate ? '等待 B 岗起飞放行' : '按指令自动飞行';
         const verb = data.businessOverride ? '已经营特批派给' : '已派给';
         setCDispatchNotice(`${orderId} ${verb} ${data.drone}，${stage}${count ? `。同组另有 ${count} 个架次已入队` : ''}`);
       } else {
@@ -645,7 +648,7 @@ export function RoleCView() {
                       </span>
                     </div>
                     <div className="muted" style={{ fontSize: 10, marginBottom: 6 }}>
-                      {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} · 若B岗未响应可接管为自动飞
+                      {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} · {manualTakeoffGate ? '转自动飞行后仍需 B 岗放行起飞' : '若 B 岗未响应可转自动飞行'}
                     </div>
                     <button
                       type="button"
@@ -654,7 +657,7 @@ export function RoleCView() {
                       title={bo.preflightBlockers?.join('、')}
                       onClick={() => handleTakeoverToAuto(bo.id, bo.taskId)}
                     >
-                      {isBusy ? '安检放行中…' : '改为立即自动起飞'}
+                      {isBusy ? '安检放行中…' : '通过安检并转自动飞行'}
                     </button>
                   </div>
                 );
@@ -699,7 +702,9 @@ export function RoleCView() {
                 const fromTxt = String(mem.fromName || o.fromName || portNameById(o.from_port) || o.from_port);
                 const needsSplitConfirm = Boolean(mem.needsSplitConfirm ?? o.needsSplitConfirm);
                 const suggestedBatches = Number(mem.suggestedBatches ?? o.suggestedBatches ?? 2);
+                const waitingForTakeoff = (snap?.drones || []).some((d) => d.orderId === o.id && d.status === 'awaiting_takeoff');
                 const chainTxt =
+                  (waitingForTakeoff ? '待 B 岗起飞放行' : null) ||
                   mem.taskChainStage ||
                   o.taskChainStage ||
                   (st === 'delivered'
@@ -722,7 +727,7 @@ export function RoleCView() {
                 const canRelease = !needsPayment && (mem.hold ?? o.hold) && (!dispatchToB || !manualMatching);
                 const canCancel = isUnconfirmed || Boolean(matchFailure);
                 const stCls =
-                  matchFailure ? 'bad' : st === 'delivered' ? 'ok' : isUnconfirmed || st === 'awaiting_b' || st === 'land_transfer' ? 'warn' : 'info';
+                  matchFailure ? 'bad' : st === 'delivered' ? 'ok' : isUnconfirmed || st === 'awaiting_b' || st === 'land_transfer' || waitingForTakeoff ? 'warn' : 'info';
 
                 const groupSibs = ex.splitGroupId
                   ? merged.filter((m) => m.extra?.splitGroupId === ex.splitGroupId)

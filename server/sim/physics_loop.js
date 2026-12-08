@@ -363,12 +363,14 @@ function step(d, dt) {
         if (state.fleetPolicy?.manualTakeoffGate && !state.weatherMeltdown.active) {
           d.phase = 'awaiting_takeoff';
           d.stage = d.stage || 'loading_cargo';
-          d.alt = d.alt > 2 ? d.alt : 0;
+          d.alt = 0;
+          d.vz = 0;
+          const toPickup = d.stage === 'to_pickup';
           pushAlert(
             'info',
             'AWAITING_TAKEOFF_CMD',
-            `${d.id} 装货就绪 · 待 B 岗下达起飞指令`,
-            `订单 ${d.orderId || '当前任务'} 已就位，请 B 岗核验装货并点击「下达起飞指令」`,
+            `${d.id} ${toPickup ? '准备前往取货点' : '装货就绪'} · 待 B 岗起飞放行`,
+            `订单 ${d.orderId || '当前任务'} 已就位，请 B 岗${toPickup ? '确认起飞条件' : '核验装货'}后下达起飞指令`,
             d.id,
             d.orderId || null,
             false
@@ -552,6 +554,7 @@ function step(d, dt) {
       if (d.prog >= 1) {
         if (d.phase === 'enroute' && d.stage === 'to_pickup') {
           // 抵达起运点柔和降高装货，准备飞往终点
+          d.parkPort = state.ports.get(d.toId) || d.parkPort;
           d.phase = 'loading';
           d.stage = 'to_dest';
           d.timer = 2.4;
@@ -717,7 +720,7 @@ function checkOperationalTimers(now) {
   if (!state._lastOrphanCheck || now - state._lastOrphanCheck >= 5000) {
     state._lastOrphanCheck = now;
     if (!state.weatherMeltdown.active) {
-      const busyPhases = new Set(['loading', 'takeoff', 'enroute', 'manual', 'awaiting_b', 'delivering']);
+      const busyPhases = new Set(['loading', 'takeoff', 'enroute', 'manual', 'awaiting_b', 'awaiting_takeoff', 'delivering']);
       const activeOrderIds = new Set(
         [...state.drones.values()]
           .filter((d) => d.orderId && busyPhases.has(d.phase))

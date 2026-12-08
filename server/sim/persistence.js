@@ -483,6 +483,7 @@ function snapshot() {
     const status =
       d.phase === 'idle' ? 'idle' :
       d.phase === 'awaiting_b' ? 'awaiting_b' :
+      d.phase === 'awaiting_takeoff' || d.phase === 'awaiting_return' ? d.phase :
       d.phase === 'fault' ? 'fault' :
       d.phase === 'loading' ? 'loading' :
       d.phase === 'takeoff' ? 'takeoff' :
@@ -496,22 +497,16 @@ function snapshot() {
     const order = d.orderId ? state.orders.find((o) => o.id === d.orderId) : null;
     const destPort = order ? state.ports.get(order.to_port) : null;
     const pickupPort = order ? state.ports.get(order.from_port) : null;
+    const preparingForFlight = ['loading', 'takeoff', 'awaiting_b', 'awaiting_takeoff'].includes(d.phase);
     const isPickupLeg =
       !!pickupPort &&
       (d.stage === 'to_pickup' ||
-        ((d.phase === 'loading' || d.phase === 'takeoff' || d.phase === 'awaiting_b') &&
+        (preparingForFlight &&
           d.stage !== 'to_dest' &&
           haversine(d.lat, d.lon, pickupPort.lat, pickupPort.lon) > 40));
     let distToPickupM = 0;
     let distToDestM = 0;
-    if ((d.phase === 'enroute' || d.phase === 'manual') && destPort) {
-      if (d.stage === 'to_pickup' && pickupPort) {
-        distToPickupM = haversine(d.lat, d.lon, pickupPort.lat, pickupPort.lon);
-        distToDestM = distToPickupM + haversine(pickupPort.lat, pickupPort.lon, destPort.lat, destPort.lon);
-      } else {
-        distToDestM = haversine(d.lat, d.lon, destPort.lat, destPort.lon);
-      }
-    } else if ((d.phase === 'loading' || d.phase === 'takeoff' || d.phase === 'awaiting_b') && destPort) {
+    if ((d.phase === 'enroute' || d.phase === 'manual' || preparingForFlight) && destPort) {
       if (isPickupLeg && pickupPort) {
         distToPickupM = haversine(d.lat, d.lon, pickupPort.lat, pickupPort.lon);
         distToDestM = distToPickupM + haversine(pickupPort.lat, pickupPort.lon, destPort.lat, destPort.lon);

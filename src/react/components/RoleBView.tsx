@@ -650,12 +650,12 @@ export function RoleBView() {
                 <div key={`to-${dr.id}`} className="b-confirm-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                     <button type="button" className="b-link-drone" onClick={() => twinStore.pickDrone(dr.id)}>
-                      📦 {dr.id} · 装货待起飞
+                      📦 {dr.id} · {dr.legTarget === 'pickup' ? '取货待起飞' : '装货待起飞'}
                     </button>
                     <span className="badge info">{dr.orderId || '待命任务'}</span>
                   </div>
                   <div className="muted small" style={{ marginBottom: 6 }}>
-                    当前位于 {dr.locationName}，请确认货物挂载锁紧后放行
+                    当前位于 {dr.locationName}，{dr.legTarget === 'pickup' ? '请确认起飞条件后放行前往取货点' : '请确认货物挂载锁紧后放行'}
                   </div>
                   <button
                     type="button"
@@ -664,7 +664,7 @@ export function RoleBView() {
                     disabled={gateBusyId === dr.id}
                     onClick={() => void sendTakeoffOrReturnCmd(dr.id, 'takeoff')}
                   >
-                    {gateBusyId === dr.id ? '下达中…' : '🛫 确认装货完毕 · 下达起飞指令'}
+                    {gateBusyId === dr.id ? '下达中…' : '🛫 下达起飞指令'}
                   </button>
                 </div>
               ))}
@@ -878,7 +878,7 @@ export function RoleBView() {
                         title={bo.preflightBlockers?.join('、')}
                         onClick={() => handleConfirmOrder(bo)}
                       >
-                        {busy ? '放行中…' : '✓ 安检合格 · 放行起飞'}
+                        {busy ? '放行中…' : fleetPolicy.manualTakeoffGate !== false ? '✓ 安检合格 · 确认接单' : '✓ 安检合格 · 放行起飞'}
                       </button>
                     </div>
                   );
@@ -1149,7 +1149,7 @@ export function RoleBView() {
                     title={bo.preflightBlockers?.join('、')}
                     onClick={() => handleConfirmOrder(bo)}
                   >
-                    {busy ? '安检放行中…' : '✓ 安检合格 · 接单起飞'}
+                    {busy ? '安检放行中…' : fleetPolicy.manualTakeoffGate !== false ? '✓ 安检合格 · 确认接单' : '✓ 安检合格 · 接单起飞'}
                   </button>
                 </div>
               );
