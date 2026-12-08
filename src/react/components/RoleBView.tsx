@@ -5,6 +5,7 @@ import { showAlert, showConfirm } from '../utils/dialog';
 import { FleetPool } from './FleetPool';
 import { DualJoystick } from './DualJoystick';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
+import { SciFiViewportHud } from './HoloVisuals';
 import type { AwaitingBOrder, DroneSnapshot, FaultIncident, FleetPolicy, MaintAdviceItem, NoFlyZone, TwinSnapshot } from '../../types/twin';
 
 type ExtendedZone = NoFlyZone & { areaSqM?: number };
@@ -513,6 +514,24 @@ export function RoleBView() {
 
   return (
     <>
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <SciFiViewportHud
+            role="B"
+            activeCount={flyingCount}
+            alertCount={alertDroneCount + activeFaultsForB.length}
+            statusText={
+              manualId
+                ? `接管 ${manualId}`
+                : activeFaultsForB.length > 0
+                  ? `故障处置 ${activeFaultsForB.length}`
+                  : takeoffWaitDrones.length + returnWaitDrones.length > 0
+                    ? `待放行 ${takeoffWaitDrones.length + returnWaitDrones.length}`
+                    : '全机队受控'
+            }
+          />,
+          document.body
+        )}
       {createPortal(<FleetPool />, leftEl)}
       {createPortal(
         <>

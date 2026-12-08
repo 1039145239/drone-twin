@@ -2591,3 +2591,60 @@ export function PengchengbaHoloMapCanvas({
     </div>
   );
 }
+
+/* ==================== 9. ROLE B & C · 3D VIEWPORT SCI-FI TACTICAL HUD OVERLAY ==================== */
+export function SciFiViewportHud({
+  role,
+  activeCount = 0,
+  alertCount = 0,
+  statusText,
+}: {
+  role: 'B' | 'C';
+  activeCount?: number;
+  alertCount?: number;
+  statusText?: string;
+}) {
+  if (typeof document === 'undefined') return null;
+  const isB = role === 'B';
+  const modeLabel = isB ? 'B 岗 · 装备作业监控沙盘' : 'C 岗 · 智能调度撮合沙盘';
+  const ticks = ['330', '345', 'N', '015', '030', '045', 'E', '075', '090'];
+
+  return (
+    <div className={`bc-viewport-hud role-${role.toLowerCase()}`} aria-hidden="true">
+      {/* Top-Center Aerospace Compass Tape & Live Telemetry Strip */}
+      <div className="bc-hud-compass">
+        <span className="bc-hud-compass-laser" />
+        <div className="bc-hud-compass-row">
+          <span className={`dv-pulse-orb ${alertCount > 0 ? 'amber' : 'cyan'}`} />
+          <b className="bc-hud-mode">{modeLabel}</b>
+          <span className="bc-hud-sep" />
+          <span className="bc-hud-coord">31.472°N · 106.010°E · 彭城坝</span>
+          <span className="bc-hud-sep" />
+          <span className={`bc-hud-stat ${activeCount > 0 ? 'live' : ''}`}>
+            在飞 {activeCount} 架
+          </span>
+          {statusText && (
+            <>
+              <span className="bc-hud-sep" />
+              <span className={`bc-hud-stat ${alertCount > 0 ? 'warn' : ''}`}>{statusText}</span>
+            </>
+          )}
+        </div>
+        <div className="bc-hud-tape">
+          {ticks.map((tk) => (
+            <span key={tk} className={tk === 'N' || tk === 'E' ? 'cardinal' : ''}>
+              {tk}
+            </span>
+          ))}
+          <i className="bc-hud-caret" />
+        </div>
+      </div>
+
+      {/* Subtle 4-Corner Tactical Reticle Brackets framing open 3D stage */}
+      <span className="bc-hud-corner tl" />
+      <span className="bc-hud-corner tr" />
+      <span className="bc-hud-corner bl" />
+      <span className="bc-hud-corner br" />
+    </div>
+  );
+}

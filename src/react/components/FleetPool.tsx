@@ -113,6 +113,8 @@ export function FleetPool({ onPick }: { onPick?: (id: string) => void }) {
                 className={
                   'unit-card' +
                   (selectedDroneId === d.id ? ' picked' : '') +
+                  (bucket === 'blue' ? ' is-active-flight' : '') +
+                  (bucket === 'red' ? ' is-alert-unit' : '') +
                   (d.isAged && !isLocked ? ' aged-row' : '') +
                   (isLocked ? ' locked-row' : '')
                 }

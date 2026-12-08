@@ -5,6 +5,7 @@ import { showAlert, showConfirm } from '../utils/dialog';
 import { FleetPool } from './FleetPool';
 import { DroneCard } from './DroneCard';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
+import { SciFiViewportHud } from './HoloVisuals';
 import { MATCH_FAILED_PREFIX } from '../../../shared/dispatch_stages.mjs';
 import type { OrderItem, OrderMatchPending } from '../../types/twin';
 
@@ -521,6 +522,16 @@ export function RoleCView() {
 
   return (
     <>
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <SciFiViewportHud
+            role="C"
+            activeCount={snap?.moving ?? 0}
+            alertCount={urgentAlertCount}
+            statusText={isMelt ? '气象熔断中' : urgentAlertCount > 0 ? `待处置 ${urgentAlertCount}` : '五约束在线'}
+          />,
+          document.body
+        )}
       {createPortal(<FleetPool />, leftEl)}
       {consoleEl && hasSelectedDrone && createPortal(
         <div className="c-drone-float">

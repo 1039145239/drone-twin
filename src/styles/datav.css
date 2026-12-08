@@ -3166,3 +3166,496 @@ body[data-role="D"] .vignette {
   box-shadow: 0 0 12px #00e5ff;
   transition: width 0.22s ease-out;
 }
+
+/* ==================== 15. ROLE B & C · ENHANCED SCI-FI HOLOGRAPHIC HUD & ANIMATIONS ==================== */
+@keyframes bcHudSlideL {
+  from { opacity: 0; transform: translateX(-18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes bcHudSlideR {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes bcDockRise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes bcFloatPop {
+  from { opacity: 0; transform: perspective(900px) translateY(-10px) scale(0.96); }
+  to { opacity: 1; transform: perspective(900px) translateY(0) scale(1); }
+}
+@keyframes bcCompassDrop {
+  from { opacity: 0; transform: translate(-50%, -14px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+@keyframes bcCornerPulse {
+  0%, 100% { opacity: 0.45; filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.3)); }
+  50% { opacity: 0.92; filter: drop-shadow(0 0 10px rgba(0, 229, 255, 0.72)); }
+}
+@keyframes bcSonarRing {
+  0% { box-shadow: 0 0 0 0 rgba(0, 229, 255, 0.65); }
+  75% { box-shadow: 0 0 0 7px rgba(0, 229, 255, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(0, 229, 255, 0); }
+}
+@keyframes bcUrgentSweep {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(240%); }
+}
+@keyframes bcDangerBreath {
+  0%, 100% { box-shadow: 0 0 8px rgba(244, 63, 94, 0.25), inset 0 0 12px rgba(244, 63, 94, 0.12); }
+  50% { box-shadow: 0 0 18px rgba(244, 63, 94, 0.56), inset 0 0 18px rgba(244, 63, 94, 0.24); }
+}
+@keyframes bcAmberBreath {
+  0%, 100% { box-shadow: 0 0 8px rgba(245, 158, 11, 0.2), inset 0 0 10px rgba(245, 158, 11, 0.08); }
+  50% { box-shadow: 0 0 16px rgba(245, 158, 11, 0.46), inset 0 0 16px rgba(245, 158, 11, 0.18); }
+}
+@keyframes bcPickedGlow {
+  0%, 100% {
+    border-color: rgba(0, 229, 255, 0.62);
+    box-shadow: 0 0 14px rgba(0, 229, 255, 0.22), inset 3px 0 0 #00e5ff;
+  }
+  50% {
+    border-color: rgba(95, 255, 224, 0.92);
+    box-shadow: 0 0 22px rgba(0, 229, 255, 0.4), inset 3px 0 0 #5fffe0;
+  }
+}
+
+/* 3D Viewport Aerospace Tactical Overlay (pointer-events: none) */
+.bc-viewport-hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 12;
+  overflow: hidden;
+}
+body.focus .bc-viewport-hud,
+body.nfz-drawing-overlay .bc-viewport-hud,
+body.scene-preload .bc-viewport-hud {
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+
+.bc-hud-compass {
+  position: fixed;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 16px 4px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(4, 18, 44, 0.82), rgba(3, 12, 30, 0.72));
+  border: 1px solid rgba(0, 229, 255, 0.34);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42), inset 0 0 16px rgba(0, 229, 255, 0.08);
+  overflow: hidden;
+  animation: bcCompassDrop 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.bc-hud-compass-laser {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  overflow: hidden;
+}
+.bc-hud-compass-laser::after {
+  content: '';
+  display: block;
+  width: 42%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, #00e5ff 45%, #ffffff 50%, #a855f7 65%, transparent);
+  box-shadow: 0 0 10px #00e5ff;
+  animation: dvScanAcross 4.8s linear infinite;
+}
+.bc-hud-compass-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.bc-hud-mode {
+  color: #e8f8ff;
+  letter-spacing: 0.04em;
+  text-shadow: 0 0 10px rgba(0, 229, 255, 0.4);
+}
+.bc-hud-coord {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: #79b8e6;
+}
+.bc-hud-sep {
+  width: 1px;
+  height: 10px;
+  background: rgba(0, 229, 255, 0.28);
+}
+.bc-hud-stat {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #7ef9ff;
+}
+.bc-hud-stat.live {
+  color: #34d399;
+  text-shadow: 0 0 8px rgba(52, 211, 153, 0.45);
+}
+.bc-hud-stat.warn {
+  color: #fde047;
+  text-shadow: 0 0 8px rgba(245, 158, 11, 0.48);
+}
+.bc-hud-tape {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 310px;
+  padding-top: 2px;
+  border-top: 1px dashed rgba(0, 229, 255, 0.22);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 9.5px;
+  color: rgba(140, 196, 234, 0.72);
+  letter-spacing: 0.04em;
+}
+.bc-hud-tape span.cardinal {
+  color: #5fffe0;
+  font-weight: 800;
+  text-shadow: 0 0 8px rgba(0, 255, 200, 0.48);
+}
+.bc-hud-caret {
+  position: absolute;
+  top: -1px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid #00e5ff;
+  filter: drop-shadow(0 0 4px #00e5ff);
+}
+
+/* 4 Tactical Corner Reticle Brackets around open 3D center stage */
+.bc-hud-corner {
+  position: fixed;
+  width: 24px;
+  height: 24px;
+  border-color: rgba(0, 229, 255, 0.56);
+  border-style: solid;
+  border-width: 0;
+  animation: bcCornerPulse 3.6s ease-in-out infinite;
+}
+.bc-hud-corner.tl {
+  top: 72px;
+  left: calc(clamp(232px, 21vw, 290px) + 26px);
+  border-top-width: 2px;
+  border-left-width: 2px;
+}
+.bc-hud-corner.tr {
+  top: 72px;
+  right: calc(clamp(232px, 21vw, 290px) + 26px);
+  border-top-width: 2px;
+  border-right-width: 2px;
+}
+.bc-hud-corner.bl {
+  bottom: 84px;
+  left: calc(clamp(232px, 21vw, 290px) + 26px);
+  border-bottom-width: 2px;
+  border-left-width: 2px;
+}
+.bc-hud-corner.br {
+  bottom: 84px;
+  right: calc(clamp(232px, 21vw, 290px) + 26px);
+  border-bottom-width: 2px;
+  border-right-width: 2px;
+}
+@media (max-width: 1180px) {
+  .bc-hud-compass,
+  .bc-hud-corner {
+    display: none;
+  }
+}
+
+/* Role B & C Side Panels & Float Card Laser Scans + Entrance Motion */
+body[data-role="B"] .panel-left,
+body[data-role="C"] .panel-left {
+  animation: bcHudSlideL 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+body[data-role="B"] .panel-right,
+body[data-role="C"] .panel-right {
+  animation: bcHudSlideR 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.panel-left::before,
+.panel-right::before,
+.c-drone-float::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 44%;
+  height: 1.5px;
+  background: linear-gradient(90deg, transparent, #00e5ff, #ffffff, transparent);
+  opacity: 0.78;
+  pointer-events: none;
+  z-index: 4;
+  animation: dvScanAcross 5.8s linear infinite;
+}
+.panel-right::before {
+  animation-duration: 6.6s;
+  animation-direction: reverse;
+}
+.c-drone-float {
+  animation: bcFloatPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.panel-left .panel-title,
+.panel-right .panel-title,
+.c-drone-float .panel-title {
+  position: relative;
+  padding-left: 9px;
+}
+.panel-left .panel-title::before,
+.panel-right .panel-title::before,
+.c-drone-float .panel-title::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #5fffe0, #00e5ff, #2563eb);
+  box-shadow: 0 0 8px rgba(0, 229, 255, 0.72);
+}
+
+/* Fleet Pool Shimmer Bar & Live Pulsing Drone Cards */
+.pool-bar {
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.45), 0 0 10px rgba(0, 229, 255, 0.14);
+}
+.pool-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 36%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
+  pointer-events: none;
+  animation: dvBarShimmer 3.2s linear infinite;
+}
+.unit-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+.unit-card:hover {
+  transform: translateX(3px);
+  border-color: rgba(0, 229, 255, 0.54);
+  background: linear-gradient(90deg, rgba(0, 229, 255, 0.14), rgba(6, 26, 58, 0.72));
+  box-shadow: 0 4px 14px rgba(0, 229, 255, 0.16);
+}
+.unit-card.picked {
+  transform: translateX(3px);
+  animation: bcPickedGlow 2.4s ease-in-out infinite;
+}
+.unit-card.is-active-flight .unit-top > i {
+  animation: bcSonarRing 1.8s ease-out infinite;
+}
+.unit-card.is-alert-unit {
+  border-color: rgba(244, 63, 94, 0.56) !important;
+  animation: bcDangerBreath 2s ease-in-out infinite;
+}
+
+/* Role C Tabs, Urgent Strip, Mode Card, Orders & Drills */
+.c-tab-btn {
+  position: relative;
+  overflow: hidden;
+  transition: all 0.18s ease;
+}
+.c-tab-btn.on {
+  box-shadow: inset 0 -2px 0 #00e5ff, 0 0 14px rgba(0, 229, 255, 0.22) !important;
+}
+.c-tab-btn.has-urgent .c-tab-pill {
+  animation: dvPulseGlow 1.5s ease-in-out infinite;
+}
+.c-urgent-strip {
+  position: relative;
+  overflow: hidden;
+  animation: bcDangerBreath 2.2s ease-in-out infinite;
+}
+.c-urgent-strip::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, rgba(255, 120, 140, 0.28), transparent);
+  pointer-events: none;
+  animation: bcUrgentSweep 2.6s linear infinite;
+}
+.c-urgent-dot {
+  animation: cLampHaloFail 1.3s ease-in-out infinite;
+}
+
+.c-mode-card,
+.b-tech-card {
+  position: relative;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.c-mode-card:hover,
+.b-tech-card:hover {
+  border-color: rgba(0, 229, 255, 0.44);
+  box-shadow: inset 0 0 18px rgba(0, 229, 255, 0.08), 0 6px 18px rgba(0, 0, 0, 0.26);
+}
+.c-order-card {
+  position: relative;
+  transition: transform 0.16s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.c-order-card:hover {
+  transform: translateY(-1px);
+  border-color: rgba(0, 229, 255, 0.52);
+  box-shadow: inset 3px 0 0 #00e5ff, 0 6px 18px rgba(0, 229, 255, 0.14);
+}
+.c-order-actions .cmd:not(.warn):not(.danger),
+.c-order-actions .ctrl.go {
+  position: relative;
+  overflow: hidden;
+}
+.c-order-actions .cmd:not(.warn):not(.danger)::after,
+.c-order-actions .ctrl.go::after {
+  content: '';
+  position: absolute;
+  inset: -20% auto -20% 0;
+  width: 34%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.36), transparent);
+  pointer-events: none;
+  animation: cCtaSheen 4.2s ease-in-out infinite;
+}
+.c-drill-btn {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.16s ease, border-color 0.18s ease, box-shadow 0.18s ease !important;
+}
+.c-drill-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: rgba(0, 229, 255, 0.68) !important;
+  box-shadow: 0 6px 18px rgba(0, 229, 255, 0.22), inset 0 0 14px rgba(0, 229, 255, 0.12) !important;
+}
+.c-drill-btn.warn:hover:not(:disabled) {
+  border-color: rgba(245, 158, 11, 0.72) !important;
+  box-shadow: 0 6px 18px rgba(245, 158, 11, 0.25) !important;
+}
+.c-notice-bar {
+  animation: cRowReveal 0.26s ease-out both;
+}
+
+/* Role C Bottom KPI Dock & Role B Bottom Flight Control Dock */
+.c-kpi-dock,
+.b-ctrl-dock {
+  position: relative;
+  overflow: hidden;
+  animation: bcDockRise 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.c-kpi-dock::before,
+.b-ctrl-dock::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 32%;
+  height: 1.5px;
+  background: linear-gradient(90deg, transparent, #00e5ff, #ffffff, #a855f7, transparent);
+  box-shadow: 0 0 10px #00e5ff;
+  pointer-events: none;
+  z-index: 3;
+  animation: dvScanAcross 4.6s linear infinite;
+}
+.c-kpi-dock .b-dock-dot,
+.b-ctrl-dock .b-dock-dot {
+  animation: bcSonarRing 2s ease-out infinite;
+}
+.c-kpi-item {
+  position: relative;
+  transition: transform 0.16s ease, filter 0.16s ease;
+}
+.c-kpi-item:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.14);
+}
+.c-kpi-val {
+  text-shadow: 0 0 10px rgba(0, 229, 255, 0.32);
+}
+.c-kpi-item.tone-green .c-kpi-val {
+  text-shadow: 0 0 10px rgba(52, 211, 153, 0.42);
+}
+.c-kpi-item.tone-amber .c-kpi-val {
+  text-shadow: 0 0 10px rgba(245, 158, 11, 0.42);
+}
+
+/* Role B Flight Control Dock Buttons & Popover */
+.b-ctrl-dock .b-dock-btn {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.15s ease, box-shadow 0.18s ease, border-color 0.18s ease !important;
+}
+.b-ctrl-dock .b-dock-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 14px rgba(0, 229, 255, 0.26);
+}
+.b-ctrl-dock .b-dock-btn.go:not(:disabled)::after {
+  content: '';
+  position: absolute;
+  inset: -20% auto -20% 0;
+  width: 36%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
+  pointer-events: none;
+  animation: cCtaSheen 3.6s ease-in-out infinite;
+}
+.b-ctrl-dock .b-dock-btn.danger:not(:disabled) {
+  animation: bcDangerBreath 2.4s ease-in-out infinite;
+}
+.b-route-popover {
+  animation: bcDockRise 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65), 0 0 24px rgba(0, 229, 255, 0.2) !important;
+}
+.b-route-item {
+  transition: transform 0.14s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.b-route-item:hover:not(:disabled) {
+  transform: translateX(2px);
+  border-color: rgba(0, 229, 255, 0.62);
+  box-shadow: inset 3px 0 0 #00e5ff, 0 4px 12px rgba(0, 229, 255, 0.16);
+}
+
+/* Role B Pending Gate / Preflight / Fault & NFZ Holographic Alerts */
+.b-confirm-card {
+  position: relative;
+  overflow: hidden;
+  animation: bcAmberBreath 2.6s ease-in-out infinite;
+}
+.b-confirm-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 40%;
+  height: 1.5px;
+  background: linear-gradient(90deg, transparent, #fde047, #ffffff, transparent);
+  pointer-events: none;
+  animation: dvScanAcross 3.4s linear infinite;
+}
+.b-confirm-card.urgent {
+  animation: bcDangerBreath 1.8s ease-in-out infinite;
+}
+.b-confirm-card.urgent::before {
+  background: linear-gradient(90deg, transparent, #fb7185, #ffffff, transparent);
+  animation-duration: 2.2s;
+}
+.dv-zone-card.active-nfz {
+  animation: bcDangerBreath 2.8s ease-in-out infinite;
+}
+.panel-right .alert-card {
+  animation: cRowReveal 0.25s ease-out both;
+}
