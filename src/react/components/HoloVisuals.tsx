@@ -629,7 +629,7 @@ export function HoloVerticalBars({
               </div>
               <span className="dv-vbar-base-glow" style={{ background: `radial-gradient(ellipse at center, ${c1}88, transparent 72%)` }} />
             </div>
-            <span className="dv-vbar-lbl">{it.label.length > 4 ? it.label.slice(0, 4) : it.label}</span>
+            <span className="dv-vbar-lbl">{it.label.length > 8 ? it.label.slice(0, 8) : it.label}</span>
           </div>
         );
       })}

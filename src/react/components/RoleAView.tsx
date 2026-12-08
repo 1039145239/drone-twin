@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
 import { createAAnalyticsRefresh } from '../api/aAnalyticsRefresh.mjs';
 import { showAlert, showPrompt } from '../utils/dialog';
-import { BatteryCurveSvg, DonutSvg, DroneScaleCompareSvg, SensitivitySvg, fmt } from './ChartsSvg';
+import { fmt } from './ChartsSvg';
 import {
   DigitalFlipCounter,
   HoloAmbientBackdrop,
@@ -693,14 +693,90 @@ export function RoleAView() {
         )}
 
         {tab === 'ledger' && (
-          <>
+          <div className="dv-tab-stack">
+            <div className="dv-ledger-top">
+              <div className="dv-ledger-flips">
+                <DigitalFlipCounter
+                  label="在册总运力"
+                  value={ledger.length}
+                  unit="架"
+                  minDigits={2}
+                  tone="cyan"
+                  sub={`双源建档完整率 ${avgCompleteness}%`}
+                />
+                <DigitalFlipCounter
+                  label="已准入运力"
+                  value={approvedCount}
+                  unit="架"
+                  minDigits={2}
+                  tone="green"
+                  sub={`健康达标 ${healthyCount} 架`}
+                />
+                <DigitalFlipCounter
+                  label="待审核队列"
+                  value={pendingCnt}
+                  unit="项"
+                  minDigits={2}
+                  tone={pendingCnt > 0 ? 'amber' : 'green'}
+                  sub={`设备 ${pendingDevCnt} · 农户 ${pendingFarmerCnt}`}
+                />
+                <DigitalFlipCounter
+                  label="已实名农户"
+                  value={(farmers?.farmers || []).filter((f) => f.certStatus === 'approved').length}
+                  unit={`/${farmers?.farmers?.length ?? 0}人`}
+                  minDigits={2}
+                  tone="violet"
+                  sub="可先干活后挂账"
+                />
+              </div>
+
+              <div className="dv-box dv-box-compact">
+                <div className="dv-box-head">
+                  <h3 className="dv-box-title">建档与准入质量霓虹监控环</h3>
+                  <span className="dv-box-hatch" />
+                </div>
+                <HoloRingGauges
+                  items={[
+                    {
+                      label: '运力准入率',
+                      pct: ledger.length ? Math.round((approvedCount / ledger.length) * 100) : 100,
+                      color: '#00e5ff',
+                      color2: '#2563eb',
+                    },
+                    {
+                      label: '健康达标率',
+                      pct: ledger.length ? Math.round((healthyCount / ledger.length) * 100) : 100,
+                      color: '#10b981',
+                      color2: '#059669',
+                    },
+                    {
+                      label: '档案完整率',
+                      pct: avgCompleteness,
+                      color: '#a855f7',
+                      color2: '#6366f1',
+                    },
+                    {
+                      label: '农户实名率',
+                      pct: farmers?.farmers?.length
+                        ? Math.round(
+                            ((farmers.farmers.filter((f) => f.certStatus === 'approved').length) / farmers.farmers.length) * 100
+                          )
+                        : 100,
+                      color: '#f59e0b',
+                      color2: '#f43f5e',
+                    },
+                  ]}
+                />
+              </div>
+            </div>
+
             {pendingDevList.length > 0 && (
-              <div className="a-card" style={{ borderColor: 'rgba(255,176,32,0.55)', marginBottom: 12 }}>
-                <div className="panel-head">
-                  <h3 className="panel-title" style={{ color: '#ffd27a' }}>
+              <div className="dv-box" style={{ borderColor: 'rgba(245, 158, 11, 0.55)' }}>
+                <div className="dv-box-head">
+                  <h3 className="dv-box-title" style={{ color: '#fde68a' }}>
                     ⏳ 待评估准入队列 ({pendingDevList.length} 台)
                   </h3>
-                  <span className="muted small">来源：A岗手录 / 小程序飞手端注册上报 · 仅通过审核可进入 C 岗运力池</span>
+                  <span className="dv-box-meta">来源：A岗手录 / 小程序飞手端注册 · 通过审核进入 C 岗运力池</span>
                 </div>
                 {pendingDevList.map((d) => (
                   <div
@@ -730,12 +806,12 @@ export function RoleAView() {
               </div>
             )}
 
-            <div className="a-card">
-              <div className="panel-head">
-                <h3 className="panel-title">
-                  全量设备与飞手台账 ({filteredLedger.length}/{ledger.length})
+            <div className="dv-box">
+              <div className="dv-box-head">
+                <h3 className="dv-box-title">
+                  全量设备与飞手全息台账 ({filteredLedger.length}/{ledger.length})
                 </h3>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 5 }}>
                   {[
                     ['all', '全部'],
                     ['pending', '待评估'],
@@ -773,10 +849,11 @@ export function RoleAView() {
                     {filteredLedger.map((d) => {
                       const stCls = d.reviewStatus === 'approved' ? 'ok' : d.reviewStatus === 'rejected' ? 'bad' : 'warn';
                       const stTxt = d.reviewStatus === 'approved' ? '已准入' : d.reviewStatus === 'rejected' ? '已驳回' : '待审核';
+                      const batPct = Math.min(100, Math.round((d.batteryCycles / 300) * 100));
                       return (
                         <tr key={d.droneId}>
                           <td>
-                            <b>{d.droneId}</b>
+                            <b style={{ color: '#7ef9ff' }}>{d.droneId}</b>
                             <div className="muted" style={{ fontSize: 10 }}>
                               {d.source === 'miniapp_pilot'
                                 ? '小程序注册'
@@ -804,12 +881,20 @@ export function RoleAView() {
                             </div>
                           </td>
                           <td>
-                            <b style={{ color: d.batteryCycles > 180 ? '#ffb020' : '#cfe6ff' }}>
+                            <b style={{ color: d.batteryCycles > 180 ? '#fbbf24' : '#7ef9ff', fontFamily: 'ui-monospace, Consolas, monospace' }}>
                               {d.batteryCycles}/300
                             </b>
+                            <div className="dv-inline-bar">
+                              <i
+                                style={{
+                                  width: `${batPct}%`,
+                                  background: d.batteryCycles > 180 ? 'linear-gradient(90deg,#f59e0b,#f43f5e)' : 'linear-gradient(90deg,#2563eb,#00e5ff)',
+                                }}
+                              />
+                            </div>
                           </td>
                           <td>
-                            {d.insuranceExpiry || <span style={{ color: '#ff8a96' }}>缺</span>}
+                            {d.insuranceExpiry || <span style={{ color: '#fb7185' }}>缺</span>}
                             <div className="muted" style={{ fontSize: 10 }}>
                               {d.lastMaint || '缺'}
                             </div>
@@ -822,7 +907,8 @@ export function RoleAView() {
                           <td>
                             <b
                               style={{
-                                color: d.healthScore >= 85 ? '#2be08a' : d.healthScore >= 65 ? '#ffb020' : '#ff4d5e',
+                                color: d.healthScore >= 85 ? '#34d399' : d.healthScore >= 65 ? '#fbbf24' : '#fb7185',
+                                fontFamily: 'ui-monospace, Consolas, monospace',
                               }}
                             >
                               {d.healthScore}
@@ -884,237 +970,367 @@ export function RoleAView() {
               onFilterChange={setFarmerFilter}
               onJudged={loadFarmers}
             />
-          </>
+          </div>
         )}
 
         {tab === 'health' && (
           <>
-            <div className="a-card" style={{ marginBottom: 12 }}>
-              <div className="panel-head" style={{ marginBottom: 8 }}>
-                <h3 className="panel-title">选择设备 / 机型（四联图表实时联动）</h3>
-                <span className="muted small">健康分层 · 五维部件损耗雷达 · 电池衰减曲线 · 平台/飞手双端维保建议</span>
-              </div>
-              <div className="subtabs pill-wrap" style={{ marginBottom: 0 }}>
-                {ledger.map((d) => (
-                  <button
-                    key={d.droneId}
-                    type="button"
-                    className={`subtab ${d.droneId === selectedDroneId ? 'on' : ''}`}
-                    onClick={() => void loadHealth(d.droneId)}
-                  >
-                    {d.droneId} · {d.model.replace('DJI ', '')}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             {!curHealth ? (
-              <div className="a-card muted small">{healthError ? '设备健康数据暂不可读' : '正在加载设备健康画像…'}</div>
+              <div className="dv-box muted small">{healthError ? '设备健康数据暂不可读' : '正在加载设备全息健康画像…'}</div>
             ) : (
-              <div className="a-grid-4">
-                <div className="a-card">
-                  <div className="panel-head">
-                    <h3 className="panel-title">① 健康分层评估</h3>
-                    <span className={`badge ${curHealth.tier.color}`}>
-                      {curHealth.tier.level} · {curHealth.tier.score}分
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 13, color: '#eaf6ff', marginBottom: 8 }}>
-                    <b>{curHealth.droneId}</b> · {curHealth.model} · 飞手 <b>{curHealth.pilotName}</b>
-                  </div>
-                  <div
-                    className={`alert-card ${
-                      curHealth.tier.color === 'ok' ? 'info' : curHealth.tier.color === 'warn' ? 'warn' : 'critical'
-                    }`}
-                  >
-                    <b>分层依据：健康≥85 / 关注65~84 / 预警&lt;65或循环&gt;60%</b>
-                    <span>{curHealth.tier.reason}</span>
-                  </div>
-                  <div className="kv">
-                    <span className="k">准入资格</span>
-                    <b className="v">
-                      {curHealth.reviewStatus === 'approved'
-                        ? '已准入'
-                        : curHealth.reviewStatus === 'rejected'
-                          ? '已驳回'
-                          : '待审核'}
-                    </b>
-                  </div>
-                  <div className="kv">
-                    <span className="k">平台运力池状态</span>
-                    <b className="v">{curHealth.wearRecords.platformAvailability}</b>
-                  </div>
-                </div>
+              (() => {
+                const batLifePct = Math.max(
+                  10,
+                  Math.round((1 - curHealth.currentBatteryCycles / Math.max(1, curHealth.maxBatteryCycles)) * 100)
+                );
+                const fcScore = curHealth.radar.find((r) => r.label.includes('飞控'))?.score ?? 95;
+                const motorScore = curHealth.radar.find((r) => r.label.includes('电机'))?.score ?? 92;
+                const curvePts = curHealth.batteryCurve || [];
+                const sampledCurve =
+                  curvePts.length > 6
+                    ? [0, 1, 2, 3, 4, 5].map((k) => curvePts[Math.min(curvePts.length - 1, Math.round((k / 5) * (curvePts.length - 1)))])
+                    : curvePts;
 
-                <div className="a-card">
-                  <h3 className="panel-title">② 部件损耗五维雷达图</h3>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-                    <div style={{ flex: '0 0 248px', height: 210, display: 'flex' }}>
-                      <HoloScanRadar items={curHealth.radar} />
-                    </div>
-                    <div style={{ flex: 1, minWidth: 140 }}>
-                      {curHealth.radar.map((r) => (
-                        <div key={r.label} className="kv">
-                          <span className="k">{r.label}</span>
-                          <b className={`v ${r.score < 70 ? 'bad' : ''}`}>
-                            健康 {r.score} / 损耗 {r.wear}%
+                return (
+                  <div className="dv-grid-3">
+                    {/* LEFT COLUMN: Diagnostic Flip Counters + Tier Info + 5-Part Spectrum Rank */}
+                    <div className="dv-col">
+                      <div className="dv-box dv-box-compact">
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">① 健康分层与准入诊断</h3>
+                          <span className={`badge ${curHealth.tier.color}`}>
+                            {curHealth.tier.level} · {curHealth.tier.score}分
+                          </span>
+                        </div>
+                        <div className="dv-flip-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', marginBottom: 7 }}>
+                          <DigitalFlipCounter
+                            label="综合健康分"
+                            value={curHealth.tier.score}
+                            unit="分"
+                            minDigits={2}
+                            tone={curHealth.tier.score >= 85 ? 'green' : curHealth.tier.score >= 65 ? 'amber' : 'bad'}
+                            sub={curHealth.tier.level}
+                          />
+                          <DigitalFlipCounter
+                            label="累计飞行架次"
+                            value={curHealth.wearRecords.totalFlights}
+                            unit="架次"
+                            minDigits={3}
+                            tone="cyan"
+                            sub={`作业 ${curHealth.wearRecords.opsDays} 天`}
+                          />
+                        </div>
+                        <div
+                          className={`alert-card ${
+                            curHealth.tier.color === 'ok' ? 'info' : curHealth.tier.color === 'warn' ? 'warn' : 'critical'
+                          }`}
+                          style={{ margin: '0 0 6px', padding: '6px 8px' }}
+                        >
+                          <b>分层判定：{curHealth.tier.reason}</b>
+                          <span>健康≥85 / 关注65~84 / 预警&lt;65或循环&gt;60%</span>
+                        </div>
+                        <div className="kv">
+                          <span className="k">准入资格 / 飞手</span>
+                          <b className="v">
+                            {curHealth.reviewStatus === 'approved' ? '已准入' : curHealth.reviewStatus === 'rejected' ? '已驳回' : '待审核'} ·{' '}
+                            {curHealth.pilotName}
                           </b>
                         </div>
-                      ))}
+                        <div className="kv">
+                          <span className="k">实测航程 / 事件</span>
+                          <b className="v">
+                            {curHealth.wearRecords.cumDistKm == null ? '暂无' : `${fmt(curHealth.wearRecords.cumDistKm, 2)} km`} · 故障{' '}
+                            {curHealth.wearRecords.faultCount} / 告警 {curHealth.wearRecords.alertCount}
+                          </b>
+                        </div>
+                      </div>
+
+                      <div className="dv-box">
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">② 五大核心部件损耗谱</h3>
+                          <span className="dv-box-hatch" />
+                        </div>
+                        <HoloRankBars
+                          items={curHealth.radar.map((r) => ({
+                            id: r.label,
+                            label: r.label,
+                            value: r.score,
+                            valueText: `健康 ${r.score} · 耗${r.wear}%`,
+                          }))}
+                        />
+                      </div>
+                    </div>
+
+                    {/* CENTER COLUMN: 4 Neon Diagnostic Rings + 60fps 3D Holo-Drone + Dual-End Advice */}
+                    <div className="dv-col-center">
+                      <div className="dv-box dv-box-compact">
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">单机核心健康诊断霓虹环</h3>
+                          <span className="dv-box-meta">{curHealth.droneId} · {curHealth.model}</span>
+                        </div>
+                        <HoloRingGauges
+                          items={[
+                            { label: '综合健康', pct: curHealth.tier.score, color: '#10b981', color2: '#059669' },
+                            { label: '电芯余寿', pct: batLifePct, color: '#00e5ff', color2: '#2563eb' },
+                            { label: '飞控稳定', pct: fcScore, color: '#a855f7', color2: '#6366f1' },
+                            { label: '动力冗余', pct: motorScore, color: '#f59e0b', color2: '#f43f5e' },
+                          ]}
+                        />
+                      </div>
+
+                      <div className="dv-box dv-stage-box">
+                        <HoloDroneCanvas
+                          droneId={curHealth.droneId}
+                          model={curHealth.model}
+                          pilotName={curHealth.pilotName}
+                          healthScore={curHealth.tier.score}
+                          batteryCycles={curHealth.currentBatteryCycles}
+                          parts={curHealth.radar}
+                        />
+                        <div className="dv-drone-strip">
+                          {ledger.map((d) => (
+                            <button
+                              key={d.droneId}
+                              type="button"
+                              className={`dv-drone-chip ${d.droneId === selectedDroneId ? 'on' : ''}`}
+                              onClick={() => void loadHealth(d.droneId)}
+                            >
+                              {d.droneId}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="dv-box dv-box-compact">
+                        <div className="dv-health-advice-grid">
+                          <div className="dv-advice-pill">
+                            <b>面向平台 · 运力池可用性</b>
+                            <span>{curHealth.wearRecords.platformAvailability}</span>
+                          </div>
+                          <div className={`dv-advice-pill ${curHealth.currentBatteryCycles > 180 || curHealth.tier.score < 85 ? 'warn' : ''}`}>
+                            <b>面向飞手 · 维保建议（同步 B 岗）</b>
+                            <span>{curHealth.wearRecords.pilotAdvice}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* RIGHT COLUMN: 60fps Aerospace Laser Radar + Live Tracking Battery Decay Wave */}
+                    <div className="dv-col">
+                      <div className="dv-box">
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">③ 五维部件激光余晖雷达</h3>
+                          <span className="dv-box-meta">{curHealth.droneId}</span>
+                        </div>
+                        <HoloScanRadar items={curHealth.radar} />
+                      </div>
+
+                      <div className="dv-box">
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">④ 电芯容量非线性衰减波形</h3>
+                          <span className={`badge ${curHealth.currentBatteryCycles > 180 ? 'warn' : 'ok'}`}>
+                            {curHealth.currentBatteryCycles}/{curHealth.maxBatteryCycles}次
+                          </span>
+                        </div>
+                        <HoloWaveChart
+                          labels={sampledCurve.map((pt) => `${pt.cycles}次`)}
+                          series={[
+                            {
+                              name: '有效容量(%)',
+                              color: '#10b981',
+                              colorEnd: '#00e5ff',
+                              values: sampledCurve.map((pt) => Number(pt.capPct.toFixed(1))),
+                            },
+                            {
+                              name: '预警基线(%)',
+                              color: '#f59e0b',
+                              colorEnd: '#f43f5e',
+                              values: sampledCurve.map(() => 82),
+                            },
+                          ]}
+                          unit="%"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
-
-                <div className="a-card">
-                  <div className="panel-head">
-                    <h3 className="panel-title">③ 电池衰减趋势曲线</h3>
-                    <span className={`badge ${curHealth.currentBatteryCycles > 180 ? 'warn' : 'ok'}`}>
-                      {curHealth.currentBatteryCycles} / {curHealth.maxBatteryCycles} 次
-                    </span>
-                  </div>
-                  <BatteryCurveSvg
-                    curve={curHealth.batteryCurve}
-                    curCycles={curHealth.currentBatteryCycles}
-                    maxCycles={curHealth.maxBatteryCycles}
-                  />
-                  <div className="muted small">
-                    随循环次数增长，电芯有效容量呈非线性衰减；超 60% 寿命（180 次）将在 C 岗标黄降权。
-                  </div>
-                </div>
-
-                <div className="a-card">
-                  <h3 className="panel-title">④ 损耗累积记录与双端建议</h3>
-                  <div className="kv">
-                    <span className="k">历史总架次 / 作业天数</span>
-                    <b className="v">
-                      {curHealth.wearRecords.totalFlights} 架次 · {curHealth.wearRecords.opsDays} 天
-                    </b>
-                  </div>
-                  <div className="kv">
-                    <span className="k">累计实测航程 / 历史事件</span>
-                    <b className="v">
-                      {curHealth.wearRecords.cumDistKm == null ? '暂无里程记录' : `${fmt(curHealth.wearRecords.cumDistKm, 3)} km`} · 故障{' '}
-                      {curHealth.wearRecords.faultCount} / 告警 {curHealth.wearRecords.alertCount}
-                    </b>
-                  </div>
-                  {curHealth.wearRecords.mileageSince && (
-                    <div className="muted small">
-                      里程自{' '}
-                      {new Date(curHealth.wearRecords.mileageSince).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}{' '}
-                      起累计。
-                    </div>
-                  )}
-                  <div className="alert-card info" style={{ marginTop: 8 }}>
-                    <b>面向平台 · 运力池可用性</b>
-                    <span>{curHealth.wearRecords.platformAvailability}</span>
-                  </div>
-                  <div
-                    className={`alert-card ${
-                      curHealth.currentBatteryCycles > 180 || curHealth.tier.score < 85 ? 'warn' : 'info'
-                    }`}
-                  >
-                    <b>面向飞手 · 接单资格与维保建议（同步推送 B 岗）</b>
-                    <span>{curHealth.wearRecords.pilotAdvice}</span>
-                  </div>
-                </div>
-              </div>
+                );
+              })()
             )}
           </>
         )}
 
         {tab === 'profit' && (
           <>
-            <div className="a-profit-grid">
-              {/* 左上：平台整体经营看板 */}
-              <div className="a-profit-card" id="a-monthly-result">
-                <div className="panel-head">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <h3 className="panel-title" style={{ margin: 0 }}>平台整体经营看板</h3>
-                    {pas && (
-                      <span className="muted" style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}>
-                        {pas.year}年 · {pas.fleetCount}架机 · 0架次起步
-                      </span>
-                    )}
-                  </div>
+          <div className="dv-tab-stack">
+            {/* Top 4 Split-Flap Financial Hero Counters */}
+            <div className="dv-profit-flips" id="a-monthly-result">
+              <DigitalFlipCounter
+                label="平台整体毛利（本年累计）"
+                value={pas?.totalProfit ?? ms.profit ?? 0}
+                prefix="¥"
+                minDigits={5}
+                tone={(pas?.totalProfit ?? ms.profit ?? 0) >= 0 ? 'green' : 'bad'}
+                sub="全部营收 − 全部单机固定与电池成本"
+              />
+              <DigitalFlipCounter
+                label="平台累计总营收"
+                value={pas?.totalRevenue ?? ms.settledRevenue}
+                prefix="¥"
+                minDigits={4}
+                tone="green"
+                sub={`应收 ¥${fmt(pas?.totalReceivable ?? ms.receivable, 0)} · 当月收 ¥${fmt(ms.settledRevenue, 0)}`}
+              />
+              <DigitalFlipCounter
+                label="平台累计总成本"
+                value={pas?.totalCost ?? ms.flightCost}
+                prefix="¥"
+                minDigits={5}
+                tone="amber"
+                sub={`固定 ${fmt((pas?.totalFixedCost ?? 0) / 10000, 2)}万 · 电池 ¥${fmt(pas?.totalBatteryCost ?? 0, 0)}`}
+              />
+              <DigitalFlipCounter
+                label="平台总架次 / 均单成本"
+                value={pas?.totalSorties ?? 0}
+                unit="架次"
+                minDigits={3}
+                tone="cyan"
+                sub={pas?.avgUnitCost != null ? `均单 ¥${fmt(pas.avgUnitCost, 1)}` : '0架次待摊薄'}
+              />
+            </div>
+
+            {/* Middle Row: Single-Drone Scale Wave Pair + 3D Model Cost LED Pillars */}
+            <div className="dv-profit-row">
+              <div className="dv-box" id="a-cost-compare" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="dv-box-head">
+                  <h3 className="dv-box-title">运力池单机 vs 农户基准动态摊薄波形</h3>
+                  {droneEconomics.length > 0 && (
+                    <select
+                      aria-label="选择对比单机"
+                      className="a-compare-select"
+                      value={pickedCompareDrone?.droneId || ''}
+                      onChange={(e) => setCompareDroneId(e.target.value)}
+                    >
+                      {droneEconomics.map((d) => (
+                        <option key={d.droneId} value={d.droneId}>
+                          {d.droneId} · {d.model}（本年 {d.yearSorties} 架次）
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                {pickedCompareDrone ? (
+                  (() => {
+                    const milest = [20, 60, 120, 200, 300, 365];
+                    const revTrip = analytics?.revenueTrip || 260;
+                    const farmUnit = Math.round(analytics?.perTripCost || 905);
+                    const farmProfit = Math.round((analytics?.trips || 42) * revTrip - (analytics?.fixedTotal || 37992));
+                    const unitVals = milest.map((n) =>
+                      Math.round(pickedCompareDrone.annualFixed / n + pickedCompareDrone.perTripBattery)
+                    );
+                    const profitVals = milest.map((n) =>
+                      Math.round(n * revTrip - (pickedCompareDrone.annualFixed + n * pickedCompareDrone.perTripBattery))
+                    );
+                    const breakEven = Math.max(
+                      1,
+                      Math.ceil(pickedCompareDrone.annualFixed / Math.max(1, revTrip - pickedCompareDrone.perTripBattery))
+                    );
+                    return (
+                      <>
+                        <div className="a-compare-bar" style={{ margin: 0 }}>
+                          <span>
+                            <b style={{ color: '#7ef9ff' }}>{pickedCompareDrone.droneId}</b> · {pickedCompareDrone.model} · 本年{' '}
+                            <b style={{ color: '#ffffff' }}>{pickedCompareDrone.yearSorties} 架次</b>
+                          </span>
+                          <span>
+                            下1单 <b style={{ color: '#fde047' }}>¥{fmt(pickedCompareDrone.nextSortieCost, 2)}</b> · 保本{' '}
+                            <b style={{ color: '#34d399' }}>{breakEven} 架次</b>
+                          </span>
+                        </div>
+                        <div className="dv-wave-pair">
+                          <div className="dv-wave-subcard">
+                            <div className="dv-wave-subhead">
+                              <span>单次成本摊薄曲线</span>
+                              <em>365次 ¥{unitVals[unitVals.length - 1]}/次</em>
+                            </div>
+                            <HoloWaveChart
+                              labels={milest.map((n) => `${n}次`)}
+                              series={[
+                                { name: '单机成本', color: '#00e5ff', colorEnd: '#2563eb', values: unitVals },
+                                { name: '农户基准', color: '#f59e0b', colorEnd: '#b45309', values: milest.map(() => farmUnit) },
+                              ]}
+                              unit="元"
+                            />
+                          </div>
+                          <div className="dv-wave-subcard">
+                            <div className="dv-wave-subhead">
+                              <span>年毛利规模爬坡</span>
+                              <em>保本 {breakEven} 次</em>
+                            </div>
+                            <HoloWaveChart
+                              labels={milest.map((n) => `${n}次`)}
+                              series={[
+                                {
+                                  name: '年净收益(+偏置)',
+                                  color: '#10b981',
+                                  colorEnd: '#00e5ff',
+                                  values: profitVals.map((v) => Math.max(0, Math.round((v + 40000) / 100))),
+                                },
+                                {
+                                  name: '农户基准',
+                                  color: '#a855f7',
+                                  colorEnd: '#f43f5e',
+                                  values: milest.map(() => Math.max(0, Math.round((farmProfit + 40000) / 100))),
+                                },
+                              ]}
+                              unit="百元"
+                            />
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()
+                ) : (
+                  <div className="muted small">暂无运力池单机数据</div>
+                )}
+              </div>
+
+              <div className="dv-box" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="dv-box-head">
+                  <h3 className="dv-box-title">机型年固定成本 3D 能量柱对比</h3>
                   {modelCosts.length > 0 && (
                     <button
                       type="button"
-                      className="cmd tiny"
+                      className="dv-glow-btn ghost"
+                      style={{ padding: '2px 9px', fontSize: 10.5 }}
                       onClick={() => {
                         setEditingModelCost({ ...modelCosts[0] });
                         setModelCostMsg('');
                       }}
                     >
-                      ⚙ 机型成本表
+                      ⚙ 配置机型表
                     </button>
                   )}
                 </div>
-
-                <div className="a-profit-hero">
-                  <div className="a-profit-total">
-                    <div className="muted" style={{ fontSize: 10 }}>平台整体毛利（本年累计）</div>
-                    <div
-                      className="a-profit-total-val"
-                      style={{
-                        color: (pas?.totalProfit ?? ms.profit ?? 0) >= 0 ? '#2be08a' : '#ff5a6b',
-                        marginTop: 2,
-                      }}
-                    >
-                      {pas
-                        ? `${pas.totalProfit < 0 ? '−' : ''}¥${fmt(Math.abs(pas.totalProfit), 2)}`
-                        : ms.profit == null
-                          ? '成本待归期'
-                          : `${ms.profit < 0 ? '−' : ''}¥${fmt(Math.abs(ms.profit), 2)}`}
-                    </div>
-                    <div className="muted" style={{ fontSize: 9.5, marginTop: 2 }}>
-                      全部营收 − 全部单机成本
-                    </div>
-                  </div>
-                  <div className="a-profit-kpis">
-                    <div className="a-mini-kpi">
-                      <span>平台总营收</span>
-                      <b style={{ color: '#2be08a' }}>¥{fmt(pas?.totalRevenue ?? ms.settledRevenue, 2)}</b>
-                      <small>应收 ¥{fmt(pas?.totalReceivable ?? ms.receivable, 0)}</small>
-                    </div>
-                    <div className="a-mini-kpi">
-                      <span>平台总成本</span>
-                      <b style={{ color: '#ffd27a' }}>¥{fmt(pas?.totalCost ?? ms.flightCost, 0)}</b>
-                      <small>固定 {fmt((pas?.totalFixedCost ?? 0) / 10000, 2)}万 · 电池 ¥{fmt(pas?.totalBatteryCost ?? 0, 0)}</small>
-                    </div>
-                    <div className="a-mini-kpi">
-                      <span>平台总架次</span>
-                      <b style={{ color: '#6ee7ff' }}>{fmt(pas?.totalSorties ?? 0)} 架次</b>
-                      <small>{pas?.avgUnitCost != null ? `均单 ¥${fmt(pas.avgUnitCost, 1)}` : '0架次待摊薄'}</small>
-                    </div>
-                    <div className="a-mini-kpi">
-                      <span>当月全额毛利</span>
-                      <b style={{ color: (ms.profit ?? 0) >= 0 ? '#2be08a' : '#ff7b88' }}>
-                        {ms.profit == null ? '待归期' : `${ms.profit < 0 ? '−' : ''}¥${fmt(Math.abs(ms.profit), 0)}`}
-                      </b>
-                      <small>收 ¥{fmt(ms.settledRevenue, 0)} · 耗 {fmt(ms.flightCost / 10000, 2)}万</small>
-                    </div>
-                  </div>
-                </div>
-
                 {modelCosts.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, flex: 1, justifyContent: 'flex-end' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: 11, fontWeight: 600, color: '#8be9ff' }}>
-                        机型成本基准（供 C 岗第⑤项单机动态核算）
-                      </span>
-                      <span className="muted" style={{ fontSize: 10 }}>
-                        {modelCostMsg || '独立表 drone_model_cost'}
-                      </span>
+                  <>
+                    <div style={{ flex: 1, minHeight: 132, display: 'flex' }}>
+                      <HoloVerticalBars
+                        items={modelCosts.map((m) => ({
+                          label: m.model.replace(/^DJI\s+/i, ''),
+                          value: Math.round(m.annualFixed),
+                        }))}
+                        unit=" 元/年"
+                      />
                     </div>
-                    <div className="a-model-strip">
+                    <div className="dv-model-grid3">
                       {modelCosts.map((m) => (
-                        <div key={m.model} className="a-model-tile">
-                          <div className="a-model-tile-head">
+                        <div key={m.model} className="dv-model-card">
+                          <div className="dv-model-card-head">
                             <b>{m.model.replace(/^DJI\s+/i, '')}</b>
                             <button
                               type="button"
                               className="cmd tiny"
-                              style={{ padding: '1px 7px', fontSize: 10 }}
+                              style={{ padding: '1px 6px', fontSize: 10 }}
                               onClick={() => {
                                 setEditingModelCost({ ...m });
                                 setModelCostMsg('');
@@ -1123,61 +1339,45 @@ export function RoleAView() {
                               调整
                             </button>
                           </div>
-                          <div className="a-model-tile-metrics">
-                            <span className="muted" style={{ fontSize: 10 }}>年固定</span>
-                            <b style={{ color: '#ffd27a' }}>¥{fmt(m.annualFixed)}</b>
+                          <div className="dv-model-kv">
+                            <span>年固定</span>
+                            <b style={{ color: '#fde047' }}>¥{fmt(m.annualFixed)}</b>
                           </div>
-                          <div className="a-model-tile-metrics">
-                            <span className="muted" style={{ fontSize: 10 }}>单次电池</span>
-                            <b style={{ color: '#6ee7ff' }}>¥{fmt(m.perTripBattery, 2)}</b>
-                          </div>
-                          <div className="a-model-tile-sub">
-                            购机 {fmt(m.purchase_price / 10000, 1)}万 · 折旧{m.amort_years}年 · {m.battery_count}电
+                          <div className="dv-model-kv">
+                            <span>单次电</span>
+                            <b style={{ color: '#7ef9ff' }}>¥{fmt(m.perTripBattery, 2)}</b>
                           </div>
                         </div>
                       ))}
                     </div>
-                  </div>
+                  </>
                 )}
               </div>
+            </div>
 
-              {/* 右上：农户单机基准参考（未加入平台，独自运营） */}
-              <div className="a-profit-card" id="a-base-cost-result">
-                <div className="panel-head">
-                  <div style={{ minWidth: 0 }}>
-                    <h3 className="panel-title" style={{ margin: 0, fontSize: 13 }}>
-                      农户单机基准参考（未加入平台，独自运营）
-                    </h3>
-                  </div>
-                  <button type="button" className="cmd tiny" id="a-cost-reset" onClick={handleResetCost}>
-                    还原基线
-                  </button>
-                </div>
-
-                <div className="a-farmer-top">
-                  <DonutSvg parts={analytics?.costBreakdown || [{ value: 1, color: '#28d7ff' }]} size={76} unit="元" />
-                  <div className="a-farmer-legend">
-                    {(analytics?.costBreakdown || []).map((c) => (
-                      <div key={c.label} className="legend-row">
-                        <i style={{ background: c.color }} />
-                        <span>{c.label}</span>
-                        <b>¥{fmt(c.value, 0)}</b>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="a-farmer-callout">
-                    <span className="muted" style={{ fontSize: 10 }}>单次基准成本</span>
-                    <b>¥{fmt(analytics?.perTripCost || 0, 2)}</b>
-                    <small>
-                      {fmt(analytics?.trips || 0)}架次/年 · 电池¥{fmt(analytics?.perTripBattery || 0, 0)}
-                    </small>
-                    <small style={{ color: '#6ee7ff' }}>
-                      建议 ¥{(analytics?.suggestedPriceRange || [0, 0]).join('~')}
-                    </small>
+            {/* Bottom Row: Farmer Baseline Cost Breakdown + Interactive Sensitivity Live Wave */}
+            <div className="dv-profit-row">
+              <div className="dv-box" id="a-base-cost-result">
+                <div className="dv-box-head">
+                  <h3 className="dv-box-title">农户单机基准成本拆解与参数调优</h3>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span className="dv-mini-pill cyan">单次 ¥{fmt(analytics?.perTripCost || 0, 2)}</span>
+                    <button type="button" className="cmd tiny" id="a-cost-reset" onClick={handleResetCost}>
+                      还原基线
+                    </button>
                   </div>
                 </div>
 
-                <div className="a-compact-form">
+                <HoloRankBars
+                  items={(analytics?.costBreakdown || []).map((c, idx) => ({
+                    id: `cb-${idx}`,
+                    label: c.label,
+                    value: Math.max(1, c.value),
+                    valueText: `¥${fmt(c.value, 0)}`,
+                  }))}
+                />
+
+                <div className="dv-cyber-form">
                   {(
                     [
                       ['purchase_price', '购机价(元)', 0, 0.01, 68000],
@@ -1213,7 +1413,7 @@ export function RoleAView() {
                 <div
                   role="group"
                   aria-label="切换折旧年限"
-                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap', marginTop: 8 }}
                 >
                   <div className="subtabs pill-wrap" style={{ gap: 4 }}>
                     <span className="muted" style={{ fontSize: 10.5, alignSelf: 'center', marginRight: 2 }}>折旧：</span>
@@ -1239,85 +1439,18 @@ export function RoleAView() {
                 </div>
               </div>
 
-              {/* 左下：运力池单机 vs 农户单机基准对照 */}
-              <div className="a-profit-card" id="a-cost-compare">
-                <div className="panel-head">
-                  <h3 className="panel-title" style={{ margin: 0 }}>运力池单机 vs 农户单机基准对照</h3>
-                  {droneEconomics.length > 0 && (
-                    <select
-                      aria-label="选择对比单机"
-                      className="a-compare-select"
-                      value={pickedCompareDrone?.droneId || ''}
-                      onChange={(e) => setCompareDroneId(e.target.value)}
-                    >
-                      {droneEconomics.map((d) => (
-                        <option key={d.droneId} value={d.droneId}>
-                          {d.droneId} · {d.model}（本年 {d.yearSorties} 架次）
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-                {pickedCompareDrone ? (
-                  <>
-                    <div className="a-compare-bar">
-                      <span>
-                        <b style={{ color: '#eaf6ff' }}>{pickedCompareDrone.droneId}</b>（{pickedCompareDrone.model}）· 本年{' '}
-                        <b style={{ color: '#6ee7ff' }}>{pickedCompareDrone.yearSorties} 架次</b>
-                      </span>
-                      <span>
-                        年成本 ¥{fmt(pickedCompareDrone.annualTotalCost, 0)} · 下1单{' '}
-                        <b style={{ color: '#ffd27a' }}>¥{fmt(pickedCompareDrone.nextSortieCost, 2)}</b> · 毛利{' '}
-                        <b style={{ color: pickedCompareDrone.yearProfit >= 0 ? '#2be08a' : '#ff7b88' }}>
-                          {pickedCompareDrone.yearProfit < 0 ? '−' : ''}¥{fmt(Math.abs(pickedCompareDrone.yearProfit), 0)}
-                        </b>
-                      </span>
-                    </div>
-                    <div className="a-compare-charts">
-                      <div>
-                        <DroneScaleCompareSvg
-                          drone={pickedCompareDrone}
-                          farmerPerTripCost={analytics?.perTripCost || 904.57}
-                          farmerTrips={analytics?.trips || 42}
-                          farmerAnnualTotal={analytics?.fixedTotal || 37992}
-                          revenuePerTrip={analytics?.revenueTrip || 260}
-                          mode="unit_cost"
-                          w={250}
-                          h={126}
-                        />
-                      </div>
-                      <div>
-                        <DroneScaleCompareSvg
-                          drone={pickedCompareDrone}
-                          farmerPerTripCost={analytics?.perTripCost || 904.57}
-                          farmerTrips={analytics?.trips || 42}
-                          farmerAnnualTotal={analytics?.fixedTotal || 37992}
-                          revenuePerTrip={analytics?.revenueTrip || 260}
-                          mode="profit"
-                          w={250}
-                          h={126}
-                        />
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="muted small">暂无运力池单机数据</div>
-                )}
-              </div>
-
-              {/* 右下：农户单机基准敏感性试算（左右分栏更紧凑） */}
-              <div className="a-profit-card">
-                <div className="panel-head">
-                  <h3 className="panel-title" style={{ margin: 0 }}>农户单机基准敏感性试算（仅预览）</h3>
+              <div className="dv-box" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="dv-box-head">
+                  <h3 className="dv-box-title">农户单机敏感性弹性实时推演</h3>
                   <span className="badge info" id="a-sens-cost" style={{ fontSize: 10.5 }}>
-                    {sm ? `${fmt(sm.trips)}架次/年 · 保本${sm.breakeven}次 · ¥${fmt(sm.perTripCost, 2)}/次` : '暂无试算结果'}
+                    {sm ? `${fmt(sm.trips)}架次/年 · 保本${sm.breakeven}次 · ¥${fmt(sm.perTripCost, 2)}/次` : '实时推演'}
                   </span>
                 </div>
-                <div className="a-sens-split">
-                  <div className="a-sens-controls">
-                    <div className="a-slider-compact">
-                      <div className="a-slider-compact-head">
-                        <span>电池价格波动</span>
+                <div className="dv-sens-wrap">
+                  <div className="dv-sens-sliders">
+                    <div className="dv-slider-tile">
+                      <div className="dv-slider-tile-head">
+                        <span>电池波动</span>
                         <b id="sl-bat-v">
                           {sens.batteryDeltaPct > 0 ? '+' : ''}
                           {sens.batteryDeltaPct}%
@@ -1336,10 +1469,10 @@ export function RoleAView() {
                         }}
                       />
                     </div>
-                    <div className="a-slider-compact">
-                      <div className="a-slider-compact-head">
-                        <span>日均作业架次</span>
-                        <b id="sl-trips-v">{sens.dailySorties} 架次/日</b>
+                    <div className="dv-slider-tile">
+                      <div className="dv-slider-tile-head">
+                        <span>日均架次</span>
+                        <b id="sl-trips-v">{sens.dailySorties} 次/日</b>
                       </div>
                       <input
                         type="range"
@@ -1354,9 +1487,9 @@ export function RoleAView() {
                         }}
                       />
                     </div>
-                    <div className="a-slider-compact">
-                      <div className="a-slider-compact-head">
-                        <span>单票/单次定价</span>
+                    <div className="dv-slider-tile">
+                      <div className="dv-slider-tile-head">
+                        <span>单票定价</span>
                         <b id="sl-price-v">¥{sens.unitPrice}</b>
                       </div>
                       <input
@@ -1373,12 +1506,37 @@ export function RoleAView() {
                       />
                     </div>
                   </div>
-                  <div id="a-sens-chart">
-                    <SensitivitySvg points={elast} w={320} h={148} />
+                  <div id="a-sens-chart" style={{ flex: 1, minHeight: 165, display: 'flex' }}>
+                    {elast.length >= 2 ? (
+                      <HoloWaveChart
+                        labels={elast.map((pt) => `${pt.demand}次`)}
+                        series={[
+                          {
+                            name: '推演年毛利(百元+4万偏置)',
+                            color: '#10b981',
+                            colorEnd: '#00e5ff',
+                            values: elast.map((pt) => Math.max(0, Math.round((pt.profit + 40000) / 100))),
+                          },
+                          {
+                            name: '盈亏平衡基线(¥0)',
+                            color: '#f59e0b',
+                            colorEnd: '#a855f7',
+                            values: elast.map(() => 400),
+                          },
+                        ]}
+                        unit="百元"
+                      />
+                    ) : (
+                      <div className="dv-ticker-empty" style={{ width: '100%' }}>
+                        <span className="dv-pulse-orb cyan" />
+                        <span>正在加载敏感性弹性推演数据…</span>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
             </div>
+          </div>
 
             {editingModelCost && typeof document !== 'undefined' && createPortal(
               <div

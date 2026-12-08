@@ -1527,6 +1527,258 @@ body[data-role="D"] .vignette {
   display: block;
 }
 
+/* ==================== 10. ROLE A TABS 02 / 03 / 04 FLAGSHIP DATAV STYLING ==================== */
+.dv-tab-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 10px;
+}
+
+.dv-ledger-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+@media (max-width: 1120px) {
+  .dv-ledger-top { grid-template-columns: 1fr; }
+}
+
+.dv-ledger-flips {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 1220px) {
+  .dv-ledger-flips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Cyber Glowing Table inside DataV Cards */
+.dv-box .wb-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0 3px;
+}
+.dv-box .wb-table thead th {
+  background: linear-gradient(180deg, rgba(0, 229, 255, 0.14), rgba(14, 78, 168, 0.18));
+  color: #8beeff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  border-top: 1px solid rgba(0, 229, 255, 0.28);
+  border-bottom: 1px solid rgba(0, 229, 255, 0.28);
+  padding: 7px 7px;
+}
+.dv-box .wb-table tbody tr {
+  background: rgba(5, 22, 54, 0.56);
+  transition: background 0.16s ease, box-shadow 0.16s ease;
+}
+.dv-box .wb-table tbody tr:hover {
+  background: rgba(0, 229, 255, 0.1);
+  box-shadow: inset 2px 0 0 #00e5ff;
+}
+.dv-box .wb-table tbody td {
+  border-bottom: 1px solid rgba(56, 189, 248, 0.1);
+  color: #dff3ff;
+  padding: 6px 7px;
+  font-size: 11.5px;
+}
+.dv-inline-bar {
+  width: 58px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(56, 189, 248, 0.14);
+  overflow: hidden;
+  margin-top: 3px;
+}
+.dv-inline-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+}
+
+/* Tab 03 Health Diagnostic Bay */
+.dv-health-advice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.dv-advice-pill {
+  padding: 7px 10px;
+  border-radius: 5px;
+  background: rgba(5, 22, 54, 0.68);
+  border: 1px solid rgba(0, 229, 255, 0.22);
+  border-left: 2.5px solid #00e5ff;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dv-advice-pill.warn {
+  border-left-color: #fbbf24;
+  background: rgba(48, 30, 6, 0.45);
+}
+.dv-advice-pill b {
+  font-size: 10.5px;
+  color: #8beeff;
+}
+.dv-advice-pill.warn b { color: #fde68a; }
+.dv-advice-pill span {
+  font-size: 10.5px;
+  color: #cdeaff;
+  line-height: 1.38;
+}
+
+/* Tab 04 Profit & Unit-Economics Command Wall */
+.dv-profit-flips {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+@media (max-width: 1120px) {
+  .dv-profit-flips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.dv-profit-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+@media (max-width: 1080px) {
+  .dv-profit-row { grid-template-columns: 1fr; }
+}
+
+.dv-wave-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  flex: 1;
+  min-height: 205px;
+}
+.dv-wave-subcard {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: rgba(4, 18, 44, 0.68);
+  border: 1px solid rgba(0, 229, 255, 0.18);
+  min-height: 195px;
+}
+.dv-wave-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: #d6f2ff;
+  font-weight: 600;
+}
+.dv-wave-subhead em {
+  font-style: normal;
+  font-size: 10px;
+  color: #5fffe0;
+}
+
+.dv-model-grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 8px;
+}
+.dv-model-card {
+  padding: 7px 9px;
+  border-radius: 5px;
+  background: rgba(5, 22, 54, 0.72);
+  border: 1px solid rgba(0, 229, 255, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dv-model-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.dv-model-card-head b {
+  font-size: 11.5px;
+  color: #ffffff;
+}
+.dv-model-kv {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: #8cc4ea;
+}
+.dv-model-kv b {
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.dv-cyber-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px 9px;
+  margin-top: 8px;
+}
+.dv-cyber-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  color: #8cc4ea;
+}
+.dv-cyber-form input {
+  padding: 5px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 229, 255, 0.26);
+  background: rgba(3, 14, 34, 0.85);
+  color: #ffffff;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  outline: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.dv-cyber-form input:focus {
+  border-color: #00e5ff;
+  box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.18);
+}
+
+.dv-sens-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+.dv-sens-sliders {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.dv-slider-tile {
+  padding: 7px 9px;
+  border-radius: 5px;
+  background: rgba(5, 22, 54, 0.68);
+  border: 1px solid rgba(0, 229, 255, 0.2);
+}
+.dv-slider-tile-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: #8cc4ea;
+  margin-bottom: 4px;
+}
+.dv-slider-tile-head b {
+  color: #5fffe0;
+  font-family: ui-monospace, Consolas, monospace;
+}
+.dv-slider-tile input[type="range"] {
+  width: 100%;
+  accent-color: #00e5ff;
+  cursor: pointer;
+}
+
 /* Compact tables inside A/D secondary tabs */
 .board-a .wb-table-compact th,
 .board-a .wb-table-compact td {

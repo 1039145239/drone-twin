@@ -66,12 +66,12 @@ export function FarmerAuditSection({
   return (
     <>
       {pendingList.length > 0 && (
-        <div className="a-card" style={{ borderColor: 'rgba(255,176,32,0.55)', marginBottom: 12 }}>
-          <div className="panel-head">
-            <h3 className="panel-title" style={{ color: '#ffd27a' }}>
+        <div className="dv-box" style={{ borderColor: 'rgba(245, 158, 11, 0.52)', marginBottom: 10 }}>
+          <div className="dv-box-head">
+            <h3 className="dv-box-title" style={{ color: '#fde68a' }}>
               ⏳ 待审农户实名与挂账队列 ({pendingList.length} 人)
             </h3>
-            <span className="muted small">来源：微信小程序实名认证申报 · 通过后该农户即可下单并解锁「先干活后挂账」</span>
+            <span className="dv-box-meta">小程序实名申报 · 通过后解锁「先干活后挂账」</span>
           </div>
           {pendingList.map((f) => (
             <div
@@ -100,12 +100,12 @@ export function FarmerAuditSection({
         </div>
       )}
 
-      <div className="a-card" style={{ marginTop: 12 }}>
-        <div className="panel-head">
-          <h3 className="panel-title">
+      <div className="dv-box" style={{ marginTop: 10 }}>
+        <div className="dv-box-head">
+          <h3 className="dv-box-title">
             {title} ({filtered.length}/{farmers.length})
           </h3>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 5 }}>
             {[
               ['all', '全部'],
               ['pending', '待审核'],
