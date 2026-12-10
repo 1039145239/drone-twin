@@ -29,7 +29,7 @@ const account = {
 const settlement = { actor: optionalText, batchId: optionalText };
 const dispatch = { ...orderId, mode, droneId: text.nullish() };
 const booking = {
-  serviceType: z.enum(['lift', 'spray', 'spread']).optional(),
+  serviceType: z.enum(['lift', 'spray', 'spread', 'patrol', 'downlink']).optional(),
   priority: z.enum(['normal', 'urgent']).optional(),
   schedule: text.nullish(),
   plotName: optionalText,
@@ -41,6 +41,8 @@ const profile = {
   weeklySlots: text.nullish(),
   airspaceZone: text.nullish(),
   serviceTypes: z.union([text, z.array(text)]).nullish(),
+  uomRegistered: z.boolean().optional(),
+  pilotCertified: z.boolean().optional(),
 };
 const coordinates = { lon: number, lat: number };
 const zone = { name: optionalText, radiusM: optionalNumber, altMinM: optionalNumber, altMaxM: optionalNumber };
@@ -109,6 +111,7 @@ const postSchemas = {
   '/api/orders/new': z.object({
     ...booking, from_port: optionalText, to_port: optionalText, weight_kg: optionalNumber, source: optionalText,
     receiverName: optionalText, receiverPhone: optionalText, cargoName: optionalText, hold: z.boolean().optional(),
+    purposeBlocked: z.boolean().optional(),
   }),
   '/api/orders/dispatch': z.object({ ...dispatch, businessOverride: z.boolean().optional() }),
   '/api/orders/release': z.object({ ...orderId, mode }),

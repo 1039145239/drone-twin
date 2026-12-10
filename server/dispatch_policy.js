@@ -6,7 +6,20 @@ const localTime = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 });
-const serviceNames = { lift: '吊运', spray: '打药', spread: '撒肥' };
+const serviceNames = {
+  lift: '吊运',
+  spray: '打药',
+  spread: '撒肥',
+  patrol: '巡田',
+  downlink: '顺路包裹',
+};
+const serviceAliases = {
+  植保巡田: 'patrol',
+  巡检: 'patrol',
+  普通包裹: 'downlink',
+  顺路下行: 'downlink',
+  顺路下行包裹: 'downlink',
+};
 
 function partsAt(time) {
   const parts = {};
@@ -105,7 +118,9 @@ function serviceTypes(raw) {
   const types = Array.isArray(raw) ? raw : String(raw ?? '').split(/[,，、\s]+/);
   const normalized = types.filter(Boolean).map((rawType) => {
     const type = String(rawType).trim().toLowerCase();
-    return Object.hasOwn(serviceNames, type) ? type : Object.keys(serviceNames).find((key) => serviceNames[key] === type);
+    if (Object.hasOwn(serviceNames, type)) return type;
+    if (Object.hasOwn(serviceAliases, type)) return serviceAliases[type];
+    return Object.keys(serviceNames).find((key) => serviceNames[key] === type);
   });
   return normalized.length && normalized.every(Boolean) ? [...new Set(normalized)] : null;
 }
@@ -116,7 +131,11 @@ function checkProfilePermission(profile, ports, route, serviceType) {
   const airspaceError = allowed === null ? '设备空域权限配置无效'
     : unsupported ? `空域权限不包含 ${unsupported}` : null;
   const supported = serviceTypes(profile?.serviceTypes);
-  const serviceError = supported?.includes(serviceType) ? null : `设备不支持${serviceNames[serviceType] || serviceType}服务`;
+  const canDoDownlink = serviceType === 'downlink' && Boolean(supported?.length);
+  const canDoPatrol = serviceType === 'patrol' && Boolean(supported?.some((s) => ['patrol', 'spray', 'spread'].includes(s)));
+  const serviceError = (supported?.includes(serviceType) || canDoDownlink || canDoPatrol)
+    ? null
+    : `设备不支持${serviceNames[serviceType] || serviceType}服务`;
   return [airspaceError, serviceError].filter(Boolean);
 }
 

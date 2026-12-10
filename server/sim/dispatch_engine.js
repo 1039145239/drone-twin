@@ -9,6 +9,7 @@ const { getOrderGroup, parseOrderExtra, summarizeFulfillment, deliveryDueAt } = 
 const { checkBooking, checkRoster, checkProfilePermission } = require('../dispatch_policy');
 const { orderQuote, allocateSortieRevenue } = require('../order_pricing');
 const { MARGIN_FAILED, GROUP_MARGIN_FAILED } = require('../../shared/dispatch_stages.mjs');
+const { evaluateCargoPurpose } = require('../../shared/compliance.mjs');
 const { defaultUnitCostForModel } = require('../../src/droneProfileFields.mjs');
 const {
   state,
@@ -80,6 +81,9 @@ function scoreCandidates(order, {
   const estRevenue = split ? order.extra.sortieAmount ?? null : orderQuote(order, state.ports);
   const minGroupRevenue = split ? order.extra.groupMinSortieAmount ?? null : estRevenue;
   const hasQuote = Number.isFinite(estRevenue) && Number.isFinite(minGroupRevenue);
+  const purposeCheck = evaluateCargoPurpose(order);
+  const serviceType = String(order.extra?.serviceType || 'lift').toLowerCase();
+  const isDownlinkParcel = serviceType === 'downlink' || Boolean(order.extra?.isDownlinkParcel);
   const now = Date.now();
   const cands = [];
 
@@ -131,7 +135,7 @@ function scoreCandidates(order, {
     // 3. 电池电量
     const minNeed = Math.max(25, need + 8);
     const g3Ok = d.battery >= minNeed;
-    // 4. 档期冲突 & 空域/B岗锁/准入/故障 & Dijkstra 绕禁飞区可行性
+    // 0. 前置「合规闸门」（一票否决：用途 → 空域 → 实名，不可被经营特批绕过）
     const blockers = operatingBlockers(order, d, prof, durationMs, now);
     if (state.weatherMeltdown.active) blockers.push('气象熔断停飞');
     if (prof.reviewStatus !== 'approved' || state.reviewingDrones.has(d.id)) blockers.push('A岗未准入或正在审核');
@@ -148,6 +152,37 @@ function scoreCandidates(order, {
     else if (d.phase === 'fault' || d._faulting) blockers.push('机体故障停运');
     else if (d.phase === 'landed') blockers.push('已迫降待回巢');
     else if (d.phase !== 'idle' || (d._assigning && d.id !== reservedDroneId)) blockers.push('档期占用/忙');
+
+    const profileAirspaceBlocker = blockers.find((b) => b.includes('空域权限'));
+    const airspaceOk = !blockedZone && deliveryPlan.ok && approachPlan.ok && returnPlan.ok && !profileAirspaceBlocker;
+    const airspaceDetail = airspaceOk
+      ? (deliveryPlan.detoured || approachPlan.detoured || returnPlan.detoured
+        ? '适飞空域内（已避开管制/禁飞区绕飞）'
+        : '目的地与航线均在彭城坝适飞空域内')
+      : blockedZone
+        ? `命中管制/禁飞空域(${blockedZone.name})·暂缓派单`
+        : profileAirspaceBlocker || '管制/禁飞区阻断航线·暂缓派单';
+
+    const uomOk = prof.uomRegistered !== false;
+    const certOk = prof.pilotCertified !== false;
+    const realnameOk = uomOk && certOk;
+    const realnameDetail = realnameOk
+      ? `UOM实名(${prof.uomRegNo || `UOM-${d.id}`}) · 操控员持证(${prof.pilotCertNo || `CAAC-${d.id}`})`
+      : !uomOk && !certOk
+        ? '未完成 UOM 实名登记且操控员未持证·不予派单'
+        : !uomOk
+          ? '执飞机未完成 UOM 实名登记·不予派单'
+          : '操控员未持证·不予派单';
+
+    const complianceOk = purposeCheck.ok && airspaceOk && realnameOk;
+    const complianceDetail = complianceOk
+      ? '用途✓ · 适飞空域✓ · UOM实名与操控员持证✓'
+      : !purposeCheck.ok
+        ? purposeCheck.reason
+        : !airspaceOk
+          ? airspaceDetail
+          : realnameDetail;
+
     const g4Ok = blockers.length === 0;
     const detoured = deliveryPlan.detoured || approachPlan.detoured || returnPlan.detoured;
     const scheduleReason = g4Ok
@@ -155,7 +190,9 @@ function scoreCandidates(order, {
       : blockers.join('；');
 
     let reject = null;
-    if (!g4Ok) reject = blockers[0];
+    if (!purposeCheck.ok) reject = purposeCheck.reason;
+    else if (!g4Ok) reject = blockers[0];
+    else if (!realnameOk) reject = realnameDetail;
     else if (!g1Ok) reject = `超半径>${prof.radiusKm}km`;
     else if (!g2Ok) reject = `超载荷>${prof.maxPayloadKg}kg`;
     else if (!g3Ok) reject = '剩余电量不足';
@@ -166,20 +203,25 @@ function scoreCandidates(order, {
     // 边际增量成本（不含全年折旧/保险/飞手固定摊销，仅计单次电池损耗 + 航程能耗与边际维保）
     const dijkstraDistM = Math.round(distFrom + legDist);
     const prefStr = String(prof.preferredRoutes || '');
-    const supportsAgri = /spray|spread/i.test(String(prof.serviceTypes || ''));
+    const supportsAgri = /spray|spread|patrol/i.test(String(prof.serviceTypes || ''));
     const nearPickup = rawDistFrom <= 80;
     const matchesCorridor = prefStr.includes(order.from_port) || prefStr.includes(order.to_port) || nearPickup;
-    const isPiggyback = Boolean(supportsAgri && matchesCorridor);
-    // 顺路叠加（如兼顾植保巡田捎带快递）：仅计额外绕行增量路径代价；否则计全段 Dijkstra 航线代价
-    const incrementalDistM = isPiggyback
-      ? Math.max(180, Math.round(distFrom * 0.18 + (nearPickup ? legDist * 0.22 : legDist * 0.42)))
-      : dijkstraDistM;
+    const isPiggyback = Boolean(supportsAgri && (matchesCorridor || isDownlinkParcel));
+    const isDownlinkPiggyback = Boolean(isDownlinkParcel && isPiggyback);
+    // 顺路叠加（植保打药/撒肥/巡田返程顺路捎带普通包裹）：仅计回程增量绕行代价；否则计全段 Dijkstra 航线代价
+    const incrementalDistM = isDownlinkPiggyback
+      ? Math.max(120, Math.round(distFrom * 0.14 + legDist * 0.18))
+      : isPiggyback
+        ? Math.max(180, Math.round(distFrom * 0.18 + (nearPickup ? legDist * 0.22 : legDist * 0.42)))
+        : dijkstraDistM;
     const marginalCost = Number((
-      dynCost.perTripBattery + (incrementalDistM / 1000) * 0.92 + (weightKg * 0.08)
+      (isDownlinkPiggyback ? dynCost.perTripBattery * 0.28 : dynCost.perTripBattery)
+      + (incrementalDistM / 1000) * 0.92
+      + (weightKg * 0.08)
     ).toFixed(2));
-    const businessOverrideEligible = order.confirmStatus === 'confirmed' && g1Ok && g2Ok && g3Ok && g4Ok &&
+    const businessOverrideEligible = order.confirmStatus === 'confirmed' && complianceOk && g1Ok && g2Ok && g3Ok && g4Ok &&
       hasCost && hasQuote && !g5Ok;
-    const hardPass = g1Ok && g2Ok && g3Ok && g4Ok;
+    const hardPass = complianceOk && g1Ok && g2Ok && g3Ok && g4Ok;
 
     cands.push({
       drone: d.id,
@@ -200,6 +242,7 @@ function scoreCandidates(order, {
       incremental_dist_m: incrementalDistM,
       dijkstra_detoured: detoured,
       is_piggyback: isPiggyback,
+      is_downlink_piggyback: isDownlinkPiggyback,
       battery: Math.round(d.battery),
       battery_cycles: cycles,
       is_aged: isAged,
@@ -213,13 +256,29 @@ function scoreCandidates(order, {
       _opScore: 0,
       reject,
       businessOverrideEligible,
+      compliance: {
+        ok: complianceOk,
+        purpose: { ok: purposeCheck.ok, status: purposeCheck.status, label: '用途清单', detail: purposeCheck.reason },
+        airspace: { ok: airspaceOk, status: airspaceOk ? 'pass' : 'hold', label: '适飞空域', detail: airspaceDetail },
+        realname: {
+          ok: realnameOk,
+          status: realnameOk ? 'pass' : 'blocked',
+          label: 'UOM实名/持证',
+          uomRegistered: uomOk,
+          uomRegNo: prof.uomRegNo || '',
+          pilotCertified: certOk,
+          pilotCertNo: prof.pilotCertNo || '',
+          detail: realnameDetail,
+        },
+      },
       gates: {
+        compliance: { ok: complianceOk, label: '合规闸门', detail: complianceDetail },
         radius: { ok: g1Ok, label: '作业半径', detail: `${(maxEndpointDist / 1000).toFixed(2)}/${prof.radiusKm}km` },
         payload: { ok: g2Ok, label: '机型载荷', detail: `${weightKg}/${prof.maxPayloadKg}kg` },
         battery: { ok: g3Ok, label: '电池电量', detail: `${Math.round(d.battery)}% (需${Math.round(minNeed)}%)` },
         schedule: { ok: g4Ok, label: '档期冲突', detail: scheduleReason },
         cost: { ok: g5Ok, label: '综合成本', detail: hasCost && hasQuote
-          ? `边际成本 ¥${marginalCost.toFixed(2)} (权重0.6) · Dijkstra${detoured ? '绕飞' : '最短'} ${(incrementalDistM / 1000).toFixed(2)}km${isPiggyback ? '·顺路叠加' : ''} (权重0.4) · 核算毛利 ¥${estMargin.toFixed(2)}${estMargin >= 0 && !g5Ok ? ' · 同组存在亏损架次' : ''}`
+          ? `边际成本 ¥${marginalCost.toFixed(2)} (权重0.6) · Dijkstra${detoured ? '绕飞' : '最短'} ${(incrementalDistM / 1000).toFixed(2)}km${isDownlinkPiggyback ? '·回程顺路搭载' : isPiggyback ? '·顺路叠加' : ''} (权重0.4) · 核算毛利 ¥${estMargin.toFixed(2)}${estMargin >= 0 && !g5Ok ? ' · 同组存在亏损架次' : ''}`
           : hasCost ? '缺少整单报价或架次分摊' : '机型成本模型未就绪' },
       },
     });
@@ -250,9 +309,11 @@ function scoreCandidates(order, {
     c.total_score_100 = Number((weighted * 100).toFixed(1));
     c._opScore = weighted;
     c.score = c.reject ? 0 : Number(weighted.toFixed(3));
-    c.algo_highlight = c.is_piggyback
-      ? `顺路叠加增量 ${(c.incremental_dist_m / 1000).toFixed(2)}km · 成本${c.cost_score}×0.6 + 路径${c.path_score}×0.4`
-      : `Dijkstra${c.dijkstra_detoured ? '绕禁飞区' : '最短路'} ${(c.dijkstra_dist_m / 1000).toFixed(2)}km · 成本${c.cost_score}×0.6 + 路径${c.path_score}×0.4`;
+    c.algo_highlight = c.is_downlink_piggyback
+      ? `回程顺路搭载 · 增量 ${(c.incremental_dist_m / 1000).toFixed(2)}km · 成本${c.cost_score}×0.6 + 路径${c.path_score}×0.4`
+      : c.is_piggyback
+        ? `顺路叠加增量 ${(c.incremental_dist_m / 1000).toFixed(2)}km · 成本${c.cost_score}×0.6 + 路径${c.path_score}×0.4`
+        : `Dijkstra${c.dijkstra_detoured ? '绕禁飞区' : '最短路'} ${(c.dijkstra_dist_m / 1000).toFixed(2)}km · 成本${c.cost_score}×0.6 + 路径${c.path_score}×0.4`;
   }
 
   cands.sort((a, b) => {
@@ -1254,7 +1315,25 @@ async function scoreForOrder(orderId, mode) {
   ]);
   state.modelCosts = modelCosts;
   state.droneYearSorties = droneYearSorties;
-  return { order, candidates: scoreCandidates(order, { modelCosts, droneYearSorties, mode }) };
+  const candidates = scoreCandidates(order, { modelCosts, droneYearSorties, mode });
+  const purposeCheck = evaluateCargoPurpose(order);
+  const airspacePassCount = candidates.filter((c) => c.compliance?.airspace?.ok).length;
+  const realnamePassCount = candidates.filter((c) => c.compliance?.realname?.ok).length;
+  const compliancePassCount = candidates.filter((c) => c.compliance?.ok).length;
+  return {
+    order,
+    candidates,
+    complianceSummary: {
+      ok: purposeCheck.ok && airspacePassCount > 0 && realnamePassCount > 0,
+      purpose: purposeCheck,
+      airspaceOk: airspacePassCount > 0,
+      airspaceDetail: candidates.find((c) => !c.compliance?.airspace?.ok)?.compliance?.airspace?.detail
+        || '目的地与航线均在彭城坝适飞空域内',
+      realnamePassCount,
+      compliancePassCount,
+      totalFleet: candidates.length,
+    },
+  };
 }
 
 async function dispatchManual(orderId, droneId, mode = 'auto', { businessOverride = false } = {}) {

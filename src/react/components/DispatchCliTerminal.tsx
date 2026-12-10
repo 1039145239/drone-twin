@@ -1114,24 +1114,29 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
             setBusy(false);
             return;
           }
-          appendLine('KERNEL', 'kernel', `Mounting Pengchengba 9-vertex airspace mesh · scale=4.2x · order=${orderId}`);
+          appendLine('KERNEL', 'kernel', `Mounting Pengchengba 9-vertex airspace mesh · 1-Gate(用途/空域/UOM实名) + 5-Constraints · order=${orderId}`);
           await waitOrSkip(140, runId);
           if (runId !== runTokenRef.current) return;
-          appendLine('DIJKSTRA', 'dijkstra', `Running 6:4 Dijkstra 5-Gate evaluation for ${orderId} (NFZ bypass active)...`);
+          appendLine('DIJKSTRA', 'dijkstra', `Running Compliance Gate + 6:4 Dijkstra 5-Gate evaluation for ${orderId}...`);
           const data = await onOpenMatchOrder(orderId);
           if (runId !== runTokenRef.current) return;
           const cands = data.candidates || [];
           const okCnt = cands.filter((c) => !c.reject).length;
           const ovrCnt = cands.filter((c) => c.businessOverrideEligible).length;
           const top = cands[0];
-          appendLine(
-            okCnt > 0 ? 'OK' : 'WARN',
-            okCnt > 0 ? 'ok' : 'warn',
-            okCnt > 0
-              ? `Verified ${cands.length} UAVs · ${okCnt} passed 5/5 gates · top=${top?.drone || '—'} · launching cockpit · sig=${makeSigHash(orderId)}`
-              : `Verified ${cands.length} UAVs · ${ovrCnt} passed 4/5 hard gates (override ready) · top=${top?.drone || '—'} · sig=${makeSigHash(orderId)}`,
-            { tone: okCnt > 0 ? 'ok' : 'warn' }
-          );
+          const comp = data.complianceSummary;
+          if (comp && !comp.purpose.ok) {
+            appendLine('ERR', 'err', `COMPLIANCE BLOCKED: ${comp.purpose.reason} · opening cockpit`, { tone: 'err' });
+          } else {
+            appendLine(
+              okCnt > 0 ? 'OK' : 'WARN',
+              okCnt > 0 ? 'ok' : 'warn',
+              okCnt > 0
+                ? `Gate(UOM ${comp?.realnamePassCount ?? cands.length}/${cands.length}) + 5-Constraints · ${okCnt} full-pass · top=${top?.drone || '—'} · sig=${makeSigHash(orderId)}`
+                : `Gate(UOM ${comp?.realnamePassCount ?? cands.length}/${cands.length}) · ${ovrCnt} override-ready · top=${top?.drone || '—'} · sig=${makeSigHash(orderId)}`,
+              { tone: okCnt > 0 ? 'ok' : 'warn' }
+            );
+          }
           if (soundOnRef.current) audioRef.current?.chime(true);
           const pauseMs = 460;
           setDrainMs(pauseMs);

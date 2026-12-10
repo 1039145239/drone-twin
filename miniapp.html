@@ -123,9 +123,9 @@
           <div class="bento">
             <div class="svc-hero" data-open-order="lift">
               <div>
-                <span class="svc-tag">山地转运王牌 · 最大 95kg</span>
+                <span class="svc-tag">山地转运王牌 · 农林牧渔合规专线</span>
                 <h3>无人机吊运</h3>
-                <p>柑橘鲜果下山、农资建材上坡<br />起降点直达，省去人工挑运</p>
+                <p>柑橘鲜果下山、农资农具上坡<br />起降点直达，省去人工挑运</p>
                 <span class="svc-cta">立即叫机吊运 ›</span>
               </div>
               <div class="svc-art">
@@ -173,6 +173,40 @@
                 </div>
               </div>
             </div>
+
+            <div class="svc-row" style="margin-top:10px">
+              <div class="svc-sub" data-open-order="patrol" style="background:linear-gradient(155deg,#ecfeff,#e0f2fe);border-color:#bae6fd">
+                <div>
+                  <div class="svc-icon-box" style="background:#0284c7;color:#fff">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/>
+                    </svg>
+                  </div>
+                  <h3>植保巡田</h3>
+                  <p>病虫害/墒情航拍<br />果园水稻长势监测</p>
+                </div>
+                <div class="svc-price">
+                  <span>¥5 / 亩起</span>
+                  <span class="svc-go">›</span>
+                </div>
+              </div>
+
+              <div class="svc-sub" data-open-order="downlink" style="background:linear-gradient(155deg,#f0fdf4,#fefce8);border-color:#bbf7d0">
+                <div>
+                  <div class="svc-icon-box" style="background:#15803d;color:#fff">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M12 13V3m0 10l9-5M12 13L3 8"/>
+                    </svg>
+                  </div>
+                  <h3>顺路下行包裹</h3>
+                  <p>种子/饲料/配件/急药<br />回程空仓顺路搭载</p>
+                </div>
+                <div class="svc-price">
+                  <span>¥15 普惠起</span>
+                  <span class="svc-go">›</span>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div class="sec-head">
@@ -207,6 +241,26 @@
                 <div>
                   <h4>界牌村水田颗粒肥追施</h4>
                   <span>20 亩 · 预计 ¥245</span>
+                </div>
+              </div>
+              <span class="preset-btn">下单</span>
+            </div>
+            <div class="preset-item" data-preset="orchard-patrol">
+              <div class="preset-left">
+                <span class="preset-pill" style="background:#e0f2fe;color:#0369a1">巡田</span>
+                <div>
+                  <h4>刘家庙村果园病虫害巡田</h4>
+                  <span>18 亩 · 预计 ¥110</span>
+                </div>
+              </div>
+              <span class="preset-btn">下单</span>
+            </div>
+            <div class="preset-item" data-preset="village-downlink">
+              <div class="preset-left">
+                <span class="preset-pill" style="background:#dcfce7;color:#15803d">顺路</span>
+                <div>
+                  <h4>种子/急需药品回程顺路下行</h4>
+                  <span>普通包裹 5kg · 返程搭载 ¥19</span>
                 </div>
               </div>
               <span class="preset-btn">下单</span>
@@ -427,10 +481,16 @@
             <button class="sheet-close" id="closeOrderSheet">×</button>
           </div>
           <div class="sheet-body">
-            <div class="seg-tabs" id="serviceTabs">
-              <button class="seg-btn active" data-svc="lift">无人机吊运</button>
-              <button class="seg-btn" data-svc="spray">无人机打药</button>
-              <button class="seg-btn" data-svc="spread">无人机撒肥</button>
+            <div class="seg-tabs" id="serviceTabs" style="flex-wrap:wrap">
+              <button class="seg-btn active" data-svc="lift">吊运</button>
+              <button class="seg-btn" data-svc="spray">打药</button>
+              <button class="seg-btn" data-svc="spread">撒肥</button>
+              <button class="seg-btn" data-svc="patrol">巡田</button>
+              <button class="seg-btn" data-svc="downlink">顺路包裹</button>
+            </div>
+            <div id="downlinkNotice" style="display:none;margin:0 0 10px;padding:9px 12px;border-radius:12px;background:#ecfdf5;border:1px solid #86efac;color:#166534;font-size:12px;line-height:1.45">
+              <b>📦 农村生活物资与农资回程顺路搭载</b><br />
+              仅限种子、饲料、农具配件、急需药品等农林牧渔与农村生活必需品（普通包裹 ≤15kg），利用植保/吊运返程空仓顺路下行。
             </div>
 
             <div class="form-card">
@@ -450,7 +510,7 @@
 
             <div class="form-card">
               <div class="form-row" id="rowWeight">
-                <label>吊运货物重量（kg，T100S 最大 95kg）</label>
+                <label id="lblWeight">吊运货物重量（kg，T100S 最大 95kg）</label>
                 <div class="stepper">
                   <button class="step-btn" data-step="-5" data-target="weight">−</button>
                   <span class="step-val" id="valWeight">40 kg</span>

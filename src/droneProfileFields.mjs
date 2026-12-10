@@ -40,6 +40,8 @@ export const profileText = {
   preferredRoutes: { label: '常跑线路', max: 96 },
   insuranceExpiry: { label: '保险到期日', max: 10 },
   lastMaint: { label: '上次维保日期', max: 10 },
+  uomRegNo: { label: 'UOM 实名登记号', max: 48 },
+  pilotCertNo: { label: '操控员资质证号', max: 48 },
 };
 
 export function profileNumber(value) {

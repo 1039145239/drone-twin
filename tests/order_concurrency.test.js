@@ -633,3 +633,44 @@ test('overweight split preview and confirm support custom batch counts with payl
   assert.equal(rows.length, 4);
   assert.equal(Number(rows.reduce((s, r) => s + Number(r.weight_kg), 0).toFixed(2)), 110);
 });
+
+test('compliance gate blocks non-agri cargo and uncertified/unregistered drones without allowing business override', async (t) => {
+  const { order: illegalOrder, droneId } = await dispatchFixture(t, {
+    extra: { source: 'c_demo', serviceType: 'lift', cargoName: '商业建筑砂石', purposeBlocked: true, amount: 50 },
+  });
+  const scoredIllegal = await sim.scoreForOrder(illegalOrder.id, 'auto');
+  assert.equal(scoredIllegal.complianceSummary.purpose.ok, false);
+  const candIllegal = scoredIllegal.candidates.find((c) => c.drone === droneId);
+  assert.equal(candIllegal.compliance.ok, false);
+  assert.equal(candIllegal.compliance.purpose.ok, false);
+  assert.equal(candIllegal.businessOverrideEligible, false);
+  assert.match(candIllegal.reject, /用途不合规/);
+  await assert.rejects(
+    sim.dispatchManual(illegalOrder.id, droneId, 'auto', { businessOverride: true }),
+    { statusCode: 409, message: /用途不合规/ }
+  );
+
+  // Valid downlink parcel with uncertified/unregistered drone must be blocked at realname gate
+  const { order: parcelOrder, droneId: d2 } = await dispatchFixture(t, {
+    extra: { source: 'miniapp', serviceType: 'downlink', cargoName: '急需药品', crop: '急需药品', amount: 19 },
+  });
+  sim.state.profiles.get(d2).uomRegistered = false;
+  sim.state.profiles.get(d2).pilotCertified = false;
+  sim.state.profiles.get(d2).serviceTypes = 'lift,spray,spread,patrol,downlink';
+
+  const scoredUnreg = await sim.scoreForOrder(parcelOrder.id, 'auto');
+  const candUnreg = scoredUnreg.candidates.find((c) => c.drone === d2);
+  assert.equal(candUnreg.compliance.ok, false);
+  assert.equal(candUnreg.compliance.realname.ok, false);
+  assert.equal(candUnreg.businessOverrideEligible, false);
+  assert.match(candUnreg.reject, /UOM/);
+
+  // Once UOM & pilot cert are completed, downlink parcel passes compliance gate with return piggyback highlight
+  sim.state.profiles.get(d2).uomRegistered = true;
+  sim.state.profiles.get(d2).pilotCertified = true;
+  const scoredOk = await sim.scoreForOrder(parcelOrder.id, 'auto');
+  const candOk = scoredOk.candidates.find((c) => c.drone === d2);
+  assert.equal(candOk.compliance.ok, true);
+  assert.equal(candOk.is_downlink_piggyback, true);
+  assert.match(candOk.algo_highlight, /回程顺路搭载/);
+});

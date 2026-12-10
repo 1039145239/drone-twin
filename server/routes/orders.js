@@ -280,18 +280,36 @@ const postRoutes = {
     const from = body.from_port && ids.includes(body.from_port) ? body.from_port : ids[Math.floor(Math.random() * ids.length)];
     let to = body.to_port && ids.includes(body.to_port) ? body.to_port : ids[Math.floor(Math.random() * ids.length)];
     if (to === from) to = ids.find((x) => x !== from) || to;
-    const weight = Number(body.weight_kg) > 0 ? Number(body.weight_kg) : Math.round(8 + Math.random() * 34);
+    const serviceType = ['lift', 'spray', 'spread', 'patrol', 'downlink'].includes(body.serviceType) ? body.serviceType : 'lift';
+    const weight = Number(body.weight_kg) > 0
+      ? Number(body.weight_kg)
+      : serviceType === 'downlink'
+        ? Math.round(2 + Math.random() * 8)
+        : serviceType === 'patrol'
+          ? 5
+          : Math.round(8 + Math.random() * 34);
     const source = body.source === 'd_live' ? 'd_live' : (body.source || 'dispatch');
-    const serviceType = ['lift', 'spray', 'spread'].includes(body.serviceType) ? body.serviceType : 'lift';
+    const defaultCargo =
+      serviceType === 'spray'
+        ? '叶面肥药液'
+        : serviceType === 'spread'
+          ? '有机底肥'
+          : serviceType === 'patrol'
+            ? '果园病虫害巡检'
+            : serviceType === 'downlink'
+              ? '种子'
+              : '冷链鲜果';
     const extra = {
       source,
       serviceType,
+      ...(serviceType === 'downlink' ? { isDownlinkParcel: true, parcelClass: '普通包裹' } : {}),
+      ...(body.purposeBlocked ? { purposeBlocked: true } : {}),
       ...bookingForNewOrder(body.schedule),
       farmerName: String(body.receiverName || (source === 'd_live' ? '直播间农户·李大姐' : '彭城坝合作社')).slice(0, 24),
       farmerPhone: String(body.receiverPhone || '139****8412').slice(0, 20),
-      cargoName: String(body.cargoName || (serviceType === 'spray' ? '叶面肥药液' : serviceType === 'spread' ? '有机底肥' : '冷链鲜果')).slice(0, 32),
+      cargoName: String(body.cargoName || defaultCargo).slice(0, 32),
       plotName: String(body.plotName || portById.get(to)?.name || to).slice(0, 48),
-      acreage: serviceType === 'lift' ? 0 : Number(body.acreage || 12),
+      acreage: ['lift', 'downlink'].includes(serviceType) ? 0 : Number(body.acreage || 12),
     };
     const isScorePreview = body.hold === true || (body.hold !== false && source !== 'd_live');
     const order = sim.addManualOrder({

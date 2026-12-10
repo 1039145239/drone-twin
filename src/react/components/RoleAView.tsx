@@ -852,6 +852,7 @@ export function RoleAView() {
                         <th>电池循环</th>
                         <th>保险/维保</th>
                         <th>健康分</th>
+                        <th>UOM实名/持证</th>
                         <th>准入状态</th>
                         <th>操作</th>
                       </tr>
@@ -907,6 +908,25 @@ export function RoleAView() {
                               >
                                 {d.healthScore}
                               </b>
+                            </td>
+                            <td>
+                              {d.uomRegistered !== false && d.pilotCertified !== false ? (
+                                <>
+                                  <span className="badge ok" style={{ fontSize: 10 }}>UOM✓ 持证✓</span>
+                                  <div className="muted" style={{ fontSize: 10, fontFamily: 'ui-monospace, Consolas, monospace' }}>
+                                    {d.uomRegNo || `UOM-${d.droneId}`}
+                                  </div>
+                                </>
+                              ) : (
+                                <>
+                                  <span className="badge bad" style={{ fontSize: 10 }}>
+                                    {d.uomRegistered === false ? '缺UOM' : 'UOM✓'} · {d.pilotCertified === false ? '无证' : '持证✓'}
+                                  </span>
+                                  <div className="muted" style={{ fontSize: 10, color: '#fda4af' }}>
+                                    合规闸门禁派
+                                  </div>
+                                </>
+                              )}
                             </td>
                             <td>
                               <span className={`badge ${stCls}`}>{stTxt}</span>

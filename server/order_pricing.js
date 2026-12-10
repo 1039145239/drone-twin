@@ -16,7 +16,7 @@ function calcSettlementDetail(orderRow, portMap) {
     includeUrgentForLift: false,
   });
 
-  const total = svc === 'lift' ? pricing.total : Number((Number(ex.amount) || pricing.total).toFixed(2));
+  const total = (svc === 'lift' || svc === 'downlink') ? pricing.total : Number((Number(ex.amount) || pricing.total).toFixed(2));
 
   return {
     km: pricing.km,
@@ -33,7 +33,11 @@ function calcSettlementDetail(orderRow, portMap) {
     formulaText:
       svc === 'lift'
         ? `80 + max(0, ${pricing.kg} - 5) × 5 + max(0, ${pricing.km} - 3) × 7 = ¥${total}`
-        : `${pricing.baseFee} + 作业面积计费${pricing.urgentFee ? ' + 加急25' : ''} = ¥${total}`,
+        : svc === 'downlink'
+          ? `回程顺路搭载 15 + max(0, ${pricing.kg} - 3) × 2${pricing.urgentFee ? ' + 加急15' : ''} = ¥${total}`
+          : svc === 'patrol'
+            ? `植保巡田 ${pricing.baseFee} + ${pricing.acres}亩 × 5${pricing.urgentFee ? ' + 加急25' : ''} = ¥${total}`
+            : `${pricing.baseFee} + 作业面积计费${pricing.urgentFee ? ' + 加急25' : ''} = ¥${total}`,
   };
 }
 

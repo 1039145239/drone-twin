@@ -1,49 +1,61 @@
 <view class="wrap">
-  <view class="seg">
-    <view class="seg-item {{serviceType==='lift'?'active':''}}" data-svc="lift" bindtap="onSvcTap">无人机吊运</view>
-    <view class="seg-item {{serviceType==='spray'?'active':''}}" data-svc="spray" bindtap="onSvcTap">无人机打药</view>
-    <view class="seg-item {{serviceType==='spread'?'active':''}}" data-svc="spread" bindtap="onSvcTap">无人机撒肥</view>
+  <view class="seg" style="flex-wrap:wrap">
+    <view class="seg-item {{serviceType==='lift'?'active':''}}" data-svc="lift" bindtap="onSvcTap">吊运</view>
+    <view class="seg-item {{serviceType==='spray'?'active':''}}" data-svc="spray" bindtap="onSvcTap">打药</view>
+    <view class="seg-item {{serviceType==='spread'?'active':''}}" data-svc="spread" bindtap="onSvcTap">撒肥</view>
+    <view class="seg-item {{serviceType==='patrol'?'active':''}}" data-svc="patrol" bindtap="onSvcTap">巡田</view>
+    <view class="seg-item {{serviceType==='downlink'?'active':''}}" data-svc="downlink" bindtap="onSvcTap">顺路包裹</view>
+  </view>
+
+  <view wx:if="{{serviceType==='downlink'}}" style="margin:0 0 16rpx;padding:16rpx 20rpx;border-radius:16rpx;background:#ecfdf5;border:1px solid #86efac;color:#166534;font-size:23rpx;line-height:1.5;">
+    📦 农村生活物资与农资回程顺路搭载（普通包裹 ≤15kg）：支持种子、饲料、农具配件、急需药品等农林牧渔与农村生活必需品。
   </view>
 
   <view class="card box">
-    <view class="row" wx:if="{{serviceType==='lift'}}">
-      <text class="lbl">起运起降点</text>
+    <view class="row" wx:if="{{serviceType==='lift' || serviceType==='downlink'}}">
+      <text class="lbl">{{serviceType==='downlink' ? '发件站点（镇区回程起点）' : '起运起降点'}}</text>
       <picker range="{{ports}}" range-key="name" value="{{fromIdx}}" bindchange="onFromPick">
         <view class="picker">{{ports[fromIdx] ? ports[fromIdx].name : '请选择'}}</view>
       </picker>
     </view>
     <view class="row">
-      <text class="lbl">{{serviceType==='lift' ? '送达起降点' : '作业村落 / 就近起降点'}}</text>
+      <text class="lbl">{{serviceType==='downlink' ? '村落收件点（顺路下行）' : serviceType==='lift' ? '送达起降点' : '作业村落 / 就近起降点'}}</text>
       <picker range="{{ports}}" range-key="name" value="{{toIdx}}" bindchange="onToPick">
         <view class="picker">{{ports[toIdx] ? ports[toIdx].name : '请选择'}}</view>
       </picker>
     </view>
-    <view class="row" wx:if="{{serviceType!=='lift'}}">
+    <view class="row" wx:if="{{serviceType!=='lift' && serviceType!=='downlink'}}">
       <text class="lbl">地块名称</text>
       <input class="inp" value="{{plotName}}" placeholder="例如：后山柑橘园 3 号地" bindinput="onPlotInput" />
     </view>
   </view>
 
   <view class="card box">
-    <view class="row" wx:if="{{serviceType==='lift'}}">
-      <text class="lbl">货物重量（kg，最大 95kg）</text>
+    <view class="row" wx:if="{{serviceType==='lift' || serviceType==='downlink'}}">
+      <text class="lbl">{{serviceType==='downlink' ? '普通包裹重量（kg，顺路搭载上限 15kg）' : '货物重量（kg，最大 95kg）'}}</text>
       <view class="stepper">
-        <button class="sbtn" data-d="-5" bindtap="onWeightStep">−</button>
+        <button class="sbtn" data-d="{{serviceType==='downlink' ? -1 : -5}}" bindtap="onWeightStep">−</button>
         <text class="sval">{{weightKg}} kg</text>
-        <button class="sbtn" data-d="5" bindtap="onWeightStep">+</button>
+        <button class="sbtn" data-d="{{serviceType==='downlink' ? 1 : 5}}" bindtap="onWeightStep">+</button>
       </view>
     </view>
     <view class="row" wx:else>
-      <text class="lbl">作业面积（亩）</text>
+      <text class="lbl">{{serviceType==='patrol' ? '植保巡田面积（亩）' : '作业面积（亩）'}}</text>
       <view class="stepper">
         <button class="sbtn" data-d="-2" bindtap="onAcreStep">−</button>
         <text class="sval">{{acreage}} 亩</text>
         <button class="sbtn" data-d="2" bindtap="onAcreStep">+</button>
       </view>
     </view>
+    <view class="row" wx:if="{{serviceType==='downlink'}}">
+      <text class="lbl">顺路下行物资（正相关清单）</text>
+      <view class="pills">
+        <view class="pill {{crop===item?'on':''}}" wx:for="{{downlinkOptions}}" wx:key="*this" data-val="{{item}}" bindtap="onDownlinkCropPick">{{item}}</view>
+      </view>
+    </view>
     <view class="row">
       <text class="lbl">作物 / 货物说明</text>
-      <input class="inp" value="{{crop}}" placeholder="如：柑橘、水稻、鲜果" bindinput="onCropInput" />
+      <input class="inp" value="{{crop}}" placeholder="如：鲜果农产品、种子、饲料、农具配件、急需药品" bindinput="onCropInput" />
     </view>
     <view class="row">
       <text class="lbl">结算方式</text>

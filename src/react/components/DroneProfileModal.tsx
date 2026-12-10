@@ -20,6 +20,8 @@ const SERVICES: Array<[string, string]> = [
   ['lift', '吊运'],
   ['spray', '打药'],
   ['spread', '撒肥'],
+  ['patrol', '巡田'],
+  ['downlink', '顺路包裹'],
 ];
 const UNRESTRICTED = '全区适飞走廊';
 const DEFAULT_ROSTER = '周一至周日 07:00-19:00';
@@ -83,11 +85,15 @@ interface FormDraft {
   insuranceExpiry: string;
   lastMaint: string;
   preferredRoutes: string;
+  uomRegistered: boolean;
+  uomRegNo: string;
+  pilotCertified: boolean;
+  pilotCertNo: string;
   serviceTypes: string[];
 }
 
 function initDraft(existing: LedgerDevice | null, defaultPort: string): FormDraft {
-  const existingSvcs = String(existing?.serviceTypes ?? 'lift,spray,spread').split(/[,，、\s]+/);
+  const existingSvcs = String(existing?.serviceTypes ?? 'lift,spray,spread,patrol,downlink').split(/[,，、\s]+/);
   const modelName = existing?.model ?? deviceModels[0].name;
   const payload = existing?.maxPayloadKg ?? deviceModels[0].payload;
   return {
@@ -96,13 +102,17 @@ function initDraft(existing: LedgerDevice | null, defaultPort: string): FormDraf
     droneId: existing?.droneId ?? '',
     model: modelName,
     maxPayloadKg: String(payload),
-    radiusKm: String(existing?.radiusKm ?? 3.5),
+    radiusKm: String(existing?.radiusKm ?? 12.0),
     homePort: existing ? (existing.homePort ?? '') : defaultPort,
     airspaceZone: existing?.airspaceZone ?? UNRESTRICTED,
     batteryCycles: String(existing?.batteryCycles ?? 0),
     insuranceExpiry: existing?.insuranceExpiry ?? '',
     lastMaint: existing?.lastMaint ?? '',
     preferredRoutes: existing?.preferredRoutes ?? '',
+    uomRegistered: existing?.uomRegistered !== false,
+    uomRegNo: existing?.uomRegNo ?? '',
+    pilotCertified: existing?.pilotCertified !== false,
+    pilotCertNo: existing?.pilotCertNo ?? '',
     serviceTypes: SERVICES.filter(([id, label]) => existingSvcs.includes(id) || existingSvcs.includes(label)).map(([id]) => id),
   };
 }
@@ -232,6 +242,19 @@ export function DroneProfileModal() {
         return;
       }
       payload.serviceTypes = svcStr;
+    }
+
+    if (!existing || draft.uomRegistered !== initialSnap.uomRegistered) {
+      payload.uomRegistered = draft.uomRegistered;
+    }
+    if (!existing || draft.uomRegNo.trim() !== initialSnap.uomRegNo.trim()) {
+      payload.uomRegNo = draft.uomRegNo.trim();
+    }
+    if (!existing || draft.pilotCertified !== initialSnap.pilotCertified) {
+      payload.pilotCertified = draft.pilotCertified;
+    }
+    if (!existing || draft.pilotCertNo.trim() !== initialSnap.pilotCertNo.trim()) {
+      payload.pilotCertNo = draft.pilotCertNo.trim();
     }
 
     try {
@@ -448,6 +471,70 @@ export function DroneProfileModal() {
               />
             </label>
           </div>
+
+          <fieldset className="a-roster-form">
+            <legend>合规闸门 · UOM 实名登记与操控员持证</legend>
+            <div className="a-roster-days" style={{ marginBottom: 8 }}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={draft.uomRegistered}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setDraft((p) => ({
+                      ...p,
+                      uomRegistered: checked,
+                      uomRegNo: checked && !p.uomRegNo && p.droneId ? `UOM-SC-511381-${p.droneId}` : p.uomRegNo,
+                    }));
+                    setError('');
+                  }}
+                />
+                已完成民航 UOM 实名登记
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={draft.pilotCertified}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setDraft((p) => ({
+                      ...p,
+                      pilotCertified: checked,
+                      pilotCertNo: checked && !p.pilotCertNo && p.droneId ? `CAAC-VLOS-5113-${p.droneId}` : p.pilotCertNo,
+                    }));
+                    setError('');
+                  }}
+                />
+                操控员已持有效执照
+              </label>
+            </div>
+            <div className="a-form-grid" style={{ marginBottom: 0 }}>
+              <label>
+                {profileText.uomRegNo.label}
+                <input
+                  maxLength={profileText.uomRegNo.max}
+                  placeholder="如：UOM-SC-511381-D12"
+                  value={draft.uomRegNo}
+                  onChange={(e) => {
+                    setDraft((p) => ({ ...p, uomRegNo: e.target.value }));
+                    setError('');
+                  }}
+                />
+              </label>
+              <label>
+                {profileText.pilotCertNo.label}
+                <input
+                  maxLength={profileText.pilotCertNo.max}
+                  placeholder="如：CAAC-VLOS-5113-D12"
+                  value={draft.pilotCertNo}
+                  onChange={(e) => {
+                    setDraft((p) => ({ ...p, pilotCertNo: e.target.value }));
+                    setError('');
+                  }}
+                />
+              </label>
+            </div>
+          </fieldset>
 
           <fieldset className="a-roster-form">
             <legend>服务类型 *</legend>

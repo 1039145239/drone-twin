@@ -550,18 +550,72 @@ export function RoleCView() {
       needsPayment ? `${orderId} 已确认，付款后进入派单队列` : undefined);
   }
 
-  async function generateDemoOrder() {
+  async function generateDemoOrder(kind: 'normal' | 'illegal' | 'downlink' | 'patrol' = 'normal') {
     setCreatingDemoOrder(true);
     setDrillNotice(null);
     try {
+      const payload =
+        kind === 'illegal'
+          ? {
+              source: DEMO_ORDER_SOURCE,
+              hold: true,
+              serviceType: 'lift',
+              from_port: 'P01',
+              to_port: 'P05',
+              weight_kg: 32,
+              receiverName: '桂林案例演练',
+              receiverPhone: '—',
+              cargoName: '商业建筑砂石',
+              purposeBlocked: true,
+            }
+          : kind === 'downlink'
+            ? {
+                source: DEMO_ORDER_SOURCE,
+                hold: true,
+                serviceType: 'downlink',
+                from_port: 'P04',
+                to_port: 'P06',
+                weight_kg: 6,
+                receiverName: '顺路下行农户',
+                receiverPhone: '—',
+                cargoName: '种子·急需药品',
+              }
+            : kind === 'patrol'
+              ? {
+                  source: DEMO_ORDER_SOURCE,
+                  hold: true,
+                  serviceType: 'patrol',
+                  from_port: 'P04',
+                  to_port: 'P07',
+                  weight_kg: 5,
+                  acreage: 18,
+                  receiverName: '植保巡田演练',
+                  receiverPhone: '—',
+                  cargoName: '果园病虫害巡检',
+                }
+              : {
+                  source: DEMO_ORDER_SOURCE,
+                  hold: true,
+                  receiverName: '调度演练',
+                  receiverPhone: '—',
+                  cargoName: '模拟货物',
+                };
       const response = await fetch('/api/orders/new', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source: DEMO_ORDER_SOURCE, hold: true, receiverName: '调度演练', receiverPhone: '—', cargoName: '模拟货物' }),
+        body: JSON.stringify(payload),
       });
-      const data = await response.json() as { order?: { id: string }; error?: string };
+      const data = (await response.json()) as { order?: { id: string }; error?: string };
       if (!response.ok || !data.order?.id) throw new Error(data.error || '生成模拟订单失败');
-      setDrillNotice({ text: `模拟订单 ${data.order.id} 已生成，可前往订单池打开五约束撮合。`, targetTab: 'dispatch' });
+      const tip =
+        kind === 'illegal'
+          ? `违规非农演练单 ${data.order.id}（商业建筑砂石）已入池，点击「一闸门+五约束撮合」可验证桂林案例红灯拦截。`
+          : kind === 'downlink'
+            ? `顺路下行普通包裹 ${data.order.id}（种子·急需药品 6kg）已入池，可演示回程顺路搭载撮合。`
+            : kind === 'patrol'
+              ? `植保巡田单 ${data.order.id}（18亩）已入池，可前往订单池查看与撮合。`
+              : `模拟订单 ${data.order.id} 已生成，可前往订单池打开一闸门+五约束撮合。`;
+      setDrillNotice({ text: tip, targetTab: 'dispatch' });
       await refreshOrdersAndSnap();
     } catch (error) {
       setDrillNotice({ text: error instanceof Error ? error.message : '生成模拟订单失败' });
@@ -671,7 +725,7 @@ export function RoleCView() {
             role="C"
             activeCount={snap?.moving ?? 0}
             alertCount={urgentAlertCount}
-            statusText={isMelt ? '气象熔断中' : urgentAlertCount > 0 ? `待处置 ${urgentAlertCount}` : '五约束在线'}
+            statusText={isMelt ? '气象熔断中' : urgentAlertCount > 0 ? `待处置 ${urgentAlertCount}` : '一闸门+五约束在线'}
           />,
           document.body
         )}
@@ -824,7 +878,18 @@ export function RoleCView() {
                 } catch {
                   ex = {};
                 }
-                const svc = ex.serviceType === 'spray' ? '打药' : ex.serviceType === 'spread' ? '撒肥' : '吊运';
+                const svc =
+                  ex.serviceType === 'spray'
+                    ? '打药'
+                    : ex.serviceType === 'spread'
+                      ? '撒肥'
+                      : ex.serviceType === 'patrol'
+                        ? '植保巡田'
+                        : ex.serviceType === 'downlink'
+                          ? '普通包裹'
+                          : '吊运';
+                const isDownlinkOrder = ex.serviceType === 'downlink' || Boolean(ex.isDownlinkParcel);
+                const isPurposeBlockedOrder = Boolean(ex.purposeBlocked) || /建筑砂石|商业建材/.test(String(ex.cargoName || ex.crop || ''));
                 const isDemo = ex.source === DEMO_ORDER_SOURCE;
                 const src = isDemo ? '模拟' : ex.source === 'miniapp' ? '小程序' : ex.source === 'd_live' ? 'D岗直播' : '调度';
                 const srcCls = ex.source === 'miniapp' ? 'info' : ex.source === 'd_live' ? 'warn' : 'ok';
@@ -832,9 +897,9 @@ export function RoleCView() {
                 const phone = String(ex.farmerPhone || '180****6521');
                 const cargo = String(ex.cargoName || ex.material || ex.crop || svc);
                 const scaleTxt = ex.acreage ? `${ex.acreage}亩` : `${o.weight_kg}kg`;
-                const isLiftOrder = !ex.serviceType || ex.serviceType === 'lift';
+                const isPointToPoint = !ex.serviceType || ex.serviceType === 'lift' || ex.serviceType === 'downlink';
                 const portNameById = (id?: string) => (id ? ports.find((p) => p.id === id)?.name || id : '');
-                const plotTxt = isLiftOrder
+                const plotTxt = isPointToPoint
                   ? String(mem.toName || o.toName || portNameById(o.to_port) || o.to_port)
                   : String(ex.plotName || mem.toName || o.toName || portNameById(o.to_port) || o.to_port);
                 const fromTxt = String(mem.fromName || o.fromName || portNameById(o.from_port) || o.from_port);
@@ -887,6 +952,9 @@ export function RoleCView() {
                   >
                     <div className="c-order-top">
                       <span className={`badge ${srcCls}`}>{src}</span>
+                      {isDownlinkOrder && <span className="badge ok" style={{ fontSize: 10 }}>普通包裹·顺路下行</span>}
+                      {ex.serviceType === 'patrol' && <span className="badge info" style={{ fontSize: 10 }}>植保巡田</span>}
+                      {isPurposeBlockedOrder && <span className="badge bad" style={{ fontSize: 10 }}>合规待拦截</span>}
                       <b className="c-order-id">{o.id}</b>
                       <span className={`badge ${stCls}`} style={{ marginLeft: 'auto' }}>
                         {matchFailure ? '撮合失败' : isUnconfirmed ? '待人工确认' : chainTxt}
@@ -1248,20 +1316,56 @@ export function RoleCView() {
             <div className="c-tab-body">
               <div className="c-drill-card">
                 <div className="c-drill-head">
-                  <b>订单演练</b>
-                  <span>超载订单由 C 岗手动确认拆合多批次执行</span>
+                  <b>订单与合规闸门演练</b>
+                  <span>支持一闸门+五约束撮合、桂林案例拦截、顺路包裹与巡田</span>
                 </div>
                 <div className="c-drill-grid">
                   <button
                     type="button"
                     className="c-drill-btn"
                     disabled={creatingDemoOrder || dispatchControlsBusy}
-                    onClick={() => void generateDemoOrder()}
+                    onClick={() => void generateDemoOrder('normal')}
                   >
                     <span className="c-drill-ico"><DrillIcon kind="order" /></span>
                     <span className="c-drill-copy">
                       <b>{creatingDemoOrder ? '生成中…' : '生成模拟订单'}</b>
-                      <small>入池后可演示五约束撮合与超载手动拆合</small>
+                      <small>入池后可演示一闸门+五约束撮合与拆合</small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="c-drill-btn warn"
+                    disabled={creatingDemoOrder || dispatchControlsBusy}
+                    onClick={() => void generateDemoOrder('illegal')}
+                  >
+                    <span className="c-drill-ico"><DrillIcon kind="fault" /></span>
+                    <span className="c-drill-copy">
+                      <b>违规非农单（桂林案例）</b>
+                      <small>商业建筑砂石 · 演示合规闸门【用途】红灯直拦</small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="c-drill-btn"
+                    disabled={creatingDemoOrder || dispatchControlsBusy}
+                    onClick={() => void generateDemoOrder('downlink')}
+                  >
+                    <span className="c-drill-ico"><DrillIcon kind="split" /></span>
+                    <span className="c-drill-copy">
+                      <b>顺路下行普通包裹</b>
+                      <small>种子/急需药品 · 演示返程顺路搭载低成本撮合</small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="c-drill-btn"
+                    disabled={creatingDemoOrder || dispatchControlsBusy}
+                    onClick={() => void generateDemoOrder('patrol')}
+                  >
+                    <span className="c-drill-ico"><DrillIcon kind="conflict" /></span>
+                    <span className="c-drill-copy">
+                      <b>植保巡田演练单</b>
+                      <small>18亩果园病虫害巡检 · 扩展农飞主业场景</small>
                     </span>
                   </button>
                 </div>
@@ -1364,8 +1468,14 @@ export function RoleCView() {
                 <div>
                   <div className="c-match-title-row">
                     <h3 id="five-gate-match-title" className="c-match-modal-title">
-                      五约束亮灯撮合指挥舱
+                      一闸门 + 五约束 · 合规撮合指挥舱
                     </h3>
+                    {pending.order.extra?.serviceType === 'downlink' && (
+                      <span className="badge ok" style={{ fontSize: 10.5 }}>普通包裹 · 回程顺路下行</span>
+                    )}
+                    {pending.order.extra?.serviceType === 'patrol' && (
+                      <span className="badge info" style={{ fontSize: 10.5 }}>植保巡田</span>
+                    )}
                     <div className="c-match-route-pill">
                       <span>{pendingFromName}</span>
                       <span className="c-match-route-track" aria-hidden="true">
@@ -1403,6 +1513,52 @@ export function RoleCView() {
                 </button>
               </div>
             </div>
+
+            {/* 00 前置合规闸门（用途 · 空域 · UOM实名/操控员持证） */}
+            {(() => {
+              const purposeRes = pending.complianceSummary?.purpose ?? cands[0]?.compliance?.purpose;
+              const purposeOk = purposeRes ? purposeRes.ok : true;
+              const purposeTxt = purposeRes ? ('reason' in purposeRes ? purposeRes.reason : purposeRes.detail) : '在农林牧渔与农村生活必需正相关清单内';
+              const airspacePassCnt = cands.filter((c) => c.compliance?.airspace?.ok !== false).length;
+              const airspaceOk = pending.complianceSummary ? pending.complianceSummary.airspaceOk : airspacePassCnt > 0;
+              const airspaceTxt = pending.complianceSummary?.airspaceDetail || (airspaceOk ? '目的地与航线均在适飞空域内' : '命中管制/禁飞空域·已暂缓');
+              const realnamePassCnt = pending.complianceSummary?.realnamePassCount ?? cands.filter((c) => c.compliance?.realname?.ok !== false).length;
+              const realnameFailCnt = Math.max(0, cands.length - realnamePassCnt);
+              const barTone = !purposeOk || !airspaceOk ? 'is-blocked' : realnameFailCnt > 0 ? 'is-warn' : '';
+              return (
+                <div className={`c-compliance-bar ${barTone}`} id="compliance-gate-bar">
+                  <div className="c-compliance-lead">
+                    <strong>🛡 00 合规闸门</strong>
+                    <span>{!purposeOk ? '用途红线 · 直接拦截' : !airspaceOk ? '空域命中 · 暂缓派单' : '一票否决 · 不可特批绕过'}</span>
+                  </div>
+                  <div className={`c-compliance-pill ${purposeOk ? 'pass' : 'fail'}`}>
+                    <div className="c-compliance-pill-head">
+                      <span>① 用途清单</span>
+                      <em>{purposeOk ? '✓ 正相关清单' : '✗ 直接拦截'}</em>
+                    </div>
+                    <div className="c-compliance-pill-desc" title={purposeTxt}>{purposeTxt}</div>
+                  </div>
+                  <div className={`c-compliance-pill ${airspaceOk ? 'pass' : 'fail'}`}>
+                    <div className="c-compliance-pill-head">
+                      <span>② 适飞空域</span>
+                      <em>{airspaceOk ? `✓ ${airspacePassCnt}/${cands.length} 适飞` : '⏸ 命中暂缓'}</em>
+                    </div>
+                    <div className="c-compliance-pill-desc" title={airspaceTxt}>{airspaceTxt}</div>
+                  </div>
+                  <div className={`c-compliance-pill ${realnameFailCnt === 0 ? 'pass' : realnamePassCnt > 0 ? 'warn' : 'fail'}`}>
+                    <div className="c-compliance-pill-head">
+                      <span>③ UOM实名/持证</span>
+                      <em>{realnameFailCnt === 0 ? `✓ ${realnamePassCnt}/${cands.length} 双证齐` : `⚠ ${realnamePassCnt}/${cands.length} (${realnameFailCnt}架禁派)`}</em>
+                    </div>
+                    <div className="c-compliance-pill-desc">
+                      {realnameFailCnt === 0
+                        ? '全部在网执飞机已完成 UOM 实名登记且操控员持证'
+                        : `已自动拦截 ${realnameFailCnt} 架未完成 UOM 实名登记或无证机体`}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* 5-Column Horizontal Glowing Constraint Gate Cards */}
             <div className="c-gate-grid5">
@@ -1450,23 +1606,33 @@ export function RoleCView() {
 
             {gateAnimStep >= 5 ? (
               <>
-                <div className={`c-match-summary-bar ${eligibleCount ? 'ok' : overrideEligibleCount ? 'warn' : 'bad'}`}>
-                  <span>
-                    {eligibleCount
-                      ? `✓ 共 ${eligibleCount} 架运力通过全部五项约束 · 算法亮点：Dijkstra 绕禁飞区最短路 + 边际成本(60%) / 路径顺路(40%) 综合寻优`
-                      : overrideEligibleCount
-                        ? `⚠ 前四项硬约束达标 ${overrideEligibleCount} 架（已按 Dijkstra+边际成本 6:4 排优）· 第⑤项毛利不足可启用【经营特批】`
-                        : '✗ 当前机队没有设备同时通过前四项硬约束，请调整时段/空域或人工复核'}
-                  </span>
-                  <span className="c-match-summary-meta">共校核 {cands.length} 架 · 航距 {cands[0]?.leg_m ? `${(cands[0].leg_m / 1000).toFixed(2)}km` : '—'}</span>
-                </div>
+                {(() => {
+                  const purposeOk = pending.complianceSummary?.purpose?.ok ?? cands[0]?.compliance?.purpose?.ok ?? true;
+                  const airspaceOk = pending.complianceSummary?.airspaceOk ?? cands.some((c) => c.compliance?.airspace?.ok !== false);
+                  return (
+                    <div className={`c-match-summary-bar ${!purposeOk || !airspaceOk ? 'bad' : eligibleCount ? 'ok' : overrideEligibleCount ? 'warn' : 'bad'}`}>
+                      <span>
+                        {!purposeOk
+                          ? `🛑 合规闸门拦截 · ${pending.complianceSummary?.purpose?.reason || '订单物资不在农林牧渔/农村生活必需清单内（桂林案例警示），严禁派单与经营特批'}`
+                          : !airspaceOk
+                            ? `⏸ 合规闸门暂缓 · ${pending.complianceSummary?.airspaceDetail || '目的地命中管制/禁飞空域，已暂缓派单'}`
+                            : eligibleCount
+                              ? `✓ 共 ${eligibleCount} 架运力通过「一闸门 + 五约束」· Dijkstra 绕禁飞区最短路 + 边际成本(60%) / 路径顺路(40%) 寻优`
+                              : overrideEligibleCount
+                                ? `⚠ 合规闸门与前四项硬约束达标 ${overrideEligibleCount} 架 · 第⑤项毛利不足可启用【经营特批】（合规闸门绝不可绕过）`
+                                : '✗ 当前机队没有设备同时通过合规闸门与前四项硬约束，请检查 UOM/持证、时段或空域'}
+                      </span>
+                      <span className="c-match-summary-meta">共校核 {cands.length} 架 · 航距 {cands[0]?.leg_m ? `${(cands[0].leg_m / 1000).toFixed(2)}km` : '—'}</span>
+                    </div>
+                  );
+                })()}
 
                 <div className="c-match-table-wrap">
                   <table className="wb-table wb-table-compact c-match-table">
                     <thead>
                       <tr>
-                        <th style={{ width: 122 }}>机号 / 机型</th>
-                        <th style={{ width: 106 }}>五约束亮灯</th>
+                        <th style={{ width: 126 }}>机号 / 机型</th>
+                        <th style={{ width: 124 }}>闸门 + 五约束</th>
                         <th style={{ width: 132 }}>Dijkstra 航距 / 电量</th>
                         <th style={{ width: 158 }}>边际成本(0.6) / 路径(0.4)</th>
                         <th>综合评分与算法亮点</th>
@@ -1497,26 +1663,50 @@ export function RoleCView() {
                               </div>
                               <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>
                                 {isBest && <span className="badge ok" style={{ fontSize: 10 }}>★ 最优目标</span>}
-                                {c.is_piggyback && <span className="badge info" style={{ fontSize: 10 }}>顺路叠加</span>}
+                                {c.is_downlink_piggyback ? (
+                                  <span className="badge ok" style={{ fontSize: 10 }}>回程顺路搭载</span>
+                                ) : c.is_piggyback ? (
+                                  <span className="badge info" style={{ fontSize: 10 }}>顺路叠加</span>
+                                ) : null}
                                 {c.dijkstra_detoured && <span className="badge warn" style={{ fontSize: 10 }}>Dijkstra绕飞</span>}
                                 {c.is_aged && <span className="badge warn" style={{ fontSize: 10 }}>老年机降权</span>}
+                                {c.compliance && !c.compliance.realname.ok && (
+                                  <span className="badge bad" style={{ fontSize: 10 }}>缺UOM/无证</span>
+                                )}
                               </div>
                             </td>
                             <td>
-                              <div className="match-gates c-mt-lamps">
-                                {GATE_DEFS.map(([key, label]) => {
-                                  const gate = c.gates?.[key];
-                                  const description = `${label}${gate?.detail ? `：${gate.detail}` : ''}`;
-                                  return (
-                                    <span
-                                      key={key}
-                                      className={`gate-lamp ${gate?.ok ? 'pass' : 'fail'}`}
-                                      role="img"
-                                      title={description}
-                                      aria-label={`${label} ${gate?.ok ? '达标' : '未达标'}`}
-                                    />
-                                  );
-                                })}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                {c.compliance && (
+                                  <span
+                                    className={`badge ${c.compliance.ok ? 'ok' : 'bad'}`}
+                                    style={{ fontSize: 9.5, alignSelf: 'flex-start' }}
+                                    title={c.gates?.compliance?.detail}
+                                  >
+                                    {c.compliance.ok
+                                      ? '🛡 闸门✓'
+                                      : !c.compliance.purpose.ok
+                                        ? '🛑 用途拦截'
+                                        : !c.compliance.airspace.ok
+                                          ? '⏸ 空域暂缓'
+                                          : '🚫 实名未过'}
+                                  </span>
+                                )}
+                                <div className="match-gates c-mt-lamps">
+                                  {GATE_DEFS.map(([key, label]) => {
+                                    const gate = c.gates?.[key];
+                                    const description = `${label}${gate?.detail ? `：${gate.detail}` : ''}`;
+                                    return (
+                                      <span
+                                        key={key}
+                                        className={`gate-lamp ${gate?.ok ? 'pass' : 'fail'}`}
+                                        role="img"
+                                        title={description}
+                                        aria-label={`${label} ${gate?.ok ? '达标' : '未达标'}`}
+                                      />
+                                    );
+                                  })}
+                                </div>
                               </div>
                             </td>
                             <td style={{ fontFamily: 'ui-monospace, Consolas, monospace' }}>

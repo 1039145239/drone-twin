@@ -39,12 +39,34 @@ function syncFormUI() {
   const svc = state.form.serviceType;
   $$('#serviceTabs .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.svc === svc));
   const isLift = svc === 'lift';
-  $('#rowFromPort').style.display = isLift ? 'flex' : 'none';
-  $('#lblTo').textContent = isLift ? '送达地点' : '作业村落 / 就近起降点';
-  $('#rowPlotName').style.display = isLift ? 'none' : 'flex';
-  $('#rowWeight').style.display = isLift ? 'flex' : 'none';
-  $('#rowAcreage').style.display = isLift ? 'none' : 'flex';
-  $('#lblCrop').textContent = isLift ? '吊运货物类型' : svc === 'spray' ? '作物与防虫对象' : '肥料 / 播撒物';
+  const isDownlink = svc === 'downlink';
+  const isPointToPoint = isLift || isDownlink;
+  if (isDownlink) {
+    state.form.weightKg = Math.max(1, Math.min(15, state.form.weightKg > 15 ? 5 : state.form.weightKg));
+  } else if (isLift) {
+    state.form.weightKg = Math.max(5, Math.min(95, state.form.weightKg));
+  }
+  const noticeEl = $('#downlinkNotice');
+  if (noticeEl) noticeEl.style.display = isDownlink ? 'block' : 'none';
+  $('#rowFromPort').style.display = isPointToPoint ? 'flex' : 'none';
+  $('#lblFrom').textContent = isDownlink ? '发件站点（镇区/顺路回程起点）' : '起运位置（起降点）';
+  $('#lblTo').textContent = isDownlink ? '村落收件点（顺路下行送达）' : isLift ? '送达地点' : '作业村落 / 就近起降点';
+  $('#rowPlotName').style.display = isPointToPoint ? 'none' : 'flex';
+  $('#rowWeight').style.display = isPointToPoint ? 'flex' : 'none';
+  const lblWeight = $('#lblWeight');
+  if (lblWeight) {
+    lblWeight.textContent = isDownlink ? '普通包裹重量（kg，顺路搭载上限 15kg）' : '吊运货物重量（kg，T100S 最大 95kg）';
+  }
+  $('#rowAcreage').style.display = isPointToPoint ? 'none' : 'flex';
+  $('#lblCrop').textContent = isDownlink
+    ? '农村生活与农资包裹（正相关清单）'
+    : isLift
+      ? '吊运货物类型（农林牧渔正相关清单）'
+      : svc === 'spray'
+        ? '作物与防虫对象'
+        : svc === 'patrol'
+          ? '植保巡田监测项'
+          : '肥料 / 播撒物';
   $('#valWeight').textContent = state.form.weightKg + ' kg';
   $('#valAcre').textContent = state.form.acreage + ' 亩';
   $('#inpFromPort').value = state.form.fromPort;
@@ -77,8 +99,12 @@ export function openOrderSheet(svc, preset = null) {
     } else if (state.form.serviceType === 'lift') {
       state.form.plotName = '';
     }
-    if (state.form.serviceType === 'lift') {
+    if (state.form.serviceType === 'lift' || state.form.serviceType === 'downlink') {
       state.form.plotName = '';
+      if (state.form.serviceType === 'downlink' && !preset) {
+        state.form.fromPort = 'P04';
+        state.form.weightKg = 5;
+      }
       if (state.form.fromPort === state.form.toPort) {
         state.form.toPort = state.home?.vertiports?.find((p) => p.id !== state.form.fromPort)?.id || 'P05';
       }
@@ -233,12 +259,17 @@ function renderOrders() {
         badgeCls = 'st-credit'; badgeTxt = '已完工·挂账待结'; stepLevel = 4;
       }
 
-      const routeDesc = o.serviceType === 'lift'
+      const isPointToPoint = o.serviceType === 'lift' || o.serviceType === 'downlink';
+      const routeDesc = isPointToPoint
         ? `航线：${o.fromName} → ${o.toName}`
         : `地块：${o.plotName}（就近 ${o.toName}）`;
-      const workSpec = o.serviceType === 'lift'
-        ? `吊运 ${o.weightKg} kg${o.crop ? ' · ' + o.crop : ''}`
-        : `${o.acreage || 10} 亩${o.crop ? ' · ' + o.crop : ''}`;
+      const workSpec = o.serviceType === 'downlink'
+        ? `普通包裹 · 回程顺路搭载 ${o.weightKg} kg${o.crop ? ' · ' + o.crop : ''}`
+        : o.serviceType === 'lift'
+          ? `吊运 ${o.weightKg} kg${o.crop ? ' · ' + o.crop : ''}`
+          : o.serviceType === 'patrol'
+            ? `植保巡田 ${o.acreage || 15} 亩${o.crop ? ' · ' + o.crop : ''}`
+            : `${o.acreage || 10} 亩${o.crop ? ' · ' + o.crop : ''}`;
 
       const pendingSortieIds = undeliveredSortieSet(o);
       const matchingLive = Object.values(state.liveDrones).filter(
@@ -478,7 +509,12 @@ export function bindOrderEvents() {
     b.addEventListener('click', () => {
       const delta = Number(b.dataset.step);
       if (b.dataset.target === 'weight') {
-        state.form.weightKg = Math.max(5, Math.min(95, state.form.weightKg + delta));
+        if (state.form.serviceType === 'downlink') {
+          const step = delta > 0 ? 1 : -1;
+          state.form.weightKg = Math.max(1, Math.min(15, state.form.weightKg + step));
+        } else {
+          state.form.weightKg = Math.max(5, Math.min(95, state.form.weightKg + delta));
+        }
       } else {
         state.form.acreage = Math.max(3, Math.min(200, state.form.acreage + delta));
       }
@@ -585,14 +621,14 @@ function choosePayModeDialog(estAmountText) {
     btn.disabled = true;
     btn.textContent = '发布中...';
     try {
-      const isLift = state.form.serviceType === 'lift';
+      const isPointToPoint = state.form.serviceType === 'lift' || state.form.serviceType === 'downlink';
       const toPortObj = (state.home?.vertiports || []).find((p) => p.id === state.form.toPort);
       const payload = {
         ...state.form,
         payMode: pickedPayMode,
         remark: $('#inpRemark').value.trim(),
-        fromPort: isLift ? state.form.fromPort : 'P04',
-        plotName: isLift ? (toPortObj?.name || '') : state.form.plotName,
+        fromPort: isPointToPoint ? state.form.fromPort : 'P04',
+        plotName: isPointToPoint ? (toPortObj?.name || '') : state.form.plotName,
       };
       const res = await api('/api/miniapp/order', {
         method: 'POST',

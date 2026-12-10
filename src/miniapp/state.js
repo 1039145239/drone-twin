@@ -33,9 +33,11 @@ export const state = {
 };
 
 export const CROPS_BY_SVC = {
-  lift: ['鲜果农产品', '化肥农资', '建筑砂石', '农机具'],
+  lift: ['鲜果农产品', '化肥农资', '农机具', '冷链生鲜'],
   spray: ['柑橘果树', '水稻', '大棚蔬菜', '玉米油菜'],
   spread: ['复合颗粒肥', '尿素追肥', '有机肥', '水稻直播'],
+  patrol: ['果园病虫害巡检', '水稻长势巡田', '大棚墒情监测', '山地农田普查'],
+  downlink: ['种子', '饲料', '农具配件', '急需药品'],
 };
 
 export const $ = (s) => document.querySelector(s);
@@ -46,6 +48,8 @@ export const PRESETS = {
   'citrus-spray': { serviceType: 'spray', toPort: 'P05', plotName: '五谷台柑橘园', acreage: 15, crop: '柑橘果树', weightKg: 35 },
   'fruit-lift': { serviceType: 'lift', fromPort: 'P06', toPort: 'P04', weightKg: 50, crop: '鲜果农产品' },
   'rice-spread': { serviceType: 'spread', toPort: 'P07', plotName: '界牌村水田北片', acreage: 20, crop: '复合颗粒肥', weightKg: 60 },
+  'orchard-patrol': { serviceType: 'patrol', toPort: 'P08', plotName: '刘家庙村柑橘果园', acreage: 18, crop: '果园病虫害巡检', weightKg: 5 },
+  'village-downlink': { serviceType: 'downlink', fromPort: 'P04', toPort: 'P06', weightKg: 5, crop: '种子' },
 };
 
 export const hooks = {

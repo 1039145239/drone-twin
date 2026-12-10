@@ -111,6 +111,10 @@ export interface DroneSnapshot {
   opsScore: number;
   lastMaint: string;
   insuranceExpiry: string;
+  uomRegistered?: boolean;
+  uomRegNo?: string;
+  pilotCertified?: boolean;
+  pilotCertNo?: string;
   totalFlights: number;
   planMeta: PlanMeta | null;
   preflight?: DronePreflightSummary | null;
@@ -241,6 +245,10 @@ export interface LedgerDevice {
   reviewStatus: 'pending' | 'approved' | 'rejected' | string;
   rejectReason?: string;
   source?: string;
+  uomRegistered?: boolean;
+  uomRegNo?: string;
+  pilotCertified?: boolean;
+  pilotCertNo?: string;
 }
 
 export interface FarmerRecord {
@@ -638,6 +646,24 @@ export interface MatchGateResult {
   detail?: string;
 }
 
+export interface MatchComplianceCheck {
+  ok: boolean;
+  status: string;
+  label: string;
+  detail: string;
+  uomRegistered?: boolean;
+  uomRegNo?: string;
+  pilotCertified?: boolean;
+  pilotCertNo?: string;
+}
+
+export interface MatchComplianceGate {
+  ok: boolean;
+  purpose: MatchComplianceCheck;
+  airspace: MatchComplianceCheck;
+  realname: MatchComplianceCheck;
+}
+
 export interface MatchCandidate {
   drone: string;
   model?: string;
@@ -650,6 +676,7 @@ export interface MatchCandidate {
   incremental_dist_m?: number;
   dijkstra_detoured?: boolean;
   is_piggyback?: boolean;
+  is_downlink_piggyback?: boolean;
   battery?: number;
   unit_cost?: number;
   marginal_cost?: number;
@@ -663,6 +690,7 @@ export interface MatchCandidate {
   est_revenue?: number | null;
   est_margin?: number | null;
   score: number;
+  compliance?: MatchComplianceGate;
   gates?: Record<string, MatchGateResult>;
 }
 
@@ -723,9 +751,25 @@ export interface OrderMatchPending {
     to_port: string;
     weight_kg: number;
     dispatchMode?: 'auto' | 'confirm_b';
-    extra?: { source?: string };
+    extra?: {
+      source?: string;
+      serviceType?: string;
+      cargoName?: string;
+      crop?: string;
+      isDownlinkParcel?: boolean;
+      parcelClass?: string;
+    };
   };
   candidates: MatchCandidate[];
+  complianceSummary?: {
+    ok: boolean;
+    purpose: { ok: boolean; status: string; category?: string; cargo?: string; reason: string };
+    airspaceOk: boolean;
+    airspaceDetail: string;
+    realnamePassCount: number;
+    compliancePassCount: number;
+    totalFleet: number;
+  };
 }
 
 export interface WeatherLandRoute {

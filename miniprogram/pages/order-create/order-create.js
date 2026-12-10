@@ -10,6 +10,7 @@ Page({
     weightKg: 40,
     acreage: 12,
     crop: '鲜果农产品',
+    downlinkOptions: ['种子', '饲料', '农具配件', '急需药品'],
     payMode: 'wechat',
     priority: 'normal',
     remark: '',
@@ -48,12 +49,24 @@ Page({
     }
     this.syncCreditState();
     const svc = options.svc || 'lift';
+    const defaultCrop =
+      svc === 'downlink'
+        ? '种子'
+        : svc === 'patrol'
+          ? '果园病虫害巡检'
+          : svc === 'lift'
+            ? '鲜果农产品'
+            : svc === 'spread'
+              ? '复合颗粒肥'
+              : '柑橘果树';
     this.setData({
       serviceType: svc,
-      acreage: Math.max(3, Number(options.acreage || 12)),
-      weightKg: Math.max(5, Math.min(95, Number(options.weightKg || 40))),
+      acreage: Math.max(3, Number(options.acreage || (svc === 'patrol' ? 18 : 12))),
+      weightKg: svc === 'downlink'
+        ? Math.max(1, Math.min(15, Number(options.weightKg || 5)))
+        : Math.max(5, Math.min(95, Number(options.weightKg || 40))),
       plotName: options.plotName ? decodeURIComponent(options.plotName) : '',
-      crop: options.crop ? decodeURIComponent(options.crop) : svc === 'lift' ? '鲜果农产品' : '柑橘果树',
+      crop: options.crop ? decodeURIComponent(options.crop) : defaultCrop,
     });
     try {
       const home = await api.getHome();
@@ -66,7 +79,20 @@ Page({
   },
 
   onSvcTap(e) {
-    this.setData({ serviceType: e.currentTarget.dataset.svc }, () => this.recalc());
+    const svc = e.currentTarget.dataset.svc;
+    const patch = { serviceType: svc };
+    if (svc === 'downlink') {
+      patch.weightKg = Math.max(1, Math.min(15, this.data.weightKg > 15 ? 5 : this.data.weightKg));
+      if (!this.data.downlinkOptions.includes(this.data.crop)) patch.crop = '种子';
+    } else if (svc === 'patrol') {
+      patch.crop = '果园病虫害巡检';
+    } else if (svc === 'lift' && this.data.weightKg < 5) {
+      patch.weightKg = 30;
+    }
+    this.setData(patch, () => this.recalc());
+  },
+  onDownlinkCropPick(e) {
+    this.setData({ crop: e.currentTarget.dataset.val });
   },
   onFromPick(e) { this.setData({ fromIdx: Number(e.detail.value) }, () => this.recalc()); },
   onToPick(e) { this.setData({ toIdx: Number(e.detail.value) }, () => this.recalc()); },
@@ -115,7 +141,10 @@ Page({
   onPrioPick(e) { this.setData({ priority: e.currentTarget.dataset.val }, () => this.recalc()); },
 
   onWeightStep(e) {
-    const w = Math.max(5, Math.min(95, this.data.weightKg + Number(e.currentTarget.dataset.d)));
+    const isDownlink = this.data.serviceType === 'downlink';
+    const w = isDownlink
+      ? Math.max(1, Math.min(15, this.data.weightKg + Number(e.currentTarget.dataset.d)))
+      : Math.max(5, Math.min(95, this.data.weightKg + Number(e.currentTarget.dataset.d)));
     this.setData({ weightKg: w }, () => this.recalc());
   },
   onAcreStep(e) {
@@ -137,13 +166,25 @@ Page({
       km = Number((((2 * R * Math.asin(Math.sqrt(a))) / 1000) * 4.2).toFixed(2));
     }
     const billedAcres = Math.max(3, Number(acreage || 0));
-    let amt = serviceType === 'lift'
-      ? 80 + Math.max(0, weightKg - 5) * 5 + Math.max(0, km - 3) * 7
-      : serviceType === 'spray'
-      ? 30 + billedAcres * 14
-      : 25 + billedAcres * 11;
-    if (priority === 'urgent') amt += 25;
-    const desc = serviceType === 'lift' ? `起步¥80 + 载重${weightKg}kg + 航距${km.toFixed(1)}km` : `调度费 + ${billedAcres}亩作业`;
+    let amt = 0;
+    let desc = '';
+    if (serviceType === 'lift') {
+      amt = 80 + Math.max(0, weightKg - 5) * 5 + Math.max(0, km - 3) * 7 + (priority === 'urgent' ? 25 : 0);
+      desc = `起步¥80 + 载重${weightKg}kg + 航距${km.toFixed(1)}km`;
+    } else if (serviceType === 'downlink') {
+      const billedKg = Math.max(1, Math.min(15, weightKg || 5));
+      amt = 15 + Math.max(0, billedKg - 3) * 2 + (priority === 'urgent' ? 15 : 0);
+      desc = `回程顺路搭载 · 起步¥15(含3kg) + ${billedKg}kg普惠下行`;
+    } else if (serviceType === 'patrol') {
+      amt = 20 + billedAcres * 5 + (priority === 'urgent' ? 25 : 0);
+      desc = `巡田调度¥20 + ${billedAcres}亩 × ¥5/亩`;
+    } else if (serviceType === 'spray') {
+      amt = 30 + billedAcres * 14 + (priority === 'urgent' ? 25 : 0);
+      desc = `调度费¥30 + ${billedAcres}亩 × ¥14/亩`;
+    } else {
+      amt = 25 + billedAcres * 11 + (priority === 'urgent' ? 25 : 0);
+      desc = `调度费¥25 + ${billedAcres}亩 × ¥11/亩`;
+    }
     this.setData({ estAmount: Math.round(amt), estDesc: desc });
   },
 
@@ -178,12 +219,12 @@ Page({
     try {
       const from = this.data.ports[this.data.fromIdx];
       const to = this.data.ports[this.data.toIdx];
-      const isLift = this.data.serviceType === 'lift';
+      const isPointToPoint = this.data.serviceType === 'lift' || this.data.serviceType === 'downlink';
       const res = await api.createOrder({
         serviceType: this.data.serviceType,
-        fromPort: isLift && from ? from.id : 'P04',
+        fromPort: isPointToPoint && from ? from.id : 'P04',
         toPort: to ? to.id : 'P05',
-        plotName: isLift ? (to ? to.name : '') : (this.data.plotName || (to ? to.name : '')),
+        plotName: isPointToPoint ? (to ? to.name : '') : (this.data.plotName || (to ? to.name : '')),
         weightKg: this.data.weightKg,
         acreage: this.data.acreage,
         crop: this.data.crop,

@@ -28,12 +28,31 @@ export const PRICING_RULES = {
     fertilizerPerKg: 0.4,
     urgentFee: 25,
   },
+  patrol: {
+    label: '植保巡田',
+    baseFee: 20,
+    minAcres: 3,
+    perAcreFee: 5,
+    urgentFee: 25,
+  },
+  downlink: {
+    label: '顺路下行包裹',
+    baseFee: 15,
+    minWeightKg: 3,
+    maxWeightKg: 15,
+    weightStepFee: 2,
+    freeKm: 99,
+    kmStepFee: 0,
+    urgentFee: 15,
+  },
 };
 
 export const SERVICE_LABELS = {
   lift: PRICING_RULES.lift.label,
   spray: PRICING_RULES.spray.label,
   spread: PRICING_RULES.spread.label,
+  patrol: PRICING_RULES.patrol.label,
+  downlink: PRICING_RULES.downlink.label,
 };
 
 export function serviceLabelFor(serviceType) {
@@ -96,6 +115,17 @@ export function estimateOrderPricing({
     weightFee = Number((billedAcres * rule.perAcreFee + fertFee).toFixed(2));
     urgentFee = priority === 'urgent' ? rule.urgentFee : 0;
     desc = `调度费¥${rule.baseFee} + ${safeAcres}亩 × ¥${rule.perAcreFee}/亩`;
+  } else if (svc === 'patrol') {
+    const billedAcres = Math.max(rule.minAcres, safeAcres || 15);
+    weightFee = Number((billedAcres * rule.perAcreFee).toFixed(2));
+    urgentFee = priority === 'urgent' ? rule.urgentFee : 0;
+    desc = `巡田调度¥${rule.baseFee} + ${billedAcres}亩 × ¥${rule.perAcreFee}/亩`;
+  } else if (svc === 'downlink') {
+    const billedKg = Math.max(1, Math.min(rule.maxWeightKg, safeKg || 5));
+    weightFee = Number((Math.max(0, billedKg - rule.minWeightKg) * rule.weightStepFee).toFixed(2));
+    distFee = 0;
+    urgentFee = includeUrgentForLift && priority === 'urgent' ? rule.urgentFee : 0;
+    desc = `回程顺路搭载 · 起步¥${rule.baseFee}(含${rule.minWeightKg}kg) + ${billedKg}kg普惠下行`;
   } else {
     weightFee = Number((Math.max(0, safeKg - rule.minWeightKg) * rule.weightStepFee).toFixed(2));
     distFee = Number((Math.max(0, safeKm - rule.freeKm) * rule.kmStepFee).toFixed(2));

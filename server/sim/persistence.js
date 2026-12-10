@@ -243,18 +243,22 @@ async function loadStatic() {
         airspace_zone: '全区适飞走廊',
         radius_km: isHeavy ? 12.0 : 10.5,
         unit_cost: defaultUnitCostForModel(r.model, isHeavy ? 50 : 30),
-        service_types: isHeavy ? 'lift,spray,spread' : 'lift',
+        service_types: isHeavy ? 'lift,spray,spread,patrol,downlink' : 'lift,patrol,downlink',
         pilot_name: `彭城坝飞手${String(idx + 1).padStart(2, '0')}`,
         pilot_phone: `138****${String(8101 + idx).padStart(4, '0')}`,
         home_port: r.home_vertiport || home?.id || 'P04',
         preferred_routes: `${r.home_vertiport || 'P04'} ↔ 全区骨干航线`,
         source: 'seed',
+        uom_registered: r.id === 'D12' ? 0 : 1,
+        uom_reg_no: r.id === 'D12' ? '' : `UOM-SC-511381-${r.id}`,
+        pilot_certified: r.id === 'D12' ? 0 : 1,
+        pilot_cert_no: r.id === 'D12' ? '' : `CAAC-VLOS-5113-${r.id}`,
       };
       try {
         await query(
           `INSERT IGNORE INTO drone_profile
-           (drone_id,model,max_payload_kg,age_years,weekly_slots,ops_days,battery_cycles,insurance_expiry,last_maint,health_score,loss_score,ops_score,review_status,reject_reason,airspace_zone,radius_km,unit_cost,service_types,pilot_name,pilot_phone,home_port,preferred_routes,source)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           (drone_id,model,max_payload_kg,age_years,weekly_slots,ops_days,battery_cycles,insurance_expiry,last_maint,health_score,loss_score,ops_score,review_status,reject_reason,airspace_zone,radius_km,unit_cost,service_types,pilot_name,pilot_phone,home_port,preferred_routes,source,uom_registered,uom_reg_no,pilot_certified,pilot_cert_no)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           Object.values(def)
         );
       } catch (err) {
@@ -302,6 +306,10 @@ async function loadStatic() {
       homePort: pr.home_port || r.home_vertiport || home?.id || 'P04',
       preferredRoutes: pr.preferred_routes ?? '全区骨干航线',
       source: pr.source || 'seed',
+      uomRegistered: pr.uom_registered != null ? Boolean(pr.uom_registered) : true,
+      uomRegNo: pr.uom_reg_no || '',
+      pilotCertified: pr.pilot_certified != null ? Boolean(pr.pilot_certified) : true,
+      pilotCertNo: pr.pilot_cert_no || '',
       totalFlights: Number(r.total_flights || 0),
     });
 
@@ -643,6 +651,10 @@ function snapshot() {
       opsScore: prof?.opsScore || 94,
       lastMaint: prof?.lastMaint || '2026-11-20',
       insuranceExpiry: prof?.insuranceExpiry || '2027-06-30',
+      uomRegistered: prof?.uomRegistered !== false,
+      uomRegNo: prof?.uomRegNo || '',
+      pilotCertified: prof?.pilotCertified !== false,
+      pilotCertNo: prof?.pilotCertNo || '',
       totalFlights: prof?.totalFlights || 0,
       planMeta,
       preflight,
@@ -789,6 +801,12 @@ function flightProfileFields(payload, defaults) {
     if (!services) throw profileError('serviceTypes', '请至少选择一项服务类型');
     result.serviceTypes = services.join(',');
   }
+  if (typeof payload.uomRegistered === 'boolean') {
+    result.uomRegistered = payload.uomRegistered;
+  }
+  if (typeof payload.pilotCertified === 'boolean') {
+    result.pilotCertified = payload.pilotCertified;
+  }
   return { ...defaults, ...result };
 }
 
@@ -812,10 +830,14 @@ async function createDroneProfile(payload = {}, opts = {}) {
   const homePort = home.id;
   const maxPayloadKg = values.maxPayloadKg ?? deviceModels.find((item) => item.name === model)?.payload ?? (model.includes('30') ? 30 : 50);
   const { weeklySlots, airspaceZone, serviceTypes: services } = flightProfileFields(payload, {
-    weeklySlots: '周一至周日 07:00-19:00', airspaceZone: '全区适飞走廊', serviceTypes: 'lift,spray,spread',
+    weeklySlots: '周一至周日 07:00-19:00', airspaceZone: '全区适飞走廊', serviceTypes: 'lift,spray,spread,patrol,downlink',
   });
   checkHomePermission(homePort, airspaceZone);
   const { insuranceExpiry = '', lastMaint = '', preferredRoutes = `${homePort} ↔ 全区骨干航线`, opsDays = 1 } = values;
+  const uomRegNo = values.uomRegNo || '';
+  const pilotCertNo = values.pilotCertNo || '';
+  const uomRegistered = typeof payload.uomRegistered === 'boolean' ? payload.uomRegistered : true;
+  const pilotCertified = typeof payload.pilotCertified === 'boolean' ? payload.pilotCertified : true;
   const unitCost = values.unitCost ?? defaultUnitCostForModel(model, maxPayloadKg);
   const healthScore = values.healthScore ?? Number(Math.max(55, Math.min(99, 98 - (batteryCycles / 300) * 28)).toFixed(1));
   const lossScore = Number((100 - healthScore).toFixed(1));
@@ -841,12 +863,14 @@ async function createDroneProfile(payload = {}, opts = {}) {
         );
         await tx(
           `INSERT INTO drone_profile
-           (drone_id,model,max_payload_kg,age_years,weekly_slots,ops_days,battery_cycles,insurance_expiry,last_maint,health_score,loss_score,ops_score,review_status,reject_reason,airspace_zone,radius_km,unit_cost,service_types,pilot_name,pilot_phone,home_port,preferred_routes,source)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           (drone_id,model,max_payload_kg,age_years,weekly_slots,ops_days,battery_cycles,insurance_expiry,last_maint,health_score,loss_score,ops_score,review_status,reject_reason,airspace_zone,radius_km,unit_cost,service_types,pilot_name,pilot_phone,home_port,preferred_routes,source,uom_registered,uom_reg_no,pilot_certified,pilot_cert_no)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           [droneId, model, maxPayloadKg, ageYears, weeklySlots, opsDays,
             batteryCycles, insuranceExpiry, lastMaint, healthScore, lossScore, opsScore,
             reviewStatus, '', airspaceZone, radiusKm, unitCost, services,
-            pilotName, pilotPhone, homePort, preferredRoutes, source]
+            pilotName, pilotPhone, homePort, preferredRoutes, source,
+            Number(uomRegistered), uomRegNo || (uomRegistered ? `UOM-SC-511381-${droneId}` : ''),
+            Number(pilotCertified), pilotCertNo || (pilotCertified ? `CAAC-VLOS-5113-${droneId}` : '')]
         );
       });
       break;
@@ -880,6 +904,10 @@ async function createDroneProfile(payload = {}, opts = {}) {
     homePort,
     preferredRoutes,
     source,
+    uomRegistered,
+    uomRegNo: uomRegNo || (uomRegistered ? `UOM-SC-511381-${droneId}` : ''),
+    pilotCertified,
+    pilotCertNo: pilotCertNo || (pilotCertified ? `CAAC-VLOS-5113-${droneId}` : ''),
     totalFlights: 0,
   };
   state.profiles.set(droneId, prof);
@@ -920,6 +948,7 @@ const profileColumns = {
   healthScore: 'health_score', lossScore: 'loss_score', opsScore: 'ops_score', airspaceZone: 'airspace_zone',
   radiusKm: 'radius_km', unitCost: 'unit_cost', serviceTypes: 'service_types', pilotName: 'pilot_name',
   pilotPhone: 'pilot_phone', homePort: 'home_port', preferredRoutes: 'preferred_routes',
+  uomRegistered: 'uom_registered', uomRegNo: 'uom_reg_no', pilotCertified: 'pilot_certified', pilotCertNo: 'pilot_cert_no',
 };
 
 async function updateProfile({ droneId: id, ...payload }) {
@@ -939,7 +968,7 @@ async function updateProfile({ droneId: id, ...payload }) {
     }
     const result = await tx(
       `UPDATE drone_profile SET ${fields.map((key) => `${profileColumns[key]}=?`).join(',')} WHERE drone_id=?`,
-      [...fields.map((key) => changes[key]), id]
+      [...fields.map((key) => (typeof changes[key] === 'boolean' ? Number(changes[key]) : changes[key])), id]
     );
     if (!result.affectedRows) throw profileError('droneId', '设备不存在，请刷新台账', 404);
     const mirrored = {

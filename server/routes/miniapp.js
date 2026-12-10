@@ -270,7 +270,18 @@ const getRoutes = {
       const item = {
         id: r.id,
         serviceType,
-        serviceLabel: serviceType === 'spray' ? '无人机打药' : serviceType === 'spread' ? '无人机撒肥' : '无人机吊运',
+        serviceLabel:
+          serviceType === 'spray'
+            ? '无人机打药'
+            : serviceType === 'spread'
+              ? '无人机撒肥'
+              : serviceType === 'patrol'
+                ? '植保巡田'
+                : serviceType === 'downlink'
+                  ? '顺路下行包裹'
+                  : '无人机吊运',
+        isDownlinkParcel: serviceType === 'downlink' || Boolean(extra.isDownlinkParcel),
+        parcelClass: serviceType === 'downlink' ? '普通包裹' : (extra.parcelClass || ''),
         priority: r.priority,
         fromPort: r.from_port,
         toPort: r.to_port,
@@ -499,7 +510,16 @@ const getRoutes = {
       order: {
         id: masterRow.id,
         serviceType,
-        serviceLabel: serviceType === 'spray' ? '无人机打药' : serviceType === 'spread' ? '无人机撒肥' : '无人机吊运',
+        serviceLabel:
+          serviceType === 'spray'
+            ? '无人机打药'
+            : serviceType === 'spread'
+              ? '无人机撒肥'
+              : serviceType === 'patrol'
+                ? '植保巡田'
+                : serviceType === 'downlink'
+                  ? '顺路下行包裹'
+                  : '无人机吊运',
         status: aggStatus,
         isLandTransfer,
         landTransfer: isLandTransfer ? landTransfer : null,
@@ -579,7 +599,7 @@ const postRoutes = {
     if (!ports.length) throw new Error('暂无可用起降点');
     const portMap = new Map(ports.map((p) => [p.id, p]));
 
-    const serviceType = ['lift', 'spray', 'spread'].includes(body.serviceType) ? body.serviceType : 'lift';
+    const serviceType = ['lift', 'spray', 'spread', 'patrol', 'downlink'].includes(body.serviceType) ? body.serviceType : 'lift';
     const priority = body.priority === 'urgent' ? 'urgent' : 'normal';
     const payMode = ['wechat', 'credit', 'unpaid'].includes(body.payMode) ? body.payMode : 'wechat';
 
@@ -587,14 +607,18 @@ const postRoutes = {
     if (!portMap.has(fromPort)) fromPort = ports[0].id;
     let toPort = body.toPort && portMap.has(body.toPort) ? body.toPort : fromPort;
 
-    if (serviceType === 'lift' && toPort === fromPort) {
+    if ((serviceType === 'lift' || serviceType === 'downlink') && toPort === fromPort) {
       toPort = (ports.find((p) => p.id !== fromPort) || ports[0]).id;
     }
 
     const acreage = Math.max(0, Number(body.acreage || 0));
     const weightKg = serviceType === 'lift'
       ? Math.max(5, Math.min(95, Number(body.weightKg || 30)))
-      : Math.max(10, Math.min(95, Math.round((acreage || 10) * (serviceType === 'spread' ? 4 : 2.5))));
+      : serviceType === 'downlink'
+        ? Math.max(1, Math.min(15, Number(body.weightKg || 5)))
+        : serviceType === 'patrol'
+          ? 5
+          : Math.max(10, Math.min(95, Math.round((acreage || 10) * (serviceType === 'spread' ? 4 : 2.5))));
 
     const pFrom = portMap.get(fromPort);
     const pTo = portMap.get(toPort);
@@ -603,7 +627,7 @@ const postRoutes = {
     const pricing = estimateOrderPricing({
       serviceType,
       weightKg,
-      acreage: acreage || 10,
+      acreage: acreage || (serviceType === 'patrol' ? 15 : 10),
       km,
       priority,
       fertilizerKg: body.fertilizerKg,
@@ -617,10 +641,11 @@ const postRoutes = {
     const extra = {
       source: 'miniapp',
       serviceType,
-      acreage: serviceType === 'lift' ? 0 : Math.max(1, acreage || 10),
+      ...(serviceType === 'downlink' ? { isDownlinkParcel: true, parcelClass: '普通包裹', returnPiggyback: true } : {}),
+      acreage: (serviceType === 'lift' || serviceType === 'downlink') ? 0 : Math.max(1, acreage || (serviceType === 'patrol' ? 15 : 10)),
       crop: String(body.crop || '').slice(0, 32),
-      material: String(body.material || '').slice(0, 40),
-      plotName: String(serviceType === 'lift' ? pTo.name : (body.plotName || pTo.name)).slice(0, 48),
+      material: String(body.material || (serviceType === 'downlink' ? body.crop || '种子' : '')).slice(0, 40),
+      plotName: String((serviceType === 'lift' || serviceType === 'downlink') ? pTo.name : (body.plotName || pTo.name)).slice(0, 48),
       ...bookingForNewOrder(body.schedule),
       userId: user.id,
       farmerName: String(user.name || body.farmerName || '彭城坝农户').slice(0, 24),

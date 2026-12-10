@@ -22,10 +22,12 @@
         <text class="obadge {{item.badgeCls}}">{{item.badgeTxt}}</text>
       </view>
       <view class="obody">
-        <view wx:if="{{item.serviceType==='lift'}}">航线：{{item.fromName}} → {{item.toName}}</view>
+        <view wx:if="{{item.serviceType==='lift' || item.serviceType==='downlink'}}">航线：{{item.fromName}} → {{item.toName}}</view>
         <view wx:else>地块：{{item.plotName}}（就近 {{item.toName}}）</view>
         <view class="ometa">
-          <text wx:if="{{item.serviceType==='lift'}}">吊运 {{item.weightKg}}kg</text>
+          <text wx:if="{{item.serviceType==='downlink'}}">普通包裹 · 回程顺路搭载 {{item.weightKg}}kg{{item.crop ? ' · ' + item.crop : ''}}</text>
+          <text wx:elif="{{item.serviceType==='lift'}}">吊运 {{item.weightKg}}kg</text>
+          <text wx:elif="{{item.serviceType==='patrol'}}">植保巡田 {{item.acreage || 15}} 亩</text>
           <text wx:else>{{item.acreage || 10}} 亩</text>
           <text wx:if="{{item.droneId}}"> · 派单机体 {{item.droneId}}</text>
         </view>

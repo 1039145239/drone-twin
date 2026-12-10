@@ -34,9 +34,9 @@
 
   <view class="bento">
     <view class="svc-hero" data-svc="lift" bindtap="goCreate">
-      <view class="svc-badge">山地转运 · 最大 95kg</view>
+      <view class="svc-badge">山地转运 · 农林牧渔合规专线</view>
       <view class="svc-h1">无人机吊运</view>
-      <view class="svc-desc">鲜果下山、农资建材上坡，起降点点对点直达</view>
+      <view class="svc-desc">鲜果下山、农资农具上坡，起降点点对点直达</view>
       <view class="svc-cta">立即叫机吊运 ›</view>
     </view>
 
@@ -61,6 +61,32 @@
         </view>
         <view class="sub-foot">
           <text class="sub-price">¥11 / 亩起</text>
+          <text class="sub-go">›</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="svc-grid" style="margin-top:16rpx;">
+      <view class="svc-sub spray" data-svc="patrol" bindtap="goCreate">
+        <view>
+          <view class="sub-tag">多光谱巡检</view>
+          <view class="sub-h2">植保巡田</view>
+          <view class="sub-desc">病虫害 / 墒情监测</view>
+        </view>
+        <view class="sub-foot">
+          <text class="sub-price">¥5 / 亩起</text>
+          <text class="sub-go">›</text>
+        </view>
+      </view>
+
+      <view class="svc-sub spread" data-svc="downlink" bindtap="goCreate">
+        <view>
+          <view class="sub-tag amber">回程顺路搭载</view>
+          <view class="sub-h2">顺路下行包裹</view>
+          <view class="sub-desc">种子/饲料/配件/急药</view>
+        </view>
+        <view class="sub-foot">
+          <text class="sub-price">¥15 普惠起</text>
           <text class="sub-go">›</text>
         </view>
       </view>
