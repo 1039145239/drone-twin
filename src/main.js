@@ -69,7 +69,7 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
 controls.minDistance = 30;
-controls.maxDistance = 12000;
+controls.maxDistance = 5000;
 controls.maxPolarAngle = Math.PI * 0.4;
 
 // 后处理已关闭：直接渲染，帧率优先

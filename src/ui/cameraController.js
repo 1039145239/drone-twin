@@ -101,12 +101,26 @@ export function createCameraController({
     };
   }
 
+  // 最大拉远视距与当前屏幕比例下的「全景」构图严格对齐，防止继续拉远把彭城坝缩成浮空小块
+  function getMaxFreeDistance() {
+    const terrain = getTerrain();
+    const sx = terrain?.spanX || 4172;
+    const sz = terrain?.spanZ || 4144;
+    const narrowBoost = camera.aspect && camera.aspect < 1.35 ? 1.2 / camera.aspect : 1;
+    const dx = sx * (0.59 * narrowBoost - 0.186);
+    const dy = sx * 0.35 * narrowBoost;
+    const dz = sz * (-0.021 * narrowBoost - 0.077);
+    return Math.hypot(dx, dy, dz);
+  }
+
   // 防止退出跟随或过渡期间 OrbitControls 立刻把 minDistance/maxPolarAngle 卡死导致镜头单帧跳变，
-  // 同时保证自由视角下只允许限制单调收紧回默认阈值，绝不随滚轮放大向内松动（修复无限放大 bug）
+  // 同时保证自由视角下只允许限制单调收紧回默认阈值，绝不随滚轮放大向内松动，并锁定最大拉远至全景构图
   function syncFreeControlLimits(resetFromCurrent = false) {
     if (followId) return;
     _tmpOffset.copy(camera.position).sub(controls.target);
     const curDist = _tmpOffset.length();
+    const maxFreeDist = getMaxFreeDistance();
+    controls.maxDistance = camTween ? Math.max(maxFreeDist, curDist + 5) : maxFreeDist;
     if (curDist > 1e-3) {
       _tmpSph.setFromVector3(_tmpOffset);
       if (resetFromCurrent) {
