@@ -68,7 +68,7 @@ const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerH
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
-controls.minDistance = 80;
+controls.minDistance = 180;
 controls.maxDistance = 12000;
 controls.maxPolarAngle = Math.PI * 0.4;
 
@@ -791,6 +791,7 @@ function renderFrame() {
   }
 
   controls.update();
+  cam.clampAfterControlsUpdate();
   camera.updateMatrixWorld();
   if (labels) {
     labels.update(camera, window.innerWidth, window.innerHeight);

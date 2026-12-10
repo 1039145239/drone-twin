@@ -77,7 +77,8 @@ export function createCameraController({
   let hasLastFollowPos = false;
   const _tmpOffset = new THREE.Vector3();
   const _tmpSph = new THREE.Spherical();
-  const DEFAULT_MIN_DISTANCE = 80;
+  const DEFAULT_MIN_DISTANCE = 180;
+  const EXIT_FOLLOW_MIN_DISTANCE = 45;
   const DEFAULT_MAX_POLAR = Math.PI * 0.4;
   const cockpit = document.getElementById('cockpit');
   const fpvReticle = document.getElementById('fpv-reticle');
@@ -100,18 +101,47 @@ export function createCameraController({
     };
   }
 
-  // 防止退出跟随或过渡期间 OrbitControls 立刻把 minDistance/maxPolarAngle 卡死导致镜头单帧跳变缩小
-  function syncFreeControlLimits() {
+  // 防止退出跟随或过渡期间 OrbitControls 立刻把 minDistance/maxPolarAngle 卡死导致镜头单帧跳变，
+  // 同时保证自由视角下只允许限制单调收紧回默认阈值，绝不随滚轮放大向内松动（修复无限放大 bug）
+  function syncFreeControlLimits(resetFromCurrent = false) {
     if (followId) return;
     _tmpOffset.copy(camera.position).sub(controls.target);
     const curDist = _tmpOffset.length();
     if (curDist > 1e-3) {
       _tmpSph.setFromVector3(_tmpOffset);
-      controls.minDistance = Math.min(DEFAULT_MIN_DISTANCE, Math.max(5, curDist - 0.5));
-      controls.maxPolarAngle = Math.max(DEFAULT_MAX_POLAR, Math.min(Math.PI * 0.88, _tmpSph.phi + 0.01));
+      if (resetFromCurrent) {
+        controls.minDistance = Math.min(DEFAULT_MIN_DISTANCE, Math.max(EXIT_FOLLOW_MIN_DISTANCE, curDist));
+        controls.maxPolarAngle = Math.max(DEFAULT_MAX_POLAR, Math.min(Math.PI * 0.85, _tmpSph.phi));
+      } else {
+        controls.minDistance = curDist >= DEFAULT_MIN_DISTANCE
+          ? DEFAULT_MIN_DISTANCE
+          : Math.min(DEFAULT_MIN_DISTANCE, Math.max(controls.minDistance, curDist));
+        controls.maxPolarAngle = _tmpSph.phi <= DEFAULT_MAX_POLAR
+          ? DEFAULT_MAX_POLAR
+          : Math.max(DEFAULT_MAX_POLAR, Math.min(controls.maxPolarAngle, _tmpSph.phi));
+      }
     } else {
       controls.minDistance = DEFAULT_MIN_DISTANCE;
       controls.maxPolarAngle = DEFAULT_MAX_POLAR;
+    }
+  }
+
+  function clampAfterControlsUpdate() {
+    if (followId || camTween) return;
+    const terrain = getTerrain();
+    if (!terrain) return;
+    const targetGround = terrain.sampleHeight(controls.target.x, controls.target.z);
+    if (Number.isFinite(targetGround) && controls.target.y < targetGround) {
+      const dy = targetGround - controls.target.y;
+      controls.target.y = targetGround;
+      camera.position.y += dy;
+    }
+    const camGround = terrain.sampleHeight(camera.position.x, camera.position.z);
+    if (Number.isFinite(camGround)) {
+      const minCamY = camGround + 24;
+      if (camera.position.y < minCamY) {
+        camera.position.y = minCamY;
+      }
     }
   }
 
@@ -136,7 +166,7 @@ export function createCameraController({
     chaseHeading = null;
     cockpit?.classList.remove('on');
     fpvReticle?.classList.remove('on');
-    syncFreeControlLimits();
+    syncFreeControlLimits(true);
 
     if (wasFollowing && smooth) {
       const terrain = getTerrain();
@@ -148,7 +178,7 @@ export function createCameraController({
         _tmpOffset.set(0, 24, 64);
       }
       _tmpSph.setFromVector3(_tmpOffset);
-      const targetRadius = Math.max(_tmpSph.radius, 145);
+      const targetRadius = Math.max(_tmpSph.radius, DEFAULT_MIN_DISTANCE);
       const targetPhi = Math.min(Math.max(_tmpSph.phi, Math.PI * 0.22), Math.PI * 0.35);
       const toPos = pivot.clone().add(
         new THREE.Vector3().setFromSphericalCoords(targetRadius, targetPhi, _tmpSph.theta)
@@ -372,5 +402,6 @@ export function createCameraController({
     flyToPoint,
     exitFollow,
     updateFrame,
+    clampAfterControlsUpdate,
   };
 }
