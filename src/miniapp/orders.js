@@ -1,5 +1,5 @@
 // 小程序预约下单、实时统一计价、支付与订单列表渲染
-import { haversineKm, estimateOrderPricing } from '../../shared/pricing.mjs';
+import { logicalRouteKm, estimateOrderPricing } from '../../shared/pricing.mjs';
 import { state, CROPS_BY_SVC, PRESETS, $, $$, toast, api, requireLogin, switchTab, hooks } from './state.js';
 import { isDroneStillEnroute, undeliveredSortieSet, openTrackView } from './trackMap.js';
 import { syncCreditCapability, loadMe, openCertModal } from './auth.js';
@@ -9,7 +9,7 @@ export function calcEstimate() {
   const ports = state.home?.vertiports || [];
   const p1 = ports.find((p) => p.id === f.fromPort);
   const p2 = ports.find((p) => p.id === f.toPort);
-  const km = haversineKm(p1, p2);
+  const km = logicalRouteKm(p1, p2);
   const pricing = estimateOrderPricing({
     serviceType: f.serviceType,
     weightKg: f.weightKg,
@@ -217,7 +217,9 @@ function renderOrders() {
       let badgeCls = 'st-done';
       let badgeTxt = '已完成';
       let stepLevel = 4;
-      if (o.status === 'pending') {
+      if (o.status === 'land_transfer' || o.isLandTransfer) {
+        badgeCls = 'st-credit'; badgeTxt = '🚚 气象熔断·转陆运中'; stepLevel = 3;
+      } else if (o.status === 'pending') {
         badgeCls = 'st-pending'; badgeTxt = o.canPay && o.payMode === 'wechat' ? '等待付款' : '待飞手接单'; stepLevel = 1;
       } else if (o.status === 'assigned') {
         badgeCls = 'st-flying'; badgeTxt = '飞手已接单·准备起飞'; stepLevel = 2;
@@ -278,7 +280,11 @@ function renderOrders() {
               <span>预约：${o.schedule}</span>
               ${droneSummary ? `<span>${droneSummary}</span>` : ''}
             </div>
-            ${isTrackable ? `
+            ${(o.status === 'land_transfer' || o.isLandTransfer) ? `
+            <div style="margin-top:8px;padding:9px 11px;border-radius:11px;background:linear-gradient(135deg,#fff5e8,#ffe8cc);border:1px solid #ff9c3b;color:#9a3c00;font-size:12px;line-height:1.5">
+              <div style="font-weight:700;color:#c24b00">⛈ 气象熔断 · 机器停飞，订单持续有效</div>
+              <div>🚚 ${o.landTransfer?.batchNo || '村镇接驳班线 01'} · ${o.landTransfer?.etaCommitText || '已自动转彭城坝公路陆运接驳，预计 25 分钟内送达'}</div>
+            </div>` : isTrackable ? `
             <div class="oc-track-bar" data-track="${o.id}">
               <span>🛰️ ${distText ? `${targetWord} <b>${distText}</b>${liveEta ? ` · 约 ${liveEta} 秒${arriveSuffix}` : ''}` : '正在等待无人机起飞...'}</span>
               <span style="font-weight:700">实时位置 ›</span>
@@ -356,9 +362,16 @@ export async function loadHome() {
   homeReqInFlight = true;
   try {
     const data = await api('/api/miniapp/home');
+    const prevMelt = Boolean(state.home?.weatherMeltdown?.active);
+    const nextMelt = Boolean(data?.weatherMeltdown?.active);
     state.home = data;
-    $('#homeFleetText').textContent = `附近 ${data.availableDrones} 架空闲 / 共 ${data.totalDrones} 架 T100S`;
-    $('#homeEta').textContent = `最快 ${data.etaMin} 分钟到场`;
+    if (nextMelt && !prevMelt) {
+      toast(data.weatherMeltdown?.etaCommitText || '大风气象熔断：已自动转公路陆运兜底，订单正常履约');
+    }
+    $('#homeFleetText').textContent = nextMelt
+      ? `气象熔断红锁 · 地面陆运接驳兜底中`
+      : `附近 ${data.availableDrones} 架空闲 / 共 ${data.totalDrones} 架 T100S`;
+    $('#homeEta').textContent = nextMelt ? `陆运时效承诺 约 ${data.etaMin} 分钟` : `最快 ${data.etaMin} 分钟到场`;
     $('#weatherBadge').textContent = data.weather.badge;
     $('#weatherShort').innerHTML = `${data.weather.tempC}°C · ${data.weather.wind} · <span style="white-space:nowrap">降水${data.weather.rainProb}</span>`;
 

@@ -40,6 +40,8 @@ export function serviceLabelFor(serviceType) {
   return SERVICE_LABELS[serviceType] || SERVICE_LABELS.lift;
 }
 
+export const DISTANCE_SCALE = 4.2;
+
 export function haversineKm(fromPortObj, toPortObj) {
   if (!fromPortObj || !toPortObj) return 1.2;
   const R = 6371000;
@@ -50,6 +52,16 @@ export function haversineKm(fromPortObj, toPortObj) {
     Math.sin(dLat / 2) ** 2 +
     Math.cos(Number(fromPortObj.lat) * p) * Math.cos(Number(toPortObj.lat) * p) * Math.sin(dLon / 2) ** 2;
   return (2 * R * Math.asin(Math.sqrt(a))) / 1000;
+}
+
+export function logicalRouteKm(fromPortObj, toPortObj) {
+  return Number((haversineKm(fromPortObj, toPortObj) * DISTANCE_SCALE).toFixed(2));
+}
+
+export function logicalDistM(rawMeters) {
+  const n = Number(rawMeters);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n * DISTANCE_SCALE);
 }
 
 export function estimateOrderPricing({

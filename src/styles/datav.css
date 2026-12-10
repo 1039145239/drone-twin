@@ -3671,3 +3671,340 @@ body.scene-preload .bc-viewport-hud {
 .dv-zone-card.active-nfz {
   animation: bcDangerBreath 2.8s ease-in-out infinite;
 }
+
+
+/* ============================================================================
+   16. v0.9.0 UPGRADE — B-ROLE 7-CARD FLIPBOARD, TAKEOFF HOVER PREFLIGHT,
+       C-ROLE 4-CONSTRAINT SPLIT MODAL, DIJKSTRA TOP-PICK & MELTDOWN RED LOCK
+   ============================================================================ */
+
+/* --- Weather Meltdown Red-Locked Fleet Cards --- */
+.unit-card.meltdown-locked {
+  border-color: rgba(244, 63, 94, 0.72) !important;
+  background: linear-gradient(135deg, rgba(64, 10, 24, 0.88), rgba(26, 6, 18, 0.92)) !important;
+  box-shadow: inset 3px 0 0 #ff4d5e, 0 0 14px rgba(244, 63, 94, 0.24) !important;
+}
+
+/* --- C-Role Top Pick Row Highlight in Five-Gate Modal --- */
+.c-match-table tbody tr.is-top-pick {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.20), rgba(0, 229, 255, 0.12) 65%, transparent) !important;
+  box-shadow: inset 3px 0 0 #34d399;
+}
+
+/* --- C-Role 4-Constraint Combinatorial Split Optimization Modal --- */
+.c-split-modal-box {
+  width: min(860px, calc(100vw - 48px)) !important;
+  max-height: calc(100vh - 72px);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(0, 229, 255, 0.45) !important;
+  background: linear-gradient(160deg, rgba(4, 18, 42, 0.97), rgba(6, 26, 58, 0.96)) !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.68), 0 0 36px rgba(0, 229, 255, 0.18) !important;
+}
+.c-split-algo-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  margin-bottom: 10px;
+  background: rgba(0, 229, 255, 0.10);
+  border: 1px solid rgba(0, 229, 255, 0.34);
+  font-size: 12px;
+  color: #a8eeff;
+}
+.c-split-algo-banner b {
+  color: #5fffe0;
+}
+.c-split-4gates {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.c-split-gate-pill {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(16, 185, 129, 0.10);
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.c-split-gate-pill b {
+  font-size: 12px;
+  color: #6ee7b7;
+}
+.c-split-gate-pill span {
+  font-size: 11px;
+  color: #b7e4d8;
+  line-height: 1.35;
+}
+.c-split-assign-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 360px;
+  padding-right: 2px;
+}
+.c-split-assign-card {
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: rgba(4, 20, 46, 0.78);
+  border: 1px solid rgba(0, 229, 255, 0.28);
+}
+.c-split-assign-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.c-split-loadbar {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+.c-split-loadbar i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #00e5ff, #34d399);
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.55);
+}
+.c-split-cons-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.c-split-con-cell {
+  padding: 5px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.c-split-con-cell.ok {
+  background: rgba(16, 185, 129, 0.11);
+  border: 1px solid rgba(16, 185, 129, 0.34);
+  color: #86efac;
+}
+.c-split-con-cell.warn {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  color: #fde68a;
+}
+.c-split-con-cell small {
+  color: #cfe8f8;
+  font-size: 10.5px;
+}
+
+/* --- B-Role 7-Card Dynamic Outbound Check Flipboard (Holographic DataV) --- */
+.b-global-popup .b-flipboard-card {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 13px 15px !important;
+  border-radius: 10px !important;
+  background: linear-gradient(155deg, rgba(4, 19, 44, 0.94), rgba(6, 28, 60, 0.92)) !important;
+  border: 1px solid rgba(0, 229, 255, 0.46) !important;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.62), 0 0 28px rgba(0, 229, 255, 0.18), inset 0 1px 0 rgba(126, 249, 255, 0.25) !important;
+  backdrop-filter: blur(14px);
+}
+.b-fb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.b-fb-head-left,
+.b-fb-head-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.b-fb-title {
+  color: #eefbff;
+  font-size: 13.5px;
+  letter-spacing: 0.4px;
+  text-shadow: 0 0 10px rgba(0, 229, 255, 0.35);
+}
+.b-fb-timer {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: #7ef9ff;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(0, 229, 255, 0.12);
+  border: 1px solid rgba(0, 229, 255, 0.32);
+}
+.b-fb-order-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: 11.5px;
+  color: #cde6f8;
+  padding-bottom: 8px;
+  margin-bottom: 9px;
+  border-bottom: 1px solid rgba(0, 229, 255, 0.18);
+}
+.b-fb-route {
+  color: #7ef9ff;
+}
+.b-flip-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  perspective: 900px;
+}
+.b-flip-tile {
+  position: relative;
+  height: 62px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  perspective: 900px;
+  outline: none;
+}
+.b-flip-inner {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.b-flip-tile.is-flipped .b-flip-inner {
+  transform: rotateY(180deg);
+}
+.b-flip-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 7px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.b-flip-front {
+  background: linear-gradient(145deg, rgba(64, 18, 28, 0.72), rgba(34, 14, 30, 0.86));
+  border: 1px solid rgba(251, 113, 133, 0.48);
+  box-shadow: inset 0 0 14px rgba(244, 63, 94, 0.14);
+}
+.b-flip-tile:hover .b-flip-front {
+  border-color: rgba(253, 164, 175, 0.82);
+  box-shadow: 0 0 14px rgba(244, 63, 94, 0.25);
+}
+.b-flip-back {
+  transform: rotateY(180deg);
+  background: linear-gradient(145deg, rgba(6, 56, 46, 0.86), rgba(4, 34, 42, 0.92));
+  border: 1px solid rgba(52, 211, 153, 0.72);
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.26), inset 0 0 14px rgba(52, 211, 153, 0.18);
+}
+.b-flip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.b-flip-code {
+  font-style: normal;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fda4af;
+}
+.b-flip-back .b-flip-code {
+  color: #6ee7b7;
+}
+.b-flip-state {
+  font-size: 10px;
+  color: #fca5a5;
+}
+.b-flip-state.ok {
+  color: #34d399;
+  font-weight: 700;
+}
+.b-flip-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffe4e6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.b-flip-back .b-flip-name {
+  color: #d1fae5;
+}
+.b-fb-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(0, 229, 255, 0.18);
+}
+.b-fb-demo-btns,
+.b-fb-confirm-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.b-fb-ready-glow {
+  box-shadow: 0 0 18px rgba(43, 224, 138, 0.45) !important;
+}
+
+/* --- B-Role Right-Panel "Issue Takeoff" Hover 5-Item Preflight Popover --- */
+.b-takeoff-hover-wrap {
+  position: relative;
+}
+.b-takeoff-preflight-popover {
+  position: fixed;
+  z-index: 950;
+  width: 316px;
+  padding: 11px 12px;
+  border-radius: 9px;
+  background: linear-gradient(155deg, rgba(4, 18, 42, 0.96), rgba(7, 28, 58, 0.95));
+  border: 1px solid rgba(0, 229, 255, 0.52);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.64), 0 0 24px rgba(0, 229, 255, 0.22);
+  backdrop-filter: blur(14px);
+  pointer-events: none;
+  animation: cRowReveal 0.16s ease-out both;
+}
+.b-tp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.b-tp-head b {
+  color: #e8fbff;
+  font-size: 12.5px;
+}
+.b-tp-sub {
+  font-size: 11px;
+  color: #7ef9ff;
+  margin-bottom: 7px;
+  line-height: 1.4;
+}
+.b-tp-grid {
+  margin: 0 !important;
+}

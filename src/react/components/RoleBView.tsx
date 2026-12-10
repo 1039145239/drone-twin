@@ -65,6 +65,7 @@ export function RoleBView() {
   const [zoneError, setZoneError] = useState('');
   const [faultBusyId, setFaultBusyId] = useState<string | null>(null);
   const [gateBusyId, setGateBusyId] = useState<string | null>(null);
+  const [hoveredTakeoff, setHoveredTakeoff] = useState<{ droneId: string; top: number; right: number } | null>(null);
 
   const manualIdRef = useRef<string | null>(null);
   const manualConfirmedRef = useRef(false);
@@ -617,7 +618,8 @@ export function RoleBView() {
                 <span>装卸放行 · 起飞/返航指令</span>
                 <em className="b-sec-count warn">{takeoffWaitDrones.length + returnWaitDrones.length}</em>
               </div>
-              {takeoffWaitDrones.map((dr) => (
+              {takeoffWaitDrones.map((dr) => {
+                return (
                 <div key={`to-${dr.id}`} className="b-confirm-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                     <button type="button" className="b-link-drone" onClick={() => twinStore.pickDrone(dr.id)}>
@@ -628,17 +630,39 @@ export function RoleBView() {
                   <div className="muted small" style={{ marginBottom: 6 }}>
                     当前位于 {dr.locationName}，{dr.legTarget === 'pickup' ? '请确认起飞条件后放行前往取货点' : '请确认货物挂载锁紧后放行'}
                   </div>
-                  <button
-                    type="button"
-                    className="ctrl small go"
-                    style={{ width: '100%' }}
-                    disabled={gateBusyId === dr.id}
-                    onClick={() => void sendTakeoffOrReturnCmd(dr.id, 'takeoff')}
+                  <div
+                    className="b-takeoff-hover-wrap"
+                    onMouseEnter={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const rightOffset = Math.max(16, window.innerWidth - rect.left + 12);
+                      const topPos = Math.max(76, Math.min(window.innerHeight - 230, rect.top - 36));
+                      setHoveredTakeoff({ droneId: dr.id, top: topPos, right: rightOffset });
+                    }}
+                    onMouseLeave={() => setHoveredTakeoff((cur) => (cur?.droneId === dr.id ? null : cur))}
+                    onFocus={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const rightOffset = Math.max(16, window.innerWidth - rect.left + 12);
+                      const topPos = Math.max(76, Math.min(window.innerHeight - 230, rect.top - 36));
+                      setHoveredTakeoff({ droneId: dr.id, top: topPos, right: rightOffset });
+                    }}
+                    onBlur={() => setHoveredTakeoff((cur) => (cur?.droneId === dr.id ? null : cur))}
                   >
-                    {gateBusyId === dr.id ? '下达中…' : '🛫 下达起飞指令'}
-                  </button>
+                    <button
+                      type="button"
+                      className="ctrl small go"
+                      style={{ width: '100%' }}
+                      disabled={gateBusyId === dr.id}
+                      onClick={() => {
+                        setHoveredTakeoff(null);
+                        void sendTakeoffOrReturnCmd(dr.id, 'takeoff');
+                      }}
+                    >
+                      {gateBusyId === dr.id ? '下达中…' : '🛫 下达起飞指令'}
+                    </button>
+                  </div>
                 </div>
-              ))}
+                );
+              })}
               {returnWaitDrones.map((dr) => (
                 <div key={`rt-${dr.id}`} className="b-confirm-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
@@ -834,7 +858,7 @@ export function RoleBView() {
                   const key = String(bo.taskId ?? bo.id);
                   const busy = pendingPreflightIds.includes(key);
                   return (
-                    <div key={key} className={`b-confirm-card${bo.timedOut ? ' urgent' : ''}`}>
+                    <div key={key} className="b-confirm-card">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                         <button
                           type="button"
@@ -844,9 +868,7 @@ export function RoleBView() {
                         >
                           📥 {bo.droneId} · {bo.id}
                         </button>
-                        <span className={`badge ${bo.timedOut ? 'bad' : 'warn'}`}>
-                          {bo.timedOut ? '超时' : `${bo.remainSec}s`}
-                        </span>
+                        <span className="badge info">七项翻牌核验</span>
                       </div>
                       <div className="muted small" style={{ marginBottom: 5 }}>
                         {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} ({bo.weight_kg}kg)
@@ -1108,12 +1130,10 @@ export function RoleBView() {
               const key = String(bo.taskId ?? bo.id);
               const busy = pendingPreflightIds.includes(key);
               return (
-                <div key={key} className={`b-confirm-card${bo.timedOut ? ' urgent' : ''}`}>
+                <div key={key} className="b-confirm-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <b style={{ color: '#fff', fontSize: 12 }}>📥 待安检接单 · {bo.droneId}</b>
-                    <span className={`badge ${bo.timedOut ? 'bad' : 'warn'}`}>
-                      {bo.timedOut ? '超时告警' : `${bo.remainSec}s`}
-                    </span>
+                    <b style={{ color: '#fff', fontSize: 12 }}>📥 待出库核验 · {bo.droneId}</b>
+                    <span className="badge info">七项翻牌核验</span>
                   </div>
                   <div className="muted small" style={{ marginBottom: 6 }}>
                     {bo.id} · {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} ({bo.weight_kg}kg · 耗电{bo.estBatteryPct || 0}%)
@@ -1316,6 +1336,64 @@ export function RoleBView() {
         </>,
         rightEl
       )}
+      {hoveredTakeoff && (() => {
+        const dr = takeoffWaitDrones.find((x) => x.id === hoveredTakeoff.droneId);
+        if (!dr) return null;
+        const pf = dr.preflight;
+        const batPct = pf?.batteryPct ?? Number(dr.battery || 0);
+        const batOk = pf ? pf.batteryOk : batPct >= 25;
+        const healthVal = pf?.healthScore ?? Number(dr.healthScore || 95);
+        const healthOk = pf ? pf.healthOk : healthVal >= 65;
+        const windVal = pf?.windMps ?? (snap?.weatherMeltdown?.active ? 17.5 : 2.4);
+        const windOk = pf ? pf.windOk : windVal <= 10.7;
+        const nfzOk = pf ? pf.nfzClear : !snap?.weatherMeltdown?.active;
+        const opOk = pf ? pf.operationOk : true;
+        const distM = pf?.routeDistM ?? dr.planMeta?.routeDistM ?? 0;
+        const distLabel = distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${distM} m`;
+        const allOk = batOk && healthOk && windOk && nfzOk && opOk;
+        return createPortal(
+          <div
+            className="b-takeoff-preflight-popover open"
+            role="tooltip"
+            style={{ top: hoveredTakeoff.top, right: hoveredTakeoff.right }}
+          >
+            <div className="b-tp-head">
+              <b>放行前五项实时检核 · {dr.id}</b>
+              <span className={`badge ${allOk ? 'ok' : 'bad'}`}>
+                {allOk ? '5/5 合格 ✓' : '存在受限项'}
+              </span>
+            </div>
+            <div className="b-tp-sub">
+              {dr.planMeta
+                ? `${dr.planMeta.fromName} → ${dr.planMeta.toName}（${distLabel} · 预计耗电 ${pf?.estBatteryPct ?? dr.planMeta.estBatteryPct}%）`
+                : `航距 ${distLabel}`}
+            </div>
+            <div className="b-check-grid b-tp-grid">
+              <div className={`b-check-item ${batOk ? 'ok' : 'bad'}`}>
+                <span>电量校验</span>
+                <b>{batPct.toFixed(1)}% {batOk ? '✓' : '✗'}</b>
+              </div>
+              <div className={`b-check-item ${healthOk ? 'ok' : 'bad'}`}>
+                <span>机体健康</span>
+                <b>{healthVal.toFixed(1)}分 {healthOk ? '✓' : '✗'}</b>
+              </div>
+              <div className={`b-check-item ${windOk ? 'ok' : 'bad'}`}>
+                <span>实时风速</span>
+                <b>{windVal}m/s {windOk ? '✓' : '✗'}</b>
+              </div>
+              <div className={`b-check-item ${nfzOk ? 'ok' : 'bad'}`}>
+                <span>禁飞空域</span>
+                <b>{nfzOk ? '净空 ✓' : '受限 ✗'}</b>
+              </div>
+              <div className={`b-check-item ${opOk ? 'ok' : 'bad'}`}>
+                <span>预约/排班/权限</span>
+                <b>{opOk ? '符合 ✓' : '受限 ✗'}</b>
+              </div>
+            </div>
+          </div>,
+          document.body
+        );
+      })()}
       {editingZone &&
         createPortal(
           <div

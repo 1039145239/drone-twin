@@ -37,6 +37,23 @@ export interface PlanMeta {
   dispatchMode: 'auto' | 'confirm_b' | string;
 }
 
+export interface DronePreflightSummary {
+  routeDistM: number;
+  estBatteryPct: number;
+  batteryPct: number;
+  batteryOk: boolean;
+  healthScore: number;
+  healthOk: boolean;
+  windMps: number;
+  windOk: boolean;
+  nfzClear: boolean;
+  nfzNote?: string;
+  operationOk: boolean;
+  operationNote?: string;
+  preflightOk: boolean;
+  preflightBlockers?: string[];
+}
+
 export interface DroneSnapshot {
   id: string;
   lon: number;
@@ -96,6 +113,7 @@ export interface DroneSnapshot {
   insuranceExpiry: string;
   totalFlights: number;
   planMeta: PlanMeta | null;
+  preflight?: DronePreflightSummary | null;
   task: string | null;
   landed: boolean;
   fromId: string | null;
@@ -627,8 +645,18 @@ export interface MatchCandidate {
   businessOverrideEligible?: boolean;
   is_aged?: boolean;
   dist_m?: number;
+  leg_m?: number;
+  dijkstra_dist_m?: number;
+  incremental_dist_m?: number;
+  dijkstra_detoured?: boolean;
+  is_piggyback?: boolean;
   battery?: number;
   unit_cost?: number;
+  marginal_cost?: number;
+  cost_score?: number;
+  path_score?: number;
+  total_score_100?: number;
+  algo_highlight?: string;
   year_sorties?: number;
   annual_total_cost?: number;
   per_trip_battery?: number;
@@ -636,6 +664,54 @@ export interface MatchCandidate {
   est_margin?: number | null;
   score: number;
   gates?: Record<string, MatchGateResult>;
+}
+
+export interface SplitConstraintItem {
+  ok: boolean;
+  label: string;
+  detail: string;
+}
+
+export interface SplitAssignmentItem {
+  sortieIdx: number;
+  droneId: string;
+  model: string;
+  maxPayloadKg: number;
+  assignedKg: number;
+  loadPct: number;
+  distFromM: number;
+  legDistM: number;
+  marginalCost: number;
+  batteryPct: number;
+  needPct: number;
+  detoured?: boolean;
+  constraints: {
+    position: SplitConstraintItem;
+    battery: SplitConstraintItem;
+    schedule: SplitConstraintItem;
+    balance: SplitConstraintItem;
+  };
+}
+
+export interface SplitOptimizationPlan {
+  orderId: string;
+  fromPort: string;
+  toPort: string;
+  fromName: string;
+  toName: string;
+  originalKg: number;
+  maxSinglePayloadKg: number;
+  sorties: number;
+  weights: number[];
+  legDistM: number;
+  eligibleCount: number;
+  totalFleetCount: number;
+  fullyCovered: boolean;
+  loadBalancePct: number;
+  elapsedMs: number;
+  elapsedSec: number;
+  algorithmNote: string;
+  assignments: SplitAssignmentItem[];
 }
 
 export interface OrderMatchPending {
@@ -650,11 +726,25 @@ export interface OrderMatchPending {
   candidates: MatchCandidate[];
 }
 
+export interface WeatherLandRoute {
+  orderId: string;
+  fromPort: string;
+  toPort: string;
+  fromName: string;
+  toName: string;
+  etaMinutes: number;
+  etaCommitText: string;
+  batchNo: string;
+}
+
 export interface WeatherLandBatch {
   batchNo: string;
+  departText?: string;
+  etaCommitText?: string;
   done: number;
   total: number;
   remainSec: number;
+  orders?: string[];
 }
 
 export interface FleetPolicy {
@@ -718,7 +808,10 @@ export interface TwinSnapshot {
   weatherMeltdown?: {
     active: boolean;
     reason?: string;
+    totalAffected?: number;
+    etaCommitText?: string;
     landBatches?: WeatherLandBatch[];
+    landRoutes?: WeatherLandRoute[];
   };
   noflyZones: NoFlyZone[];
   alerts: Array<AlertItem & { level?: string }>;

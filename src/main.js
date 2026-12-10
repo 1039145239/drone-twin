@@ -7,6 +7,7 @@ import { createNetwork } from './scene/routes.js';
 import { createFleet } from './scene/fleet.js';
 import { createAutoFlightRoutes } from './scene/autoFlightRoutes.js';
 import { createManualFlightRoutes } from './scene/manualFlightRoutes.js';
+import { createLandTransferRoutes } from './scene/landTransferRoutes.js';
 import { selectManualFlightDrone } from './geo/manualFlightLeg.mjs';
 import { createLabels } from './scene/labels.js';
 import { createGreenhouseCluster } from './scene/greenhouse.js';
@@ -81,6 +82,7 @@ let glbBuildings = null;
 let fleet = null;
 let autoFlightRoutes = null;
 let manualFlightRoutes = null;
+let landTransferRoutes = null;
 let labels = null;
 let panels = null;
 let clockOffset = 0;
@@ -170,6 +172,7 @@ function connectSnapshotStream() {
       fleet?.push(snap);
       autoFlightRoutes?.setSnapshot(snap);
       manualFlightRoutes?.setSnapshot(snap);
+      landTransferRoutes?.setSnapshot(snap);
       setText('stat-drones', snap.moving ?? snap.count ?? 0);
       lastConflicts = snap.conflicts || [];
       latestZoneByDrone.clear();
@@ -196,8 +199,8 @@ function connectSnapshotStream() {
         meltEl.classList.toggle('on', !!snap.weatherMeltdown?.active);
         if (snap.weatherMeltdown?.active) {
           const b = snap.weatherMeltdown.landBatches?.[0];
-          const extra = b ? ` · 转陆运进度 ${b.done}/${b.total} 单（预计 ${b.remainSec}s）` : '';
-          meltEl.textContent = `⚠ 气象熔断 · 全部低空任务停飞返航${extra}`;
+          const extra = b ? ` · 橙色公路陆运线已点亮（${b.total} 单转陆运，时效承诺已推送小程序）` : ' · 橙色公路陆运接驳线已点亮，时效承诺同步客户小程序';
+          meltEl.textContent = `⛈ 气象熔断 · 全机队红锁 · 在飞返航就近降落${extra}`;
         }
       }
       panels?.setSnapshot(snap);
@@ -461,6 +464,8 @@ async function init(currentUser) {
   autoFlightRoutes.setSnapshot(twinStore.getState().snapshot);
   manualFlightRoutes = createManualFlightRoutes(scene, projected, terrain);
   manualFlightRoutes.setSnapshot(twinStore.getState().snapshot);
+  landTransferRoutes = createLandTransferRoutes(scene, projected, terrain);
+  landTransferRoutes.setSnapshot(twinStore.getState().snapshot);
   const droneRes = await fetch('/api/drones', { cache: 'no-store' });
   const { drones } = await droneRes.json();
 
@@ -742,6 +747,7 @@ let lastConflicts = [];
 function renderFrame() {
   const dt = Math.min(clock.getDelta(), 0.05);
   if (network) network.update(clock.elapsedTime);
+  if (landTransferRoutes) landTransferRoutes.update(clock.elapsedTime);
 
   if (fleet && terrain) {
     const renderTs = Date.now() + clockOffset - 150;

@@ -7,7 +7,7 @@ import { DroneCard } from './DroneCard';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
 import { SciFiViewportHud } from './HoloVisuals';
 import { MATCH_FAILED_PREFIX } from '../../../shared/dispatch_stages.mjs';
-import type { OrderItem, OrderMatchPending } from '../../types/twin';
+import type { OrderItem, OrderMatchPending, SplitOptimizationPlan } from '../../types/twin';
 
 const GATE_DEFS: Array<[string, string]> = [
   ['radius', '① 作业半径'],
@@ -127,7 +127,7 @@ export function RoleCView() {
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
 
   const [activeTab, setActiveTab] = useState<RoleCTab>('dispatch');
-  const [cDispatchMode, setCDispatchMode] = useState<'auto' | 'confirm_b'>('auto');
+  const [cDispatchMode, setCDispatchMode] = useState<'auto' | 'confirm_b'>('confirm_b');
   const [switchingDispatchMode, setSwitchingDispatchMode] = useState(false);
   const [userPickedMode, setUserPickedMode] = useState(false);
   const [cDispatchNotice, setCDispatchNotice] = useState('');
@@ -153,6 +153,9 @@ export function RoleCView() {
   const [creatingDemoOrder, setCreatingDemoOrder] = useState(false);
   const [drillNotice, setDrillNotice] = useState<{ text: string; targetTab?: RoleCTab } | null>(null);
   const [pendingPreflightIds, setPendingPreflightIds] = useState<string[]>([]);
+  const [splitPreview, setSplitPreview] = useState<SplitOptimizationPlan | null>(null);
+  const [splitLoadingId, setSplitLoadingId] = useState<string | null>(null);
+  const [splitConfirming, setSplitConfirming] = useState(false);
 
   const leftEl = typeof document !== 'undefined' ? document.getElementById('react-panel-left') : null;
   const rightEl = typeof document !== 'undefined' ? document.getElementById('react-panel-right') : null;
@@ -638,14 +641,12 @@ export function RoleCView() {
                 const key = String(bo.taskId ?? bo.id);
                 const isBusy = pendingPreflightIds.includes(key);
                 return (
-                  <div key={key} className={`b-confirm-card${bo.timedOut ? ' urgent' : ''}`}>
+                  <div key={key} className="b-confirm-card">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                       <b style={{ color: '#ffd18a', fontSize: 11.5 }}>
-                        {bo.id} · 待 {bo.droneId} B岗确认
+                        {bo.id} · 待 {bo.droneId} B岗出库核验
                       </b>
-                      <span className={`badge ${bo.timedOut ? 'bad' : 'warn'}`}>
-                        {bo.timedOut ? '超时告警!' : `${bo.remainSec}s`}
-                      </span>
+                      <span className="badge info">七项翻牌核验中</span>
                     </div>
                     <div className="muted" style={{ fontSize: 10, marginBottom: 6 }}>
                       {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} · {manualTakeoffGate ? '转自动飞行后仍需 B 岗放行起飞' : '若 B 岗未响应可转自动飞行'}
@@ -791,31 +792,28 @@ export function RoleCView() {
                         <button
                           type="button"
                           className="cmd tiny warn"
-                          disabled={dispatchControlsBusy}
+                          disabled={dispatchControlsBusy || splitLoadingId === o.id}
                           onClick={async (ev) => {
                             ev.stopPropagation();
+                            setSplitLoadingId(o.id);
                             try {
-                              const r = await fetch('/api/orders/confirm-split', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ orderId: o.id }),
+                              const r = await fetch(`/api/orders/split-preview?orderId=${encodeURIComponent(o.id)}`, {
+                                cache: 'no-store',
                               });
-                              const j = (await r.json()) as { error?: string; sorties?: number };
-                              if (!r.ok || j.error) throw new Error(j.error || '拆单失败');
-                              setDrillNotice({
-                                text: `已确认将超载订单 ${o.id} 拆分为 ${j.sorties || suggestedBatches} 批次，交由多机有序执行。`,
-                                targetTab: 'dispatch',
-                              });
-                              await refreshOrdersAndSnap();
+                              const j = (await r.json()) as { ok?: boolean; error?: string; plan?: SplitOptimizationPlan };
+                              if (!r.ok || !j.ok || !j.plan) throw new Error(j.error || '组合寻优拆单计算失败');
+                              setSplitPreview(j.plan);
                             } catch (err) {
-                              await showAlert(err instanceof Error ? err.message : '拆单确认失败', {
-                                title: '超载拆单失败',
+                              await showAlert(err instanceof Error ? err.message : '拆单组合寻优失败', {
+                                title: '超载拆单预览失败',
                                 tone: 'bad',
                               });
+                            } finally {
+                              setSplitLoadingId(null);
                             }
                           }}
                         >
-                          ✓ 确认拆合为 {suggestedBatches} 批次多机执行
+                          {splitLoadingId === o.id ? '四约束组合寻优中…' : `✓ 确认拆合为 ${suggestedBatches} 批次 (四约束寻优)`}
                         </button>
                       </div>
                     )}
@@ -1322,45 +1320,54 @@ export function RoleCView() {
                 <div className={`c-match-summary-bar ${eligibleCount ? 'ok' : overrideEligibleCount ? 'warn' : 'bad'}`}>
                   <span>
                     {eligibleCount
-                      ? `✓ 共 ${eligibleCount} 架运力通过全部五项约束，已按综合效能与成本排序，可直接一键派单`
+                      ? `✓ 共 ${eligibleCount} 架运力通过全部五项约束 · 算法亮点：Dijkstra 绕禁飞区最短路 + 边际成本(60%) / 路径顺路(40%) 综合寻优`
                       : overrideEligibleCount
-                        ? `⚠ 前四项安全/空域约束达标 ${overrideEligibleCount} 架 · 第⑤项综合毛利未达标，可启用【经营特批派单】`
-                        : '✗ 当前机队没有设备同时通过五项约束，请调整时段/空域或人工复核'}
+                        ? `⚠ 前四项硬约束达标 ${overrideEligibleCount} 架（已按 Dijkstra+边际成本 6:4 排优）· 第⑤项毛利不足可启用【经营特批】`
+                        : '✗ 当前机队没有设备同时通过前四项硬约束，请调整时段/空域或人工复核'}
                   </span>
-                  <span className="c-match-summary-meta">共校核 {cands.length} 架在网运力</span>
+                  <span className="c-match-summary-meta">共校核 {cands.length} 架 · 航距 {cands[0]?.leg_m ? `${(cands[0].leg_m / 1000).toFixed(2)}km` : '—'}</span>
                 </div>
 
                 <div className="c-match-table-wrap">
                   <table className="wb-table wb-table-compact c-match-table">
                     <thead>
                       <tr>
-                        <th style={{ width: 118 }}>机号 / 机型</th>
-                        <th style={{ width: 112 }}>五约束亮灯</th>
-                        <th style={{ width: 116 }}>距离 / 电量</th>
-                        <th style={{ width: 156 }}>动态成本 / 预计毛利</th>
-                        <th>综合评分与判定说明</th>
+                        <th style={{ width: 122 }}>机号 / 机型</th>
+                        <th style={{ width: 106 }}>五约束亮灯</th>
+                        <th style={{ width: 132 }}>Dijkstra 航距 / 电量</th>
+                        <th style={{ width: 158 }}>边际成本(0.6) / 路径(0.4)</th>
+                        <th>综合评分与算法亮点</th>
                         <th style={{ width: 132, textAlign: 'right' }}>调度操作</th>
                       </tr>
                     </thead>
                     <tbody>
                       {cands.map((c, rowIdx) => {
                         const isRejectedHard = Boolean(c.reject && !c.businessOverrideEligible);
+                        const mcTxt = Number.isFinite(c.marginal_cost) ? `¥${Number(c.marginal_cost).toFixed(2)}` : '—';
                         const costTxt = Number.isFinite(c.unit_cost) ? `¥${Number(c.unit_cost).toFixed(2)}` : '—';
                         const marginNum = Number(c.est_margin);
                         const hasMargin = Number.isFinite(marginNum);
+                        const isBest = rowIdx === 0 && !isRejectedHard;
+                        const incKm = Number.isFinite(c.incremental_dist_m) ? (Number(c.incremental_dist_m) / 1000).toFixed(2) : null;
+                        const fullKm = Number.isFinite(c.dijkstra_dist_m) ? (Number(c.dijkstra_dist_m) / 1000).toFixed(2) : null;
                         return (
                           <tr
                             key={c.drone}
                             aria-label={`${c.drone} 派单校核`}
                             style={{ '--row-delay': `${Math.min(rowIdx, 11) * 32}ms` } as React.CSSProperties}
-                            className={`c-match-tr-reveal ${isRejectedHard ? 'is-rejected' : c.businessOverrideEligible ? 'is-override' : 'is-eligible'}`}
+                            className={`c-match-tr-reveal ${isRejectedHard ? 'is-rejected' : c.businessOverrideEligible ? 'is-override' : 'is-eligible'}${isBest ? ' is-top-pick' : ''}`}
                           >
                             <td>
                               <div className="c-mt-drone">
                                 <b className="m-id">{c.drone}</b>
                                 <span>{(c.model || '').replace(/^DJI\s+/i, '')}</span>
                               </div>
-                              {c.is_aged && <span className="badge warn" style={{ fontSize: 10 }}>老年机降权</span>}
+                              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>
+                                {isBest && <span className="badge ok" style={{ fontSize: 10 }}>★ 最优目标</span>}
+                                {c.is_piggyback && <span className="badge info" style={{ fontSize: 10 }}>顺路叠加</span>}
+                                {c.dijkstra_detoured && <span className="badge warn" style={{ fontSize: 10 }}>Dijkstra绕飞</span>}
+                                {c.is_aged && <span className="badge warn" style={{ fontSize: 10 }}>老年机降权</span>}
+                              </div>
                             </td>
                             <td>
                               <div className="match-gates c-mt-lamps">
@@ -1380,26 +1387,42 @@ export function RoleCView() {
                               </div>
                             </td>
                             <td style={{ fontFamily: 'ui-monospace, Consolas, monospace' }}>
-                              <div>{Number.isFinite(c.dist_m) ? `${c.dist_m} m` : '—'}</div>
+                              <div style={{ color: '#8ef5ff' }}>
+                                {incKm ? `增量 ${incKm} km` : Number.isFinite(c.dist_m) ? `${(Number(c.dist_m) / 1000).toFixed(2)} km` : '—'}
+                              </div>
                               <div className="muted" style={{ fontSize: 11 }}>
-                                电量 {Number.isFinite(c.battery) ? `${c.battery}%` : '—'}
+                                {fullKm ? `全程 ${fullKm}km · ` : ''}电 {Number.isFinite(c.battery) ? `${c.battery}%` : '—'}
                               </div>
                             </td>
                             <td style={{ fontFamily: 'ui-monospace, Consolas, monospace' }}>
-                              <div style={{ color: '#fde047' }}>成本 {costTxt}</div>
-                              <div style={{ fontSize: 11.5, color: hasMargin && marginNum >= 0 ? '#34d399' : '#fb7185' }}>
+                              <div style={{ color: '#fde047' }}>
+                                边际 {mcTxt} <span style={{ color: '#7ef9ff', fontSize: 11 }}>({c.cost_score ?? '—'}分)</span>
+                              </div>
+                              <div style={{ fontSize: 11, color: '#9ee8c5' }}>
+                                路径分 {c.path_score ?? '—'} · 摊薄 {costTxt}
+                              </div>
+                              <div style={{ fontSize: 10.5, color: hasMargin && marginNum >= 0 ? '#34d399' : '#fb7185' }}>
                                 毛利 {hasMargin ? `${marginNum < 0 ? '−' : '+'}¥${Math.abs(marginNum).toFixed(2)}` : '—'}
                               </div>
                             </td>
                             <td>
                               {c.reject ? (
-                                <span className={c.businessOverrideEligible ? 'c-mt-reason warn' : 'c-mt-reason'}>
-                                  {c.reject}
-                                </span>
+                                <div className="c-mt-ok-info">
+                                  <span className={c.businessOverrideEligible ? 'c-mt-reason warn' : 'c-mt-reason'}>
+                                    {c.reject}
+                                  </span>
+                                  {c.businessOverrideEligible && c.total_score_100 != null && (
+                                    <span className="muted" style={{ fontSize: 10.5 }}>
+                                      6:4 综合分 {c.total_score_100}（{c.algo_highlight}）
+                                    </span>
+                                  )}
+                                </div>
                               ) : (
                                 <div className="c-mt-ok-info">
-                                  <span className="badge ok">评分 {c.score.toFixed(3)}</span>
-                                  <span>全部五项约束通过，推荐优先指派</span>
+                                  <span className="badge ok">
+                                    总分 {c.total_score_100 != null ? `${c.total_score_100}` : c.score.toFixed(3)}
+                                  </span>
+                                  <span style={{ fontSize: 11.5 }}>{c.algo_highlight || '边际成本(0.6)+Dijkstra顺路(0.4) 推荐派单'}</span>
                                 </div>
                               )}
                             </td>
@@ -1465,6 +1488,147 @@ export function RoleCView() {
                 </div>
               </div>
             )}
+          </div>
+        </div>,
+        document.body
+      )}
+      {splitPreview && typeof document !== 'undefined' && createPortal(
+        <div
+          className="wb-modal open c-match-modal-backdrop"
+          id="split-opt-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="split-opt-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !splitConfirming) setSplitPreview(null);
+          }}
+        >
+          <div className="wb-box c-split-modal-box">
+            <span className="c-match-laser-top" aria-hidden="true" />
+            <div className="wb-head" style={{ marginBottom: 10 }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span className="badge warn">⚡ 四约束组合寻优</span>
+                  <h3 id="split-opt-title" style={{ margin: 0, color: '#e9fbff', fontSize: 16 }}>
+                    超载批量单智能拆合 · {splitPreview.orderId}
+                  </h3>
+                  <span className="badge ok">
+                    {splitPreview.elapsedSec} 秒输出 {splitPreview.sorties} 个架次
+                  </span>
+                </div>
+                <div className="muted small" style={{ marginTop: 4 }}>
+                  {splitPreview.fromName} → {splitPreview.toName}（{(splitPreview.legDistM / 1000).toFixed(2)} km） ·
+                  原始批量 <b>{splitPreview.originalKg} kg</b>（超单机上限 {splitPreview.maxSinglePayloadKg} kg）→ 裂变为 <b>{splitPreview.sorties}</b> 个均衡子分单 · 装载均衡度 <b style={{ color: '#5fffe0' }}>{splitPreview.loadBalancePct}%</b>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="cmd tiny"
+                disabled={splitConfirming}
+                onClick={() => setSplitPreview(null)}
+              >
+                关闭 ✕
+              </button>
+            </div>
+
+            <div className="c-split-algo-banner">
+              <b>核心亮点：{splitPreview.algorithmNote}</b>
+              <span>
+                在网合格运力 {splitPreview.eligibleCount}/{splitPreview.totalFleetCount} 架 · 避免简单除法造成的单机满载/空跑失衡
+              </span>
+            </div>
+
+            <div className="c-split-4gates">
+              <div className="c-split-gate-pill ok">
+                <b>(1) 当前位置与成本</b>
+                <span>Dijkstra 校验离收货点距离与边际成本最优</span>
+              </div>
+              <div className="c-split-gate-pill ok">
+                <b>(2) 剩余电量</b>
+                <span>逐机校验往返航程与安全冗余电量</span>
+              </div>
+              <div className="c-split-gate-pill ok">
+                <b>(3) 档期空档</b>
+                <span>排除在飞/排班/故障/人工锁定占用机体</span>
+              </div>
+              <div className="c-split-gate-pill ok">
+                <b>(4) 装载均衡</b>
+                <span>按机型上限拉平负载率 · 均衡度 {splitPreview.loadBalancePct}%</span>
+              </div>
+            </div>
+
+            <div className="c-split-assign-list">
+              {splitPreview.assignments.map((item) => (
+                <div key={`${item.sortieIdx}-${item.droneId}`} className="c-split-assign-card">
+                  <div className="c-split-assign-top">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span className="badge info">架次 #{item.sortieIdx}</span>
+                      <b style={{ color: '#7ef9ff', fontSize: 13 }}>{item.droneId}</b>
+                      <span className="muted small">{item.model}</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <b style={{ color: '#5fffe0', fontFamily: 'ui-monospace, Consolas, monospace' }}>
+                        {item.assignedKg} kg / {item.maxPayloadKg} kg
+                      </b>
+                      <span className="badge ok">负载率 {item.loadPct}%</span>
+                    </div>
+                  </div>
+                  <div className="c-split-loadbar" aria-hidden="true">
+                    <i style={{ width: `${Math.min(100, item.loadPct)}%` }} />
+                  </div>
+                  <div className="c-split-cons-grid">
+                    {Object.values(item.constraints).map((con) => (
+                      <div key={con.label} className={`c-split-con-cell ${con.ok ? 'ok' : 'warn'}`}>
+                        <span>{con.ok ? '✓' : '⏳'} {con.label}</span>
+                        <small>{con.detail}</small>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="c-override-foot" style={{ marginTop: 12 }}>
+              <button
+                type="button"
+                className="cmd tiny"
+                disabled={splitConfirming}
+                onClick={() => setSplitPreview(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="ctrl small go c-mt-cta-glow"
+                disabled={splitConfirming}
+                onClick={async () => {
+                  setSplitConfirming(true);
+                  try {
+                    const r = await fetch('/api/orders/confirm-split', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ orderId: splitPreview.orderId }),
+                    });
+                    const j = (await r.json()) as { ok?: boolean; error?: string; sorties?: number; plan?: SplitOptimizationPlan };
+                    if (!r.ok || !j.ok) throw new Error(j.error || '拆单失败');
+                    setCDispatchNotice(
+                      `超载单 ${splitPreview.orderId} (${splitPreview.originalKg}kg) 已耗时 ${j.plan?.elapsedSec ?? splitPreview.elapsedSec}s 裂变为 ${j.sorties || splitPreview.sorties} 个均衡子分单（均衡度 ${j.plan?.loadBalancePct ?? splitPreview.loadBalancePct}%）`
+                    );
+                    setSplitPreview(null);
+                    await refreshOrdersAndSnap();
+                  } catch (err) {
+                    await showAlert(err instanceof Error ? err.message : '拆单确认失败', {
+                      title: '超载拆单失败',
+                      tone: 'bad',
+                    });
+                  } finally {
+                    setSplitConfirming(false);
+                  }
+                }}
+              >
+                {splitConfirming ? '正在裂变子分单…' : `✓ 确认裂变为 ${splitPreview.sorties} 个均衡子分单`}
+              </button>
+            </div>
           </div>
         </div>,
         document.body

@@ -21,6 +21,7 @@ const {
   confirmByB,
   switchToAuto,
   createSplitOrder,
+  previewSplitOrder,
   confirmSplitOrder,
   redispatch,
 } = require('./sim/dispatch_engine');
@@ -67,6 +68,7 @@ module.exports = {
   confirmByB,
   switchToAuto,
   createSplitOrder,
+  previewSplitOrder,
   confirmSplitOrder,
   injectFault,
   handleFaultCAction,

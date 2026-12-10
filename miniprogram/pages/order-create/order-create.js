@@ -124,14 +124,25 @@ Page({
   },
 
   recalc() {
-    const { serviceType, weightKg, acreage, priority } = this.data;
+    const { serviceType, weightKg, acreage, priority, ports, fromIdx, toIdx } = this.data;
+    const p1 = ports[fromIdx];
+    const p2 = ports[toIdx];
+    let km = 8.4;
+    if (p1 && p2) {
+      const R = 6371000;
+      const rad = Math.PI / 180;
+      const dLat = (Number(p2.lat) - Number(p1.lat)) * rad;
+      const dLon = (Number(p2.lon) - Number(p1.lon)) * rad;
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(Number(p1.lat) * rad) * Math.cos(Number(p2.lat) * rad) * Math.sin(dLon / 2) ** 2;
+      km = Number((((2 * R * Math.asin(Math.sqrt(a))) / 1000) * 4.2).toFixed(2));
+    }
     let amt = serviceType === 'lift'
-      ? 80 + Math.max(0, weightKg - 5) * 5
+      ? 80 + Math.max(0, weightKg - 5) * 5 + Math.max(0, km - 3) * 7
       : serviceType === 'spray'
       ? 30 + acreage * 14
       : 25 + acreage * 11;
     if (priority === 'urgent') amt += 25;
-    const desc = serviceType === 'lift' ? `起步¥80 + 载重${weightKg}kg` : `调度费 + ${acreage}亩作业`;
+    const desc = serviceType === 'lift' ? `起步¥80 + 载重${weightKg}kg + 航距${km.toFixed(1)}km` : `调度费 + ${acreage}亩作业`;
     this.setData({ estAmount: Math.round(amt), estDesc: desc });
   },
 

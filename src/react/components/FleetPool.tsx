@@ -47,6 +47,7 @@ const EMPTY_DRONES: DroneSnapshot[] = [];
 
 export function FleetPool({ onPick }: { onPick?: (id: string) => void }) {
   const rawList = useTwinSelector((s) => s.snapshot?.drones) ?? EMPTY_DRONES;
+  const isMeltdown = useTwinSelector((s) => Boolean(s.snapshot?.weatherMeltdown?.active));
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
   const handlePick = onPick ?? ((id: string) => twinStore.pickDrone(id));
 
@@ -54,7 +55,7 @@ export function FleetPool({ onPick }: { onPick?: (id: string) => void }) {
   const pendingReviewCnt = rawList.length - list.length;
 
   const buckets: Record<BucketKey, number> = { green: 0, blue: 0, gray: 0, yellow: 0, red: 0 };
-  for (const d of list) buckets[classifyPoolBucket(d)]++;
+  for (const d of list) buckets[isMeltdown ? 'red' : classifyPoolBucket(d)]++;
   const total = Math.max(1, list.length);
 
   return (
@@ -93,7 +94,7 @@ export function FleetPool({ onPick }: { onPick?: (id: string) => void }) {
           </div>
 
           {list.map((d) => {
-            const bucket = classifyPoolBucket(d);
+            const bucket: BucketKey = isMeltdown ? 'red' : classifyPoolBucket(d);
             const isLocked = d.manual || d.status === 'manual';
             const dotColor =
               bucket === 'green'
@@ -105,7 +106,7 @@ export function FleetPool({ onPick }: { onPick?: (id: string) => void }) {
                     : bucket === 'red'
                       ? '#ff4d5e'
                       : '#7a8699';
-            const rangeKm = d.rangeKm ?? ((d.battery / 100) * 9).toFixed(1);
+            const rangeKm = d.rangeKm ?? ((d.battery / 100) * 36).toFixed(1);
 
             return (
               <div
@@ -115,7 +116,8 @@ export function FleetPool({ onPick }: { onPick?: (id: string) => void }) {
                   (selectedDroneId === d.id ? ' picked' : '') +
                   (bucket === 'blue' ? ' is-active-flight' : '') +
                   (bucket === 'red' ? ' is-alert-unit' : '') +
-                  (d.isAged && !isLocked ? ' aged-row' : '') +
+                  (isMeltdown ? ' meltdown-locked' : '') +
+                  (d.isAged && !isLocked && !isMeltdown ? ' aged-row' : '') +
                   (isLocked ? ' locked-row' : '')
                 }
                 onClick={() => handlePick(d.id)}
@@ -134,7 +136,11 @@ export function FleetPool({ onPick }: { onPick?: (id: string) => void }) {
                   <b style={{ fontSize: 11.5, color: '#eaf6ff' }}>
                     {d.id} · {(d.model || 'T100S').replace('DJI ', '')}
                   </b>
-                  {isLocked ? (
+                  {isMeltdown ? (
+                    <span className="badge bad">
+                      {d.status === 'returning' ? '🔴 熔断返航·就近降落' : '🔒 气象熔断·红锁'}
+                    </span>
+                  ) : isLocked ? (
                     <span className="badge warn">🔒 B岗驾驶中·锁定</span>
                   ) : (
                     <span className={`badge ${bucket === 'red' ? 'bad' : bucket === 'blue' ? 'info' : d.isAged ? 'warn' : 'ok'}`}>

@@ -12,6 +12,7 @@ const { MARGIN_FAILED, GROUP_MARGIN_FAILED } = require('../../shared/dispatch_st
 const { defaultUnitCostForModel } = require('../../src/droneProfileFields.mjs');
 const {
   state,
+  DISTANCE_SCALE,
   CRUISE_MPS,
   BATTERY_PER_M,
   DISPATCH_MS,
@@ -34,13 +35,8 @@ async function readDispatchCostModel(read = query, lock = false) {
   return param ? calcCostModel(param) : null;
 }
 
-function flagConfirmationTimeout(order, now) {
-  if (order.status !== 'awaiting_b' || !order.confirmDeadlineAt || now <= order.confirmDeadlineAt || order.confirmTimeoutAlerted) return;
-  order.confirmTimeoutAlerted = true;
-  pushAlert(
-    'critical', 'CONFIRM_TIMEOUT', `订单 ${order.id} B岗接单确认超时 (>15s)`,
-    `指派机体 ${order.assignedDrone} 超出地面确认时限`, order.assignedDrone, order.id
-  );
+function flagConfirmationTimeout() {
+  // B 岗已取消超时告警 (>15s)，接单弹窗保持常驻直至完成七项出库核验
 }
 
 function flagDeliveryTimeout(order, now) {
@@ -77,7 +73,8 @@ function scoreCandidates(order, {
   if (!from || !to) return [];
 
   const deliveryPlan = planSafePath(from, to, { allowStartInside: false });
-  const legDist = deliveryPlan.ok ? deliveryPlan.distM : haversine(from.lat, from.lon, to.lat, to.lon);
+  const rawLegDist = deliveryPlan.ok ? deliveryPlan.distM : haversine(from.lat, from.lon, to.lat, to.lon);
+  const legDist = rawLegDist * DISTANCE_SCALE;
   const weightKg = Number(order.weight_kg || 20);
   const split = Boolean(order.extra?.splitGroupId);
   const estRevenue = split ? order.extra.sortieAmount ?? null : orderQuote(order, state.ports);
@@ -91,7 +88,7 @@ function scoreCandidates(order, {
       model: d.model || 'DJI T100S',
       maxPayloadKg: 50,
       reviewStatus: '',
-      radiusKm: 3.5,
+      radiusKm: 12.0,
       batteryCycles: 80,
       unitCost: defaultUnitCostForModel(d.model, 50),
     };
@@ -103,34 +100,38 @@ function scoreCandidates(order, {
     const estMargin = hasQuote && hasCost ? Number((estRevenue - unitCost).toFixed(2)) : null;
     const g5Ok = estMargin != null && estMargin >= 0 && minGroupRevenue >= unitCost;
     const approachPlan = (Math.abs(d.lat - from.lat) < 1e-6 && Math.abs(d.lon - from.lon) < 1e-6)
-      ? { ok: true, blocked: false, zone: null, distM: 0, detoured: false }
+      ? { ok: true, blocked: false, zone: null, distM: 0, detoured: false, path: [{ lat: d.lat, lon: d.lon }] }
       : planSafePath({ lat: d.lat, lon: d.lon }, from, { allowStartInside: false });
     const returnPlan = (Math.abs(to.lat - d.home.lat) < 1e-6 && Math.abs(to.lon - d.home.lon) < 1e-6)
-      ? { ok: true, blocked: false, zone: null, distM: 0, detoured: false }
+      ? { ok: true, blocked: false, zone: null, distM: 0, detoured: false, path: [{ lat: to.lat, lon: to.lon }] }
       : planSafePath(to, d.home, { allowStartInside: false });
-    const distFrom = approachPlan.ok ? approachPlan.distM : haversine(d.lat, d.lon, from.lat, from.lon);
-    const homeToFrom = haversine(d.home.lat, d.home.lon, from.lat, from.lon);
-    const distTo = haversine(d.home.lat, d.home.lon, to.lat, to.lon);
-    const returnDist = returnPlan.ok ? returnPlan.distM : distTo;
-    const maxEndpointDist = Math.max(homeToFrom, distTo);
-    const maxRadiusM = (prof.radiusKm || 3.5) * 1000;
-    const totalDistance = distFrom + legDist + returnDist;
-    const need = totalDistance * BATTERY_PER_M * 1.3;
-    const durationMs = Math.ceil((totalDistance / CRUISE_MPS + 60) * 1000) + (mode === 'confirm_b' ? B_CONFIRM_MS : 0);
+    const rawDistFrom = approachPlan.ok ? approachPlan.distM : haversine(d.lat, d.lon, from.lat, from.lon);
+    const rawHomeToFrom = haversine(d.home.lat, d.home.lon, from.lat, from.lon);
+    const rawDistTo = haversine(d.home.lat, d.home.lon, to.lat, to.lon);
+    const rawReturnDist = returnPlan.ok ? returnPlan.distM : rawDistTo;
+    const rawMaxEndpointDist = Math.max(rawHomeToFrom, rawDistTo);
+    const rawTotalDistance = rawDistFrom + rawLegDist + rawReturnDist;
+
+    const distFrom = rawDistFrom * DISTANCE_SCALE;
+    const maxEndpointDist = rawMaxEndpointDist * DISTANCE_SCALE;
+    const totalDistance = rawTotalDistance * DISTANCE_SCALE;
+    const maxRadiusM = (prof.radiusKm || 12.0) * 1000;
+    const need = rawTotalDistance * BATTERY_PER_M * 1.3;
+    const durationMs = Math.ceil((rawTotalDistance / CRUISE_MPS + 60) * 1000) + (mode === 'confirm_b' ? B_CONFIRM_MS : 0);
 
     const cycles = Number(prof.batteryCycles || 0);
     const isAged = cycles > 180; // 超过 300 次寿命 60% 标记为老年机
-    const isLongOrHeavy = legDist > 1100 || weightKg > prof.maxPayloadKg * 0.65;
+    const isLongOrHeavy = legDist > 4500 || weightKg > prof.maxPayloadKg * 0.65;
     const agedPenalty = isAged ? (isLongOrHeavy ? 0.30 : 0.04) : 0;
 
-    // 1. 作业半径
+    // 1. 作业半径（逻辑距离 8–10km 口径）
     const g1Ok = maxEndpointDist <= maxRadiusM;
     // 2. 机型载荷
     const g2Ok = weightKg <= prof.maxPayloadKg;
     // 3. 电池电量
     const minNeed = Math.max(25, need + 8);
     const g3Ok = d.battery >= minNeed;
-    // 4. 档期冲突 & 空域/B岗锁/准入/故障
+    // 4. 档期冲突 & 空域/B岗锁/准入/故障 & Dijkstra 绕禁飞区可行性
     const blockers = operatingBlockers(order, d, prof, durationMs, now);
     if (state.weatherMeltdown.active) blockers.push('气象熔断停飞');
     if (prof.reviewStatus !== 'approved' || state.reviewingDrones.has(d.id)) blockers.push('A岗未准入或正在审核');
@@ -150,7 +151,7 @@ function scoreCandidates(order, {
     const g4Ok = blockers.length === 0;
     const detoured = deliveryPlan.detoured || approachPlan.detoured || returnPlan.detoured;
     const scheduleReason = g4Ok
-      ? (detoured ? '预约、排班、空域和服务类型符合（已自动规划绕飞禁飞区）' : '预约、排班、空域和服务类型均符合')
+      ? (detoured ? '预约、排班、空域符合（Dijkstra 已自动规划绕飞禁飞区）' : '预约、排班、空域和服务类型均符合')
       : blockers.join('；');
 
     let reject = null;
@@ -162,14 +163,23 @@ function scoreCandidates(order, {
     else if (!hasQuote) reject = '缺少整单报价或架次分摊';
     else if (!g5Ok) reject = estMargin < 0 ? MARGIN_FAILED : GROUP_MARGIN_FAILED;
 
-    const rawScore =
-      0.50 * (1 - Math.min(1, distFrom / maxRadiusM)) +
-      0.30 * (d.battery / 100) +
-      0.20 * (1 - Math.min(1, need / 60));
-    const operationalScore = Math.max(0.01, rawScore - agedPenalty);
-    const score = reject ? 0 : operationalScore;
+    // 边际增量成本（不含全年折旧/保险/飞手固定摊销，仅计单次电池损耗 + 航程能耗与边际维保）
+    const dijkstraDistM = Math.round(distFrom + legDist);
+    const prefStr = String(prof.preferredRoutes || '');
+    const supportsAgri = /spray|spread/i.test(String(prof.serviceTypes || ''));
+    const nearPickup = rawDistFrom <= 80;
+    const matchesCorridor = prefStr.includes(order.from_port) || prefStr.includes(order.to_port) || nearPickup;
+    const isPiggyback = Boolean(supportsAgri && matchesCorridor);
+    // 顺路叠加（如兼顾植保巡田捎带快递）：仅计额外绕行增量路径代价；否则计全段 Dijkstra 航线代价
+    const incrementalDistM = isPiggyback
+      ? Math.max(180, Math.round(distFrom * 0.18 + (nearPickup ? legDist * 0.22 : legDist * 0.42)))
+      : dijkstraDistM;
+    const marginalCost = Number((
+      dynCost.perTripBattery + (incrementalDistM / 1000) * 0.92 + (weightKg * 0.08)
+    ).toFixed(2));
     const businessOverrideEligible = order.confirmStatus === 'confirmed' && g1Ok && g2Ok && g3Ok && g4Ok &&
       hasCost && hasQuote && !g5Ok;
+    const hardPass = g1Ok && g2Ok && g3Ok && g4Ok;
 
     cands.push({
       drone: d.id,
@@ -177,6 +187,7 @@ function scoreCandidates(order, {
       max_kg: prof.maxPayloadKg,
       radius_km: prof.radiusKm,
       unit_cost: unitCost,
+      marginal_cost: marginalCost,
       year_sorties: yearSorties,
       annual_total_cost: dynCost.annualTotalCost,
       per_trip_battery: dynCost.perTripBattery,
@@ -185,13 +196,21 @@ function scoreCandidates(order, {
       est_margin: estMargin,
       dist_m: Math.round(distFrom),
       leg_m: Math.round(legDist),
+      dijkstra_dist_m: dijkstraDistM,
+      incremental_dist_m: incrementalDistM,
+      dijkstra_detoured: detoured,
+      is_piggyback: isPiggyback,
       battery: Math.round(d.battery),
       battery_cycles: cycles,
       is_aged: isAged,
       aged_penalty: agedPenalty,
       need_pct: Math.round(need),
-      score: Number(score.toFixed(3)),
-      _opScore: operationalScore,
+      cost_score: 0,
+      path_score: 0,
+      total_score_100: 0,
+      score: 0,
+      _hardPass: hardPass,
+      _opScore: 0,
       reject,
       businessOverrideEligible,
       gates: {
@@ -200,20 +219,51 @@ function scoreCandidates(order, {
         battery: { ok: g3Ok, label: '电池电量', detail: `${Math.round(d.battery)}% (需${Math.round(minNeed)}%)` },
         schedule: { ok: g4Ok, label: '档期冲突', detail: scheduleReason },
         cost: { ok: g5Ok, label: '综合成本', detail: hasCost && hasQuote
-          ? `${split ? '架次分摊' : '订单报价'} ¥${estRevenue.toFixed(2)} · 动态单次成本 ¥${unitCost.toFixed(2)} (${modelParam.model} · 本年${yearSorties}+1架次) · 毛利 ¥${estMargin.toFixed(2)}${estMargin >= 0 && !g5Ok ? ' · 同组存在亏损架次' : ''}`
+          ? `边际成本 ¥${marginalCost.toFixed(2)} (权重0.6) · Dijkstra${detoured ? '绕飞' : '最短'} ${(incrementalDistM / 1000).toFixed(2)}km${isPiggyback ? '·顺路叠加' : ''} (权重0.4) · 核算毛利 ¥${estMargin.toFixed(2)}${estMargin >= 0 && !g5Ok ? ' · 同组存在亏损架次' : ''}`
           : hasCost ? '缺少整单报价或架次分摊' : '机型成本模型未就绪' },
       },
     });
   }
+
+  // 对通过前 4 项硬约束的合格机队，做 0.6 边际成本归一化 + 0.4 Dijkstra 路径顺路归一化打分
+  const pool = cands.filter((c) => c._hardPass);
+  const normBase = pool.length ? pool : cands;
+  const mcValues = normBase.map((c) => c.marginal_cost);
+  const pathValues = normBase.map((c) => c.incremental_dist_m);
+  const minMC = Math.min(...mcValues);
+  const maxMC = Math.max(...mcValues);
+  const minPath = Math.min(...pathValues);
+  const maxPath = Math.max(...pathValues);
+
+  for (const c of cands) {
+    const costNorm = maxMC > minMC
+      ? 0.35 + 0.65 * (1 - (c.marginal_cost - minMC) / (maxMC - minMC))
+      : 0.92;
+    const pathNorm = maxPath > minPath
+      ? 0.30 + 0.70 * (1 - (c.incremental_dist_m - minPath) / (maxPath - minPath))
+      : (c.is_piggyback ? 0.96 : 0.88);
+    const weighted = Math.max(0.01, Math.min(1, 0.60 * costNorm + 0.40 * pathNorm - c.aged_penalty * 0.15));
+    c.cost_score = Number((costNorm * 100).toFixed(1));
+    c.path_score = Number((pathNorm * 100).toFixed(1));
+    c.total_score_100 = Number((weighted * 100).toFixed(1));
+    c._opScore = weighted;
+    c.score = c.reject ? 0 : Number(weighted.toFixed(3));
+    c.algo_highlight = c.is_piggyback
+      ? `顺路叠加增量 ${(c.incremental_dist_m / 1000).toFixed(2)}km · 成本${c.cost_score}×0.6 + 路径${c.path_score}×0.4`
+      : `Dijkstra${c.dijkstra_detoured ? '绕禁飞区' : '最短路'} ${(c.dijkstra_dist_m / 1000).toFixed(2)}km · 成本${c.cost_score}×0.6 + 路径${c.path_score}×0.4`;
+  }
+
   cands.sort((a, b) => {
     const rank = (c) => (!c.reject ? 2 : c.businessOverrideEligible ? 1 : 0);
     const dr = rank(b) - rank(a);
     if (dr !== 0) return dr;
     if (!a.reject) return b.score - a.score;
-    if (a.businessOverrideEligible) return (b._opScore || 0) - (a._opScore || 0);
     return (b._opScore || 0) - (a._opScore || 0);
   });
-  for (const c of cands) delete c._opScore;
+  for (const c of cands) {
+    delete c._opScore;
+    delete c._hardPass;
+  }
   return cands;
 }
 
@@ -483,9 +533,10 @@ function preflightChecks(order, drone) {
     const backPlan = (Math.abs(to.lat - home.lat) < 1e-6 && Math.abs(to.lon - home.lon) < 1e-6)
       ? { ok: true, blocked: false, zone: null, distM: 0, detoured: false }
       : planSafePath(to, home, { allowStartInside: false });
-    routeDistM = pickupPlan.distM + deliveryPlan.distM;
-    needPct = (routeDistM + backPlan.distM) * BATTERY_PER_M * 1.3;
-    durationMs = Math.ceil(((routeDistM + backPlan.distM) / CRUISE_MPS + 60) * 1000);
+    const rawRouteDistM = pickupPlan.distM + deliveryPlan.distM;
+    routeDistM = rawRouteDistM * DISTANCE_SCALE;
+    needPct = (rawRouteDistM + backPlan.distM) * BATTERY_PER_M * 1.3;
+    durationMs = Math.ceil(((rawRouteDistM + backPlan.distM) / CRUISE_MPS + 60) * 1000);
     nfzRouteOk = pickupPlan.ok && deliveryPlan.ok && backPlan.ok;
     detoured = pickupPlan.detoured || deliveryPlan.detoured || backPlan.detoured;
     blockedZone = pickupPlan.zone || deliveryPlan.zone || backPlan.zone;
@@ -582,18 +633,266 @@ function getMaxApprovedPayloadKg() {
   );
 }
 
-async function autoSplitIfOverweight(order) {
-  if (order.extra?.splitGroupId || order._splitting) return;
+function allocateBalancedWeights(totalKg, capacities) {
+  const totalHundredths = Math.round(totalKg * 100);
+  const sumCap = capacities.reduce((s, c) => s + c, 0);
+  if (!capacities.length || sumCap <= 0) return [];
+  const raw = capacities.map((cap) => {
+    const share = (totalHundredths * cap) / sumCap;
+    return Math.min(Math.round(cap * 100), Math.floor(share));
+  });
+  let rem = totalHundredths - raw.reduce((s, x) => s + x, 0);
+  while (rem > 0) {
+    let progressed = false;
+    const order = capacities
+      .map((cap, idx) => ({ idx, ratio: raw[idx] / Math.max(1, cap * 100), capH: Math.round(cap * 100) }))
+      .sort((a, b) => a.ratio - b.ratio);
+    for (const item of order) {
+      if (rem <= 0) break;
+      if (raw[item.idx] < item.capH) {
+        raw[item.idx] += 1;
+        rem -= 1;
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+  return raw.map((h) => Number((h / 100).toFixed(2)));
+}
+
+function optimizeSplitPlan(order, { modelCosts = state.modelCosts } = {}) {
+  const t0 = performance.now();
+  const from = state.ports.get(order.from_port);
+  const to = state.ports.get(order.to_port);
+  const totalKg = Number(order.weight_kg || 0);
+  const maxCap = getMaxApprovedPayloadKg();
+  const now = Date.now();
+  const deliveryPlan = from && to
+    ? planSafePath(from, to, { allowStartInside: false })
+    : { ok: true, blocked: false, distM: 0, detoured: false };
+  const rawLegDist = from && to
+    ? (deliveryPlan.ok ? deliveryPlan.distM : haversine(from.lat, from.lon, to.lat, to.lon))
+    : 0;
+  const legDistM = Math.round(rawLegDist * DISTANCE_SCALE);
+
+  const fleetEvaluated = [];
+  for (const d of state.drones.values()) {
+    const prof = state.profiles.get(d.id) || {
+      model: d.model || 'DJI T100S',
+      maxPayloadKg: 50,
+      reviewStatus: 'approved',
+      radiusKm: 12.0,
+      batteryCycles: 80,
+    };
+    const capKg = Math.max(10, Number(prof.maxPayloadKg || 30));
+    const modelParam = resolveModelCostParam(prof.model || d.model, modelCosts);
+    const dynCost = calcDroneDynamicCost(modelParam, 0);
+    const approachPlan = from
+      ? ((Math.abs(d.lat - from.lat) < 1e-6 && Math.abs(d.lon - from.lon) < 1e-6)
+        ? { ok: true, blocked: false, distM: 0, detoured: false }
+        : planSafePath({ lat: d.lat, lon: d.lon }, from, { allowStartInside: false }))
+      : { ok: true, blocked: false, distM: 0, detoured: false };
+    const returnPlan = to && d.home
+      ? ((Math.abs(to.lat - d.home.lat) < 1e-6 && Math.abs(to.lon - d.home.lon) < 1e-6)
+        ? { ok: true, blocked: false, distM: 0, detoured: false }
+        : planSafePath(to, d.home, { allowStartInside: false }))
+      : { ok: true, blocked: false, distM: 0, detoured: false };
+
+    const rawDistFrom = from ? (approachPlan.ok ? approachPlan.distM : haversine(d.lat, d.lon, from.lat, from.lon)) : 0;
+    const rawHomeToFrom = from && d.home ? haversine(d.home.lat, d.home.lon, from.lat, from.lon) : 0;
+    const rawHomeToTo = to && d.home ? haversine(d.home.lat, d.home.lon, to.lat, to.lon) : 0;
+    const rawReturnDist = returnPlan.ok ? returnPlan.distM : rawHomeToTo;
+    const rawTotal = rawDistFrom + rawLegDist + rawReturnDist;
+    const distFromM = Math.round(rawDistFrom * DISTANCE_SCALE);
+    const maxEndM = Math.max(rawHomeToFrom, rawHomeToTo) * DISTANCE_SCALE;
+    const maxRadiusM = (prof.radiusKm || 12.0) * 1000;
+    const needPct = Math.round(rawTotal * BATTERY_PER_M * 1.3);
+    const minNeed = Math.max(25, needPct + 8);
+    const durationMs = Math.ceil((rawTotal / CRUISE_MPS + 60) * 1000);
+    const blockers = operatingBlockers(order, d, prof, durationMs, now);
+    if (state.weatherMeltdown.active) blockers.push('气象熔断停飞');
+    if (prof.reviewStatus !== 'approved' || state.reviewingDrones.has(d.id)) blockers.push('A岗未准入');
+    if (!deliveryPlan.ok || !approachPlan.ok || !returnPlan.ok) blockers.push('禁飞区阻断');
+    if (d.manual || d.phase === 'manual') blockers.push('B岗驾驶锁定');
+    else if (d.maintenanceFrozen || d.faultFrozen || d.phase === 'fault' || d._faulting) blockers.push('故障/检修冻结');
+    else if (d.phase === 'landed') blockers.push('外场迫降待回巢');
+    else if (d.phase !== 'idle' || d._assigning) blockers.push('档期占用/忙');
+
+    const posOk = maxEndM <= maxRadiusM && deliveryPlan.ok && approachPlan.ok && returnPlan.ok;
+    const batOk = d.battery >= minNeed;
+    const slotOk = blockers.length === 0;
+    const marginalCost = Number((dynCost.perTripBattery + ((distFromM + legDistM) / 1000) * 0.92).toFixed(2));
+    fleetEvaluated.push({
+      droneId: d.id,
+      model: prof.model || d.model,
+      maxPayloadKg: capKg,
+      distFromM,
+      legDistM,
+      marginalCost,
+      batteryPct: Math.round(d.battery),
+      needPct: minNeed,
+      posOk,
+      batOk,
+      slotOk,
+      slotDetail: slotOk ? '当前时段空闲·排班与空域通过' : blockers[0],
+      detoured: Boolean(deliveryPlan.detoured || approachPlan.detoured || returnPlan.detoured),
+      eligible: posOk && batOk && slotOk,
+      rankCost: marginalCost + distFromM * 0.004,
+    });
+  }
+
+  const eligible = fleetEvaluated.filter((x) => x.eligible).sort((a, b) => a.rankCost - b.rankCost);
+  const topPool = eligible.slice(0, 12);
+  let bestCombo = null;
+  let bestObjective = Infinity;
+  const maxK = Math.min(6, topPool.length);
+
+  function searchCombo(start, targetK, picked, sumCap) {
+    if (picked.length === targetK) {
+      if (sumCap + 1e-6 < totalKg) return;
+      const weights = allocateBalancedWeights(totalKg, picked.map((p) => p.maxPayloadKg));
+      const ratios = picked.map((p, i) => weights[i] / p.maxPayloadKg);
+      const meanR = ratios.reduce((s, r) => s + r, 0) / ratios.length;
+      const spread = Math.max(...ratios) - Math.min(...ratios);
+      const costSum = picked.reduce((s, p) => s + p.marginalCost, 0);
+      const approachKmSum = picked.reduce((s, p) => s + p.distFromM / 1000, 0);
+      const batBonus = picked.reduce((s, p) => s + (100 - p.batteryPct) * 0.05, 0);
+      const objective = costSum * 0.6 + approachKmSum * 4.5 + spread * 40 + Math.abs(meanR - 0.72) * 8 + batBonus;
+      if (objective < bestObjective) {
+        bestObjective = objective;
+        bestCombo = { picked: [...picked], weights };
+      }
+      return;
+    }
+    const needMore = targetK - picked.length;
+    if (topPool.length - start < needMore) return;
+    for (let i = start; i <= topPool.length - needMore; i++) {
+      picked.push(topPool[i]);
+      searchCombo(i + 1, targetK, picked, sumCap + topPool[i].maxPayloadKg);
+      picked.pop();
+    }
+  }
+
+  for (let k = 2; k <= maxK; k++) {
+    searchCombo(0, k, [], 0);
+    if (bestCombo) break; // 在满足四约束的前提下优先最小可行架次数，并在该架次内全局组合寻优
+  }
+
+  let assignments = [];
+  let weights = [];
+  let fullyCovered = Boolean(bestCombo);
+
+  if (bestCombo) {
+    weights = bestCombo.weights;
+    assignments = bestCombo.picked.map((p, idx) => {
+      const assignedKg = weights[idx];
+      const loadPct = Math.round((assignedKg / p.maxPayloadKg) * 100);
+      return {
+        sortieIdx: idx + 1,
+        droneId: p.droneId,
+        model: p.model,
+        maxPayloadKg: p.maxPayloadKg,
+        assignedKg,
+        loadPct,
+        distFromM: p.distFromM,
+        legDistM: p.legDistM,
+        marginalCost: p.marginalCost,
+        batteryPct: p.batteryPct,
+        needPct: p.needPct,
+        detoured: p.detoured,
+        constraints: {
+          position: { ok: true, label: '当前位置与成本', detail: `距取货点 ${(p.distFromM / 1000).toFixed(2)}km · 边际 ¥${p.marginalCost.toFixed(1)}` },
+          battery: { ok: true, label: '剩余电量', detail: `${p.batteryPct}% ≥ 需 ${p.needPct}%` },
+          schedule: { ok: true, label: '档期空档', detail: p.slotDetail },
+          balance: { ok: true, label: '装载均衡', detail: `${assignedKg} / ${p.maxPayloadKg}kg (${loadPct}%)` },
+        },
+      };
+    });
+  } else {
+    // 若在线空闲运力总载荷暂不足以一次性全覆盖，按最小必要架次均衡拆分并标记待补位运力
+    const eachMax = Math.min(45, maxCap);
+    const sorties = Math.max(2, Math.ceil(totalKg / eachMax));
+    const caps = Array.from({ length: sorties }, (_, idx) => eligible[idx]?.maxPayloadKg || eachMax);
+    weights = allocateBalancedWeights(totalKg, caps);
+    assignments = weights.map((assignedKg, idx) => {
+      const p = eligible[idx] || null;
+      const cap = p ? p.maxPayloadKg : eachMax;
+      const loadPct = Math.round((assignedKg / cap) * 100);
+      return {
+        sortieIdx: idx + 1,
+        droneId: p ? p.droneId : `待空档运力#${idx + 1}`,
+        model: p ? p.model : '动态排队补位',
+        maxPayloadKg: cap,
+        assignedKg,
+        loadPct,
+        distFromM: p ? p.distFromM : 0,
+        legDistM,
+        marginalCost: p ? p.marginalCost : 0,
+        batteryPct: p ? p.batteryPct : 0,
+        needPct: p ? p.needPct : 0,
+        detoured: Boolean(p?.detoured),
+        constraints: {
+          position: { ok: Boolean(p), label: '当前位置与成本', detail: p ? `距取货点 ${(p.distFromM / 1000).toFixed(2)}km · 边际 ¥${p.marginalCost.toFixed(1)}` : '等待就近可用运力回巢' },
+          battery: { ok: Boolean(p), label: '剩余电量', detail: p ? `${p.batteryPct}% ≥ 需 ${p.needPct}%` : '待充电完成补位' },
+          schedule: { ok: Boolean(p), label: '档期空档', detail: p ? p.slotDetail : '拆单入池排队等待空档' },
+          balance: { ok: true, label: '装载均衡', detail: `${assignedKg} / ${cap}kg (${loadPct}%)` },
+        },
+      };
+    });
+  }
+
+  const ratios = assignments.map((a) => a.loadPct);
+  const loadSpreadPct = ratios.length ? Math.max(...ratios) - Math.min(...ratios) : 0;
+  const loadBalancePct = Math.max(0, Math.min(100, 100 - loadSpreadPct));
+  const elapsedMs = Math.max(1, Number((performance.now() - t0).toFixed(2)));
+
+  return {
+    orderId: order.id,
+    fromPort: order.from_port,
+    toPort: order.to_port,
+    fromName: from?.name || order.from_port,
+    toName: to?.name || order.to_port,
+    originalKg: totalKg,
+    maxSinglePayloadKg: maxCap,
+    sorties: weights.length,
+    weights,
+    legDistM,
+    eligibleCount: eligible.length,
+    totalFleetCount: fleetEvaluated.length,
+    fullyCovered,
+    loadBalancePct,
+    elapsedMs,
+    elapsedSec: Number((elapsedMs / 1000).toFixed(3)),
+    algorithmNote: '非简单除法 · 基于位置成本、剩余电量、档期空档与装载均衡四组约束组合寻优',
+    assignments,
+  };
+}
+
+async function previewSplitOrder(orderId) {
+  const order = await getDispatchOrder(orderId);
+  assertPendingOrder(order);
   const maxCap = getMaxApprovedPayloadKg();
   const totalKg = Number(order.weight_kg || 0);
-  if (totalKg <= maxCap) return;
+  if (order.extra?.splitGroupId) {
+    throw dispatchConflict('该订单已完成拆单');
+  }
+  if (totalKg <= maxCap) {
+    throw dispatchConflict(`该订单载重 ${totalKg}kg 未超过运力池单机上限 ${maxCap}kg，无需拆单`);
+  }
+  const modelCosts = await loadModelCostMap(query);
+  state.modelCosts = modelCosts;
+  return { ok: true, plan: optimizeSplitPlan(order, { modelCosts }) };
+}
 
-  const eachMax = Math.min(45, maxCap);
-  const sorties = Math.max(2, Math.ceil(totalKg / eachMax));
-  const totalHundredths = Math.round(totalKg * 100);
-  const perSortie = Math.floor(totalHundredths / sorties);
-  const remainder = totalHundredths % sorties;
-  const weights = Array.from({ length: sorties }, (_, i) => (perSortie + Number(i < remainder)) / 100);
+async function autoSplitIfOverweight(order, { plan = null } = {}) {
+  if (order.extra?.splitGroupId || order._splitting) return null;
+  const maxCap = getMaxApprovedPayloadKg();
+  const totalKg = Number(order.weight_kg || 0);
+  if (totalKg <= maxCap) return null;
+
+  const opt = plan || optimizeSplitPlan(order);
+  const weights = opt.weights;
+  const sorties = weights.length;
   const groupId = 'SP' + randomUUID();
   assertPendingOrder(order);
   order._splitting = true;
@@ -607,11 +906,22 @@ async function autoSplitIfOverweight(order) {
       const amounts = allocateSortieRevenue(groupQuote, weights);
       if (!amounts) throw dispatchConflict('整单报价无法分摊');
       const splitExtra = {
-        ...baseExtra, splitGroupId: groupId, totalSorties: sorties, originalKg: totalKg,
+        ...baseExtra,
+        splitGroupId: groupId,
+        totalSorties: sorties,
+        originalKg: totalKg,
+        splitElapsedMs: opt.elapsedMs,
+        splitLoadBalancePct: opt.loadBalancePct,
         bookingReference: baseExtra.bookingReference ?? order.created_at,
-        groupQuote, groupMinSortieAmount: Math.min(...amounts),
+        groupQuote,
+        groupMinSortieAmount: Math.min(...amounts),
       };
-      const primaryExtra = { ...splitExtra, splitIdx: 1, sortieAmount: amounts[0] };
+      const primaryExtra = {
+        ...splitExtra,
+        splitIdx: 1,
+        sortieAmount: amounts[0],
+        recommendedDrone: opt.assignments[0]?.droneId || null,
+      };
       await tx('UPDATE delivery_order SET weight_kg=?, extra=? WHERE id=?', [weights[0], JSON.stringify(primaryExtra), order.id]);
       const children = [];
       for (let i = 1; i < sorties; i++) {
@@ -627,7 +937,12 @@ async function autoSplitIfOverweight(order) {
           confirmStatus: order.confirmStatus,
           hold: order.hold,
           dispatchMode: order.dispatchMode,
-          extra: { ...splitExtra, splitIdx: i + 1, sortieAmount: amounts[i] },
+          extra: {
+            ...splitExtra,
+            splitIdx: i + 1,
+            sortieAmount: amounts[i],
+            recommendedDrone: opt.assignments[i]?.droneId || null,
+          },
         };
         await tx(
           `INSERT INTO delivery_order
@@ -650,12 +965,13 @@ async function autoSplitIfOverweight(order) {
   pushAlert(
     'info',
     'SPLIT_DISPATCH',
-    `超重单 ${order.id} (${totalKg}kg) 自动拆单`,
-    `${order.from_port} → ${order.to_port} 已拆为 ${sorties} 架次 (${weights.join('/')}kg) 协同运送`,
+    `超重单 ${order.id} (${totalKg}kg) 四约束组合寻优拆单`,
+    `${order.from_port} → ${order.to_port} 耗时 ${opt.elapsedSec}s 裂变为 ${sorties} 个均衡子单 (${weights.join('/')}kg · 均衡度 ${opt.loadBalancePct}%)`,
     null,
     order.id
   );
   await invalidateReports();
+  return opt;
 }
 
 async function confirmSplitOrder(orderId) {
@@ -669,7 +985,10 @@ async function confirmSplitOrder(orderId) {
   if (totalKg <= maxCap) {
     throw dispatchConflict(`该订单载重 ${totalKg}kg 未超过运力池单机上限 ${maxCap}kg，无需拆单`);
   }
-  await autoSplitIfOverweight(order);
+  const modelCosts = await loadModelCostMap(query);
+  state.modelCosts = modelCosts;
+  const plan = optimizeSplitPlan(order, { modelCosts });
+  await autoSplitIfOverweight(order, { plan });
   state.automaticMatchFailures.delete(order);
   if (order.confirmStatus !== 'confirmed') {
     await updatePendingControl(order, { confirmStatus: 'confirmed', hold: false });
@@ -690,8 +1009,9 @@ async function confirmSplitOrder(orderId) {
     ok: true,
     orderId,
     splitGroupId: groupId || null,
-    sorties: order.extra?.totalSorties || 2,
+    sorties: plan.sorties,
     originalKg: totalKg,
+    plan,
   };
 }
 
@@ -992,6 +1312,8 @@ module.exports = {
   confirmByB,
   switchToAuto,
   getMaxApprovedPayloadKg,
+  optimizeSplitPlan,
+  previewSplitOrder,
   autoSplitIfOverweight,
   confirmSplitOrder,
   tryDispatch,

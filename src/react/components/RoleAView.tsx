@@ -11,7 +11,6 @@ import {
   HoloScanRadar,
   HoloVerticalBars,
   HoloWaveChart,
-  PengchengbaHoloMapCanvas,
 } from './HoloVisuals';
 import { FarmerAuditSection } from './FarmerAuditSection';
 import type {
@@ -24,7 +23,7 @@ import type {
   MonitorPayload,
 } from '../../types/twin';
 
-type RoleATab = 'monitor' | 'ledger' | 'health' | 'profit' | 'spatiotemporal';
+type RoleATab = 'monitor' | 'ledger' | 'health' | 'profit';
 const AMORT_YEAR_PRESETS = [3, 4, 5, 6];
 
 interface FarmerProfitPayload {
@@ -59,7 +58,6 @@ export function RoleAView() {
   const role = useTwinSelector((s) => s.role);
   const selectedVillage = useTwinSelector((s) => s.selectedVillage);
   const snapshot = useTwinSelector((s) => (s.role === 'A' ? s.snapshot : null));
-  const ports = useTwinSelector((s) => s.ports);
   const deliveredCount = snapshot?.orderStats?.delivered;
 
   const [tab, setTab] = useState<RoleATab>('monitor');
@@ -80,8 +78,6 @@ export function RoleAView() {
   const [profitBottomMode, setProfitBottomMode] = useState<'task4d' | 'baseline'>('task4d');
   const [farmerProfitPeriod, setFarmerProfitPeriod] = useState<'7d' | '30d' | 'all'>('7d');
   const [farmerProfit, setFarmerProfit] = useState<FarmerProfitPayload | null>(null);
-  const [peakPushing, setPeakPushing] = useState(false);
-  const [peakPushMsg, setPeakPushMsg] = useState('');
 
   const [monitor, setMonitor] = useState<MonitorPayload | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
@@ -210,30 +206,6 @@ export function RoleAView() {
     void refreshSensitivity(next);
   }
 
-  async function handlePushPeakAlert(peakLabel: string, currentVal: number, thresholdVal: number) {
-    if (peakPushing) return;
-    setPeakPushing(true);
-    setPeakPushMsg('');
-    try {
-      const res = await fetch('/api/a/push-peak-alert', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: `直播洪峰阈值预警 · ${peakLabel} 达 ${currentVal} 单`,
-          detail: `当前时段流量 ${currentVal} 单已突破安全阈值 ${thresholdVal} 单，请 C 岗提前调度跨村支援运力，B 岗做好换电备勤`,
-          threshold: thresholdVal,
-        }),
-      });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) throw new Error(data.error || '洪峰告警推送失败');
-      setPeakPushMsg(`已向 C 岗调度台 & B 岗监控端推送洪峰预警 (${peakLabel})`);
-    } catch (err) {
-      setPeakPushMsg(err instanceof Error ? err.message : '推送失败');
-    } finally {
-      setPeakPushing(false);
-    }
-  }
-
   useEffect(() => {
     if (role !== 'A') return;
     void Promise.all([loadExtras(), loadMonitor(), loadFarmers(), loadFarmerProfit(farmerProfitPeriod)]);
@@ -241,12 +213,12 @@ export function RoleAView() {
   }, [role]);
 
   useEffect(() => {
-    if (role !== 'A' || (tab !== 'monitor' && tab !== 'profit' && tab !== 'spatiotemporal')) return;
+    if (role !== 'A' || (tab !== 'monitor' && tab !== 'profit')) return;
     return analyticsRefresh.watch();
   }, [role, tab, analyticsRefresh]);
 
   useEffect(() => {
-    if (role === 'A' && (tab === 'monitor' || tab === 'profit' || tab === 'spatiotemporal')) {
+    if (role === 'A' && (tab === 'monitor' || tab === 'profit')) {
       analyticsRefresh.refreshVisible();
     }
   }, [role, tab, deliveredCount, analyticsRefresh]);
@@ -506,78 +478,6 @@ export function RoleAView() {
         { id: 'v5', name: '砂石码头', orders: 3, kg: 110, settledRevenue: 710 },
       ];
 
-  const topPeakPoint =
-    livePeakCompare.reduce<(typeof livePeakCompare)[number] | null>(
-      (best, pt) => (!best || pt.current > best.current ? pt : best),
-      null
-    ) || { label: '19:00', current: 24, history: 14, threshold: 20, isPeakAlert: true };
-
-  // Build safe GPS hubs / flights / zones for Tab 05 3D Pengchengba map
-  const mapHubs = (ports || [])
-    .filter((h) => Number.isFinite(Number(h.lat)) && Number.isFinite(Number(h.lon)))
-    .map((h) => ({
-      id: h.id,
-      name: h.name,
-      lat: Number(h.lat),
-      lon: Number(h.lon),
-      role: h.role,
-    }));
-  const mapFlights = (snapshot?.drones || [])
-    .filter((d) => Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lon)))
-    .map((d) => ({
-      id: d.id,
-      fromId: d.fromId || undefined,
-      toId: d.toId || undefined,
-      lat: Number(d.lat),
-      lon: Number(d.lon),
-      status: d.status,
-    }));
-  const mapZones = (snapshot?.noflyZones || []).map((z) => ({
-    id: z.id,
-    name: z.name,
-    shape: z.shape,
-    lat: z.lat != null && Number.isFinite(Number(z.lat)) ? Number(z.lat) : undefined,
-    lon: z.lon != null && Number.isFinite(Number(z.lon)) ? Number(z.lon) : undefined,
-    radiusM: z.radiusM != null && Number.isFinite(Number(z.radiusM)) ? Number(z.radiusM) : undefined,
-    polygon: z.polygon,
-    active: Boolean(z.active),
-  }));
-
-  const heatMax = Math.max(
-    1,
-    ...(spatioTemporal?.matrix || []).flatMap((r) => r.cells.map((c) => Number(c.orders) || 0))
-  );
-
-  function heatCellStyle(orders: number): React.CSSProperties {
-    const ratio = Math.min(1, orders / heatMax);
-    if (ratio >= 0.78) {
-      return {
-        background: 'linear-gradient(135deg, rgba(244, 63, 94, 0.56), rgba(245, 158, 11, 0.44))',
-        borderColor: 'rgba(251, 113, 133, 0.68)',
-        color: '#ffffff',
-      };
-    }
-    if (ratio >= 0.48) {
-      return {
-        background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.46), rgba(37, 99, 235, 0.42))',
-        borderColor: 'rgba(192, 132, 252, 0.56)',
-        color: '#f5f3ff',
-      };
-    }
-    if (ratio >= 0.22) {
-      return {
-        background: 'linear-gradient(135deg, rgba(0, 229, 255, 0.28), rgba(14, 165, 233, 0.24))',
-        borderColor: 'rgba(56, 189, 248, 0.45)',
-        color: '#e0f7ff',
-      };
-    }
-    return {
-      background: 'rgba(6, 26, 58, 0.65)',
-      borderColor: 'rgba(0, 229, 255, 0.16)',
-      color: '#8cc4ea',
-    };
-  }
-
   return createPortal(
     <>
       <HoloAmbientBackdrop />
@@ -594,7 +494,6 @@ export function RoleAView() {
                 ['ledger', '02', `建档绑定审核${pendingCnt ? ` (${pendingCnt})` : ''}`],
                 ['health', '03', '预警能耗与维保'],
                 ['profit', '04', '盈亏定价与收益'],
-                ['spatiotemporal', '05', '洪峰时空热力'],
               ] as Array<[RoleATab, string, string]>
             ).map(([k, num, lbl]) => (
               <button
@@ -715,8 +614,8 @@ export function RoleAView() {
                       {pickedV ? ` · 下钻「${pickedV.name}」${pickedV.orders}单 / ¥${fmt(pickedV.settledRevenue, 0)}` : ''}
                     </span>
                   </div>
-                  <button type="button" className="dv-glow-btn ghost" onClick={() => setTab('spatiotemporal')}>
-                    查看洪峰时空热力 →
+                  <button type="button" className="dv-glow-btn ghost" onClick={() => setTab('profit')}>
+                    查看盈亏定价与收益 →
                   </button>
                 </div>
               </div>
@@ -1751,149 +1650,6 @@ export function RoleAView() {
                           </div>
                         </div>
                       ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ==================== TAB 05: 直播洪峰叠加对比与 3D 时空热力 ==================== */}
-        {tab === 'spatiotemporal' && (
-          <div className="dv-judge-shell">
-            <div className="dv-flip-grid dv-judge-flips">
-              <DigitalFlipCounter
-                label="洪峰峰值流量"
-                value={topPeakPoint.current}
-                unit="单/时"
-                minDigits={2}
-                tone={topPeakPoint.isPeakAlert ? 'amber' : 'cyan'}
-                sub={`峰值时段 ${topPeakPoint.label} · 阈值 ${topPeakPoint.threshold} 单`}
-              />
-              <DigitalFlipCounter
-                label="较历史同期增幅"
-                value={Math.max(
-                  0,
-                  Math.round(((topPeakPoint.current - Math.max(1, topPeakPoint.history)) / Math.max(1, topPeakPoint.history)) * 100)
-                )}
-                prefix="+"
-                unit="%"
-                minDigits={2}
-                tone="violet"
-                sub={`历史同期均值 ${topPeakPoint.history} 单/时`}
-              />
-              <DigitalFlipCounter
-                label="活跃在飞运力"
-                value={mapFlights.filter((f) => f.status !== 'idle' && f.status !== 'charging').length}
-                unit={`/${ledger.length || 12}架`}
-                minDigits={2}
-                tone="cyan"
-                sub="彭城坝 P01–P10 全域实景拓扑"
-              />
-              <DigitalFlipCounter
-                label="高频热点村域"
-                value={vStats.length || 5}
-                unit="个"
-                minDigits={2}
-                tone="green"
-                sub="时段 × 村域动态运力布防"
-              />
-            </div>
-
-            <div className="dv-judge-split">
-              {/* LEFT: Large 60fps 3D Pengchengba Crystal Network Map */}
-              <div className="dv-box dv-stage-box" style={{ minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                <PengchengbaHoloMapCanvas
-                  hubs={mapHubs}
-                  flights={mapFlights}
-                  zones={mapZones}
-                  activeDronesCount={mapFlights.filter((f) => f.status !== 'idle').length}
-                  ordersToday={ms.orders}
-                  title="彭城坝 3D 订单时空热力与航网分布"
-                  subtitle="直播洪峰实景监控"
-                  rightPills={[
-                    { text: `洪峰 ${topPeakPoint.current}单`, tone: topPeakPoint.isPeakAlert ? 'warn' : 'cyan' },
-                    { text: `清洗率 ${pipeline.cleanRatePct}%`, tone: 'ok' },
-                  ]}
-                  footLeft="真实 9 点边界 3.655 km² · 嘉陵江东北走廊"
-                  footRight="点击右侧按钮可一键向 C/B 岗推送洪峰告警"
-                />
-              </div>
-
-              {/* RIGHT: Live Peak vs History Wave + Spatiotemporal Heatmap Matrix */}
-              <div className="dv-judge-col">
-                <div className="dv-box" style={{ flex: '1.05 1 0', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                  <div className="dv-box-head">
-                    <h3 className="dv-box-title">直播洪峰流量叠加历史同期对比</h3>
-                    <button
-                      type="button"
-                      className="dv-pill-btn danger"
-                      disabled={peakPushing}
-                      onClick={() =>
-                        void handlePushPeakAlert(topPeakPoint.label, topPeakPoint.current, topPeakPoint.threshold)
-                      }
-                    >
-                      {peakPushing ? '推送中…' : '⚡ 一键推送洪峰告警至 C/B 岗'}
-                    </button>
-                  </div>
-                  <div style={{ flex: '1 1 0', minHeight: 155, display: 'flex' }}>
-                    <HoloWaveChart
-                      labels={livePeakCompare.map((p) => p.label)}
-                      series={[
-                        {
-                          name: '当前直播洪峰(单)',
-                          color: '#f43f5e',
-                          colorEnd: '#f59e0b',
-                          values: livePeakCompare.map((p) => p.current),
-                        },
-                        {
-                          name: '历史同期基线(单)',
-                          color: '#00e5ff',
-                          colorEnd: '#2563eb',
-                          values: livePeakCompare.map((p) => p.history),
-                        },
-                      ]}
-                      unit="单"
-                      height={165}
-                    />
-                  </div>
-                  {peakPushMsg && (
-                    <div style={{ fontSize: 12, color: '#34d399', marginTop: 4 }}>✓ {peakPushMsg}</div>
-                  )}
-                </div>
-
-                <div className="dv-box" style={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                  <div className="dv-box-head">
-                    <h3 className="dv-box-title">时空订单分布全息热力矩阵（时段 × 村域）</h3>
-                    <span className="dv-box-meta">颜色越亮代表单量密度越高</span>
-                  </div>
-                  <div className="dv-heatmap-wrap">
-                    <table className="dv-heatmap-table">
-                      <thead>
-                        <tr>
-                          <th style={{ width: 92, textAlign: 'left' }}>时段</th>
-                          {(spatioTemporal?.villages || ['彭城镇', '五谷台', '大棚', '界牌村', '码头']).map((v) => (
-                            <th key={v}>{v}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(spatioTemporal?.matrix || []).map((row) => (
-                          <tr key={row.period}>
-                            <td className="dv-hm-period">{row.period}</td>
-                            {row.cells.map((cell) => (
-                              <td key={cell.village} className="dv-hm-cell" style={heatCellStyle(cell.orders)}>
-                                {cell.orders}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    <div className="dv-hm-rec">
-                      <b style={{ color: '#5fffe0' }}>运力布防建议：</b>
-                      {spatioTemporal?.recommendation || '建议直播晚高峰前向彭城镇与五谷台前置部署 2 架重载无人机'}
                     </div>
                   </div>
                 </div>

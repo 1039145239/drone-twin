@@ -1501,6 +1501,8 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
   state.weatherMeltdown.reason = active ? reason : '';
   if (!active) {
     state.weatherMeltdown.landBatches = [];
+    state.weatherMeltdown.landRoutes = [];
+    state.weatherMeltdown.etaCommitText = '';
     for (const o of state.orders) {
       if (o.status === 'weather_postponed') {
         o.status = 'pending';
@@ -1512,7 +1514,7 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
         ).catch(reportStateWriteFailure);
       }
     }
-    pushAlert('info', 'WEATHER_CLEAR', '气象预警解除 · 恢复低空通航', '运力池已重新开放撮合派单');
+    pushAlert('info', 'WEATHER_CLEAR', '气象预警解除 · 恢复低空通航', '运力池已解除红色锁定，重新开放撮合派单');
     return { ok: true, active: false };
   }
 
@@ -1536,9 +1538,11 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
     clearManualNfzState(d);
     resetManualVelocity(d);
     if (d.alt > 2) {
-      d.parkPort = d.home;
-      d.toId = d.home.id;
-      setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22, { allowStartInside: true, preserveAlt: true });
+      // 气象熔断：在飞无人机立即返回就近安全降落点（覆盖 P01–P10 含王家山备降点）
+      const nearest = findNearestAnyPort(d.lat, d.lon).port || d.home;
+      d.parkPort = nearest;
+      d.toId = nearest.id;
+      setupLeg(d, { lon: d.lon, lat: d.lat }, nearest, 22, { allowStartInside: true, preserveAlt: true });
       d.phase = 'returning';
       d.stage = 'returning';
     } else {
@@ -1562,17 +1566,47 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
 
   const liftAffected = [];
   const agriAffected = [];
+  const landRoutes = [];
+  const pushedAt = new Date().toISOString();
   for (const o of state.orders) {
     if (['pending', 'assigned', 'in_flight', 'awaiting_b'].includes(o.status)) {
       const svc = o.extra?.serviceType || 'lift';
       o.assignedDrone = null;
       if (svc === 'lift') {
+        const fp = state.ports.get(o.from_port);
+        const tp = state.ports.get(o.to_port);
+        const rawM = fp && tp ? haversine(fp.lat, fp.lon, tp.lat, tp.lon) : 1200;
+        const etaMinutes = Math.max(15, Math.min(45, Math.round(14 + (rawM / 1000) * 9)));
+        const etaCommitText = `预计 ${etaMinutes} 分钟内由地面接驳车沿村道送达（机器停飞，订单持续有效）`;
         o.status = 'land_transfer';
-        o.landBatch = '班线01 · 立即转运';
+        o.landBatch = '村镇接驳班线 01 · 立即转陆运';
+        o.extra = {
+          ...(o.extra || {}),
+          landTransfer: {
+            active: true,
+            batchNo: '村镇接驳班线 01',
+            departText: '立即发车 · 沿彭城坝公路接驳',
+            etaMinutes,
+            etaCommitText,
+            pushedAt,
+            reason: '气象大风熔断 · 无人机停飞，货流自动转陆运兜底',
+          },
+        };
         liftAffected.push(o.id);
+        landRoutes.push({
+          orderId: o.id,
+          fromPort: o.from_port,
+          toPort: o.to_port,
+          fromName: fp?.name || o.from_port,
+          toName: tp?.name || o.to_port,
+          etaMinutes,
+          etaCommitText,
+          batchNo: '村镇接驳班线 01',
+        });
+        // 机器停了，订单还在：不置 cancelled，保留有效订单并写入转陆运元数据供小程序同步
         writes.push(query(
-          "UPDATE delivery_order SET status='cancelled' WHERE id=? AND status IN ('pending','assigned','in_flight')",
-          [o.id]
+          "UPDATE delivery_order SET status='pending', dispatch_hold=1, extra=? WHERE id=? AND status IN ('pending','assigned','in_flight')",
+          [JSON.stringify(o.extra), o.id]
         ).catch(reportStateWriteFailure));
       } else {
         o.status = 'weather_postponed';
@@ -1586,21 +1620,34 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
       o.hold = true;
     }
   }
+  const etaCommitSummary = landRoutes.length
+    ? `时效承诺已同步推送客户小程序：${landRoutes.length} 单货流转陆运，预计 ${Math.max(...landRoutes.map((r) => r.etaMinutes))} 分钟内送达`
+    : '时效承诺已同步推送客户小程序：低空停飞期间新单自动启用村道陆运兜底';
   state.weatherMeltdown.totalAffected = liftAffected.length + agriAffected.length;
+  state.weatherMeltdown.etaCommitText = etaCommitSummary;
+  state.weatherMeltdown.landRoutes = landRoutes;
   state.weatherMeltdown.landBatches = liftAffected.length
-    ? [{ batchNo: '村镇接驳班线 01', departText: '立即转运', total: liftAffected.length, done: 0, remainSec: liftAffected.length * 6, orders: liftAffected }]
+    ? [{
+      batchNo: '村镇接驳班线 01',
+      departText: '立即沿村道发车',
+      etaCommitText: etaCommitSummary,
+      total: liftAffected.length,
+      done: 0,
+      remainSec: liftAffected.length * 6,
+      orders: liftAffected,
+    }]
     : [];
   await Promise.all(writes);
 
   pushAlert(
     'critical',
     'WEATHER_MELTDOWN',
-    '气象熔断 · 全部低空任务停飞',
-    `已安全召回 ${recalled} 架机；${liftAffected.length} 单吊运转为陆运接驳，${agriAffected.length} 单农飞自动顺延`,
+    '气象熔断 · 运力红锁 · 货流转陆运',
+    `已安全召回 ${recalled} 架机返回就近降落点；${liftAffected.length} 单吊运保留并转橙色公路陆运（时效承诺已推送小程序），${agriAffected.length} 单农飞自动顺延`,
     null,
     null
   );
-  return { ok: true, active: true, recalled, liftAffected: liftAffected.length, agriAffected: agriAffected.length };
+  return { ok: true, active: true, recalled, liftAffected: liftAffected.length, agriAffected: agriAffected.length, landRoutes };
 }
 
 function setFleetPolicy(patch = {}) {

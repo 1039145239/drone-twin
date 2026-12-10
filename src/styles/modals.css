@@ -111,12 +111,13 @@
   /* 全局 B 岗实时接单弹窗 */
   .b-global-popup {
     position: fixed;
-    top: 64px;
+    top: 126px;
     left: 50%;
     transform: translateX(-50%) translateY(-14px) scale(0.97);
     z-index: 42;
-    width: min(460px, 92vw);
-    max-height: calc(100vh - 80px);
+    width: min(636px, calc(100vw - 560px));
+    min-width: 480px;
+    max-height: calc(100vh - 150px);
     overflow-y: auto;
     display: flex;
     flex-direction: column;

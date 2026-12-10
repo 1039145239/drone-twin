@@ -765,7 +765,7 @@ export function createFleet(scene, max = 64) {
       }
 
       haloGeo.attributes.position.setXYZ(i, pos.x, pos.y + 0.35 * s, pos.z);
-      const col = COLOR[b.status] || COLOR.idle;
+      const col = (B?.weatherMeltdown?.active ? COLOR.fault : COLOR[b.status]) || COLOR.idle;
       haloGeo.attributes.color.setXYZ(i, col.r, col.g, col.b);
 
       if (st.legProf) {

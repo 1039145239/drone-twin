@@ -118,6 +118,8 @@ const getRoutes = {
       const suggestedBatches = needsSplitConfirm ? Math.max(2, Math.ceil(Number(r.weight_kg || 0) / Math.min(45, maxPayloadCap))) : 1;
       let chainStage = '待确认';
       if (effStatus === 'delivered') chainStage = '已回单';
+      else if (effStatus === 'land_transfer') chainStage = '陆运接驳中（订单有效）';
+      else if (effStatus === 'weather_postponed') chainStage = '气象顺延（待复飞）';
       else if (effStatus === 'fault_pending') chainStage = '异常待处置';
       else if (effStatus === 'in_flight') chainStage = '作业中';
       else if (effStatus === 'awaiting_b') chainStage = '已派单（待B确认）';
@@ -149,6 +151,7 @@ const getRoutes = {
   },
 
   '/api/orders/score': async ({ orderId, mode }) => sim.scoreForOrder(orderId, mode),
+  '/api/orders/split-preview': async ({ orderId }) => sim.previewSplitOrder(orderId),
 
   // 待回单（已送达但未结算）
   '/api/settle/pending': async () => {

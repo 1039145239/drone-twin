@@ -9,6 +9,7 @@ const GET_ADMIN_PERMS = {
   '/api/drones': [],
   '/api/orders': [],
   '/api/orders/score': ['C'],
+  '/api/orders/split-preview': ['C'],
   '/api/capacity': ['A', 'B', 'C', 'D'],
   '/api/events': [],
   '/api/settle/pending': ['D'],

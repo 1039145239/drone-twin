@@ -1,5 +1,6 @@
 const { query } = require('../db');
 const sim = require('../sim');
+const { DISTANCE_SCALE } = require('../../shared/pricing.mjs');
 const { orderGroupKeySql, summarizeFulfillment, parseOrderExtra } = require('../order_fulfillment');
 const { AppError } = require('../lib/errors');
 const { withAuthAttemptLimit } = require('../middleware/rate_limit');
@@ -65,37 +66,62 @@ const getRoutes = {
       "SELECT id, name, village_id, poi_type, lon, lat, role, status FROM vertiport WHERE role<>'standby' ORDER BY id"
     );
     const drones = [...sim.state.drones.values()];
-    const available = drones.filter((d) => d.phase === 'idle' || d.phase === 'charging').length;
+    const meltActive = Boolean(sim.state.weatherMeltdown?.active);
+    const available = meltActive ? 0 : drones.filter((d) => d.phase === 'idle' || d.phase === 'charging').length;
     const flying = drones.filter((d) => d.phase === 'enroute' || d.phase === 'returning' || d.phase === 'takeoff').length;
     return {
       location: '彭城坝低空农服示范区',
       availableDrones: available,
       totalDrones: drones.length,
       flyingDrones: flying,
-      etaMin: available > 0 ? 8 : 18,
+      etaMin: meltActive ? 25 : (available > 0 ? 8 : 18),
       vertiports: ports,
+      weatherMeltdown: {
+        active: meltActive,
+        reason: sim.state.weatherMeltdown?.reason || '',
+        etaCommitText: sim.state.weatherMeltdown?.etaCommitText || '',
+        totalAffected: Number(sim.state.weatherMeltdown?.totalAffected || 0),
+      },
       pricing: {
         lift: { label: '无人机吊运', base: 80, baseKg: 5, perKg: 5, baseKm: 3, perKm: 7, unit: 'kg', maxLoad: 95 },
         spray: { label: '无人机打药', base: 30, perAcre: 14, unit: '亩', minAcre: 3 },
         spread: { label: '无人机撒肥', base: 25, perAcre: 11, perKg: 0.6, unit: '亩', minAcre: 3 },
       },
-      weather: {
-        suitable: true,
-        badge: '适飞 · 优',
-        tempC: 19,
-        wind: '东南风 2 级 (2.4 m/s)',
-        humidity: '58%',
-        rainProb: '5%',
-        summary: '未来 6 小时无降水、风速平缓，非常适合植保打药与山地吊运',
-        hourly: [
-          { time: '现在', icon: 'sun', temp: 19, rain: '5%', wind: '2.4m/s', ok: true },
-          { time: '+2h', icon: 'cloud-sun', temp: 20, rain: '10%', wind: '2.8m/s', ok: true },
-          { time: '+4h', icon: 'cloud-sun', temp: 18, rain: '15%', wind: '3.1m/s', ok: true },
-          { time: '+6h', icon: 'cloud', temp: 16, rain: '25%', wind: '3.5m/s', ok: true },
-          { time: '+12h', icon: 'rain', temp: 14, rain: '65%', wind: '4.6m/s', ok: false },
-          { time: '+24h', icon: 'sun', temp: 21, rain: '8%', wind: '2.1m/s', ok: true },
-        ],
-      },
+      weather: meltActive
+        ? {
+            suitable: false,
+            badge: '大风熔断 · 陆运兜底',
+            tempC: 16,
+            wind: '强阵风 8 级 (17.5 m/s)',
+            humidity: '84%',
+            rainProb: '75%',
+            summary: sim.state.weatherMeltdown?.etaCommitText || '触发大风气象熔断，无人机已就近安全降落；已下单货流自动转公路陆运兜底，时效承诺正常保障。',
+            hourly: [
+              { time: '现在', icon: 'rain', temp: 16, rain: '75%', wind: '17.5m/s', ok: false },
+              { time: '+2h', icon: 'rain', temp: 15, rain: '60%', wind: '14.2m/s', ok: false },
+              { time: '+4h', icon: 'cloud', temp: 17, rain: '35%', wind: '8.4m/s', ok: true },
+              { time: '+6h', icon: 'cloud-sun', temp: 18, rain: '20%', wind: '4.1m/s', ok: true },
+              { time: '+12h', icon: 'sun', temp: 19, rain: '10%', wind: '2.6m/s', ok: true },
+              { time: '+24h', icon: 'sun', temp: 21, rain: '8%', wind: '2.1m/s', ok: true },
+            ],
+          }
+        : {
+            suitable: true,
+            badge: '适飞 · 优',
+            tempC: 19,
+            wind: '东南风 2 级 (2.4 m/s)',
+            humidity: '58%',
+            rainProb: '5%',
+            summary: '未来 6 小时无降水、风速平缓，非常适合植保打药与山地吊运',
+            hourly: [
+              { time: '现在', icon: 'sun', temp: 19, rain: '5%', wind: '2.4m/s', ok: true },
+              { time: '+2h', icon: 'cloud-sun', temp: 20, rain: '10%', wind: '2.8m/s', ok: true },
+              { time: '+4h', icon: 'cloud-sun', temp: 18, rain: '15%', wind: '3.1m/s', ok: true },
+              { time: '+6h', icon: 'cloud', temp: 16, rain: '25%', wind: '3.5m/s', ok: true },
+              { time: '+12h', icon: 'rain', temp: 14, rain: '65%', wind: '4.6m/s', ok: false },
+              { time: '+24h', icon: 'sun', temp: 21, rain: '8%', wind: '2.1m/s', ok: true },
+            ],
+          },
     };
   },
 
@@ -167,7 +193,12 @@ const getRoutes = {
       const { r, extra } = grp[0];
       const members = grp;
       const progress = summarizeFulfillment(grp.map((x) => ({ status: x.r.status, extra: x.extra })));
-      const aggStatus = progress.status;
+      const memOrder = sim.state.orders.find((mo) => mo.id === r.id);
+      const landTransfer = memOrder?.extra?.landTransfer || extra.landTransfer || null;
+      const isLandTransfer = Boolean(
+        (memOrder?.status === 'land_transfer' || (landTransfer?.active && progress.status !== 'delivered' && progress.status !== 'cancelled'))
+      );
+      const aggStatus = isLandTransfer ? 'land_transfer' : progress.status;
 
       const serviceType = extra.serviceType || 'lift';
       const totalWeightKg = Number(
@@ -181,7 +212,7 @@ const getRoutes = {
       const canSettle = finance.canPay && finance.settlementStatus === 'pending';
       const isCreditPending = payMode === 'credit' && canSettle;
       const isUnpaid = payMode !== 'credit' && canSettle;
-      const isActive = progress.inProgress;
+      const isActive = isLandTransfer || progress.inProgress;
 
       if (extra.source === 'miniapp' || items.length < 25) {
         if (isActive) activeCount++;
@@ -257,6 +288,8 @@ const getRoutes = {
         farmerName: extra.farmerName || '彭城坝农户',
         source: extra.source || 'dispatch',
         status: aggStatus,
+        isLandTransfer,
+        landTransfer,
         legTarget: allActivePickup ? 'pickup' : 'dest',
         droneId: liveMasterSortie?.droneId || droneIds[0] || null,
         droneIds,
@@ -299,6 +332,11 @@ const getRoutes = {
 
     return {
       orders: items,
+      weatherMeltdown: {
+        active: Boolean(sim.state.weatherMeltdown?.active),
+        reason: sim.state.weatherMeltdown?.reason || '',
+        etaCommitText: sim.state.weatherMeltdown?.etaCommitText || '',
+      },
       stats: {
         total: items.length,
         active: activeCount,
@@ -372,7 +410,7 @@ const getRoutes = {
       return 2 * R * Math.asin(Math.sqrt(a));
     };
 
-    const totalDistM = Math.max(100, Math.round(hav(Number(masterRow.from_lat), Number(masterRow.from_lon), Number(masterRow.to_lat), Number(masterRow.to_lon))));
+    const totalDistM = Math.max(100, Math.round(hav(Number(masterRow.from_lat), Number(masterRow.from_lon), Number(masterRow.to_lat), Number(masterRow.to_lon)) * DISTANCE_SCALE));
     const members = groupRows;
     const progress = summarizeFulfillment(groupRows.map((sr) => ({ status: sr.status, extra: sr._extra })));
     const aggStatus = progress.status;

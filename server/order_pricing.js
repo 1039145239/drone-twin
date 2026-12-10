@@ -1,11 +1,11 @@
 const { parseOrderExtra } = require('./order_fulfillment');
-const { haversineKm, estimateOrderPricing } = require('../shared/pricing.mjs');
+const { logicalRouteKm, estimateOrderPricing } = require('../shared/pricing.mjs');
 
 function calcSettlementDetail(orderRow, portMap) {
   const ex = parseOrderExtra(orderRow.extra);
   const pFrom = portMap.get(orderRow.from_port);
   const pTo = portMap.get(orderRow.to_port);
-  const kmVal = ex.km != null && Number.isFinite(Number(ex.km)) ? Number(ex.km) : haversineKm(pFrom, pTo);
+  const kmVal = ex.km != null && Number.isFinite(Number(ex.km)) ? Number(ex.km) : logicalRouteKm(pFrom, pTo);
   const svc = ex.serviceType || 'lift';
   const pricing = estimateOrderPricing({
     serviceType: svc,

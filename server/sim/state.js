@@ -5,11 +5,15 @@ const { MATCH_FAILED_PREFIX } = require('../../shared/dispatch_stages.mjs');
 
 const log = logger.child({ module: 'simulation-events' });
 
+const { DISTANCE_SCALE } = require('../../shared/pricing.mjs');
+
 const CRUISE_MPS = 11;          // 拟真巡航速度 11 m/s（约 39.6 km/h，符合 10~12 m/s 规范）
 const SPEED_MODE_MPS = { eco: 9, standard: CRUISE_MPS, fast: 15 };
 const DEFAULT_TIME_SCALE = 1;   // 默认 1x 拟真现实速度
 const AUTO_GEN_ORDERS = false;  // 关闭自动生成假订单，仅响应真实下单
-const BATTERY_PER_M = 100 / 9000; // 满电 9000 m 航程（15 min @10m/s）
+const FULL_BATTERY_RANGE_KM = 36; // 适配 8–10km 航距的满电逻辑续航 36km（物理飞行耗电节奏与原 9km 等效）
+const BATTERY_PER_M = 100 / (FULL_BATTERY_RANGE_KM * 1000 / DISTANCE_SCALE); // 按物理米计算，与逻辑 36km 等价
+const LOGICAL_BATTERY_PER_M = 100 / (FULL_BATTERY_RANGE_KM * 1000);
 const CHARGE_PCT_PER_S = 1.5;   // 仿真充电：约 33 s 充满（真实 30 min，演示压缩）
 const DISPATCH_CONFIG_KEY = 'dispatch.confirmation';
 
@@ -25,7 +29,7 @@ const CONFLICT_V = 30;
 const state = {
   timeScale: DEFAULT_TIME_SCALE,
   autoConfirmOrders: true,      // C 岗订单确认闸门：默认自动确认并撮合，可切手动确认
-  defaultDispatchMode: 'auto',  // 'auto' 自动飞行 | 'confirm_b' 派给 B 岗确认
+  defaultDispatchMode: 'confirm_b', // 默认走 B 岗七项出库翻牌板确认 + 右侧放行起飞闭环
   fleetPolicy: {
     autoLowBatteryReturn: true,     // B 岗全局策略：低电量自动返航充电开关
     lowBatteryThresholdPct: 30,     // 低电返航充电阈值（20 / 30 / 40%）
@@ -120,6 +124,9 @@ function pushAlert(level, kind, title, detail, droneId = null, orderId = null, p
 }
 
 module.exports = {
+  DISTANCE_SCALE,
+  FULL_BATTERY_RANGE_KM,
+  LOGICAL_BATTERY_PER_M,
   CRUISE_MPS,
   SPEED_MODE_MPS,
   DEFAULT_TIME_SCALE,

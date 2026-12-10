@@ -9,6 +9,8 @@ const { loadModelCostMap, loadYearSortiesByDrone, resolveModelCostParam, calcDro
 const { deviceModels, defaultUnitCostForModel, profileFieldError, profileNumber, profileNumbers, profileText } = require('../../src/droneProfileFields.mjs');
 const {
   state,
+  DISTANCE_SCALE,
+  FULL_BATTERY_RANGE_KM,
   CRUISE_MPS,
   BATTERY_PER_M,
   DISPATCH_CONFIG_KEY,
@@ -239,7 +241,7 @@ async function loadStatic() {
         review_status: 'approved',
         reject_reason: '',
         airspace_zone: '全区适飞走廊',
-        radius_km: isHeavy ? 3.8 : 3.2,
+        radius_km: isHeavy ? 12.0 : 10.5,
         unit_cost: defaultUnitCostForModel(r.model, isHeavy ? 50 : 30),
         service_types: isHeavy ? 'lift,spray,spread' : 'lift',
         pilot_name: `彭城坝飞手${String(idx + 1).padStart(2, '0')}`,
@@ -292,7 +294,7 @@ async function loadStatic() {
       reviewStatus: ['approved', 'rejected'].includes(pr.review_status) ? pr.review_status : 'pending',
       rejectReason: pr.reject_reason || '',
       airspaceZone: pr.airspace_zone ?? '',
-      radiusKm: Number(pr.radius_km || 3.5),
+      radiusKm: Number(pr.radius_km || 12.0),
       unitCost: Number.isFinite(Number(pr.unit_cost)) ? Number(pr.unit_cost) : defaultUnitCostForModel(pr.model, pr.max_payload_kg),
       serviceTypes: pr.service_types ?? '',
       pilotName: pr.pilot_name || '',
@@ -504,28 +506,31 @@ function snapshot() {
         (preparingForFlight &&
           d.stage !== 'to_dest' &&
           haversine(d.lat, d.lon, pickupPort.lat, pickupPort.lon) > 40));
-    let distToPickupM = 0;
-    let distToDestM = 0;
+    let rawDistToPickupM = 0;
+    let rawDistToDestM = 0;
     if ((d.phase === 'enroute' || d.phase === 'manual' || preparingForFlight) && destPort) {
       if (isPickupLeg && pickupPort) {
-        distToPickupM = haversine(d.lat, d.lon, pickupPort.lat, pickupPort.lon);
-        distToDestM = distToPickupM + haversine(pickupPort.lat, pickupPort.lon, destPort.lat, destPort.lon);
+        rawDistToPickupM = haversine(d.lat, d.lon, pickupPort.lat, pickupPort.lon);
+        rawDistToDestM = rawDistToPickupM + haversine(pickupPort.lat, pickupPort.lon, destPort.lat, destPort.lon);
       } else {
-        distToDestM = haversine(d.lat, d.lon, destPort.lat, destPort.lon);
+        rawDistToDestM = haversine(d.lat, d.lon, destPort.lat, destPort.lon);
       }
     }
-    const legDistM = Math.round(isPickupLeg ? distToPickupM : distToDestM);
+    const distToPickupM = rawDistToPickupM * DISTANCE_SCALE;
+    const distToDestM = rawDistToDestM * DISTANCE_SCALE;
+    const rawLegDistM = isPickupLeg ? rawDistToPickupM : rawDistToDestM;
+    const legDistM = Math.round(rawLegDistM * DISTANCE_SCALE);
     const ts = state.timeScale || 1;
     const activeCruiseMps = getFleetCruiseMps();
-    const etaSec = distToDestM > 0 ? Math.max(1, Math.ceil(distToDestM / (activeCruiseMps * ts))) : 0;
-    const legEtaSec = legDistM > 0 ? Math.max(1, Math.ceil(legDistM / (activeCruiseMps * ts))) : 0;
+    const etaSec = rawDistToDestM > 0 ? Math.max(1, Math.ceil(rawDistToDestM / (activeCruiseMps * ts))) : 0;
+    const legEtaSec = rawLegDistM > 0 ? Math.max(1, Math.ceil(rawLegDistM / (activeCruiseMps * ts))) : 0;
     const prof = state.profiles.get(d.id);
-    const stationDistM = d.home ? Math.round(haversine(d.home.lat, d.home.lon, d.lat, d.lon)) : 0;
+    const stationDistM = d.home ? Math.round(haversine(d.home.lat, d.home.lon, d.lat, d.lon) * DISTANCE_SCALE) : 0;
     const cycles = Number(prof?.batteryCycles || 0);
     const isAged = cycles > 180;
     const yearSorties = Number(state.droneYearSorties?.get?.(d.id) || 0);
     const dynCost = calcDroneDynamicCost(resolveModelCostParam(prof?.model || d.model, state.modelCosts), yearSorties);
-    const rangeKm = Number(((d.battery / 100) * 9.0).toFixed(1));
+    const rangeKm = Number(((d.battery / 100) * FULL_BATTERY_RANGE_KM).toFixed(1));
     let parkedPort = null;
     if (
       d.phase === 'idle' ||
@@ -562,21 +567,24 @@ function snapshot() {
 
     let planMeta = null;
     if (order) {
-      const routeM =
+      const rawRouteM =
         (pickupPort ? haversine(d.lat, d.lon, pickupPort.lat, pickupPort.lon) : 0) +
         (pickupPort && destPort ? haversine(pickupPort.lat, pickupPort.lon, destPort.lat, destPort.lon) : 0);
       planMeta = {
         orderId: order.id,
         fromName: pickupPort?.name || order.from_port,
         toName: destPort?.name || order.to_port,
-        routeDistM: Math.round(routeM),
-        estBatteryPct: Math.round(routeM * 2 * BATTERY_PER_M * 1.3),
+        routeDistM: Math.round(rawRouteM * DISTANCE_SCALE),
+        estBatteryPct: Math.round(rawRouteM * 2 * BATTERY_PER_M * 1.3),
         etaTargetAt: order.etaTargetAt || null,
         etaSec,
         bConfirmed: !!order.bConfirmed,
         dispatchMode: order.dispatchMode || 'auto',
       };
     }
+    const preflight = order && ['awaiting_b', 'awaiting_takeoff', 'loading'].includes(d.phase)
+      ? preflightChecks(order, d)
+      : null;
 
     drones.push({
       id: d.id,
@@ -599,7 +607,7 @@ function snapshot() {
       manFwd: Number((d.manFwd || 0).toFixed(2)),
       accelNorm: Number((d.accelNorm || 0).toFixed(2)),
       bankNorm: Number((d.bankNorm || 0).toFixed(2)),
-      cumDistM: Math.round(d.cumDistM || 0),
+      cumDistM: Math.round((d.cumDistM || 0) * DISTANCE_SCALE),
       stationDistM,
       payloadLoaded: !!d.payloadLoaded,
       hatchLocked: d.hatchLocked !== false,
@@ -627,7 +635,7 @@ function snapshot() {
       batteryCycles: cycles,
       isAged,
       airspaceZone: prof?.airspaceZone || '全区适飞走廊',
-      radiusKm: prof?.radiusKm || 3.5,
+      radiusKm: prof?.radiusKm || 12.0,
       unitCost: dynCost.nextSortieCost,
       yearSorties,
       healthScore: prof?.healthScore || 95,
@@ -637,6 +645,7 @@ function snapshot() {
       insuranceExpiry: prof?.insuranceExpiry || '2027-06-30',
       totalFlights: prof?.totalFlights || 0,
       planMeta,
+      preflight,
       task: d.taskId,
       landed: !!d.landedAway,
       fromId: d.fromId || null,
@@ -658,6 +667,8 @@ function snapshot() {
     const suggestedBatches = needsSplitConfirm ? Math.max(2, Math.ceil(Number(o.weight_kg || 0) / Math.min(45, maxPayloadCap))) : 1;
     let chainStage = '待确认';
     if (o.status === 'delivered') chainStage = '已回单';
+    else if (o.status === 'land_transfer') chainStage = '陆运接驳中（订单有效）';
+    else if (o.status === 'weather_postponed') chainStage = '气象顺延（待复飞）';
     else if (o.status === 'fault_pending') chainStage = '异常待处置';
     else if (o.status === 'in_flight') chainStage = '作业中';
     else if (o.status === 'awaiting_b') chainStage = '已派单（待B确认）';
@@ -711,8 +722,8 @@ function snapshot() {
         receiverName: o.extra?.farmerName || o.extra?.receiverName || '彭城坝农户',
         cargoName: o.extra?.cargoName || o.extra?.material || o.extra?.crop || (o.extra?.serviceType === 'spray' ? '植保药液' : o.extra?.serviceType === 'spread' ? '农资化肥' : '生鲜农产'),
         ...preflightChecks(o, d),
-        remainSec: Math.max(0, Math.ceil(((o.confirmDeadlineAt || 0) - Date.now()) / 1000)),
-        timedOut: !!o.confirmTimeoutAlerted,
+        remainSec: 0,
+        timedOut: false,
       };
     }),
     orderStats: {
@@ -791,7 +802,7 @@ function checkHomePermission(homePort, airspaceZone) {
 async function createDroneProfile(payload = {}, opts = {}) {
   const source = opts.source || 'a_manual';
   const values = validatedProfileValues(payload);
-  const { pilotName, pilotPhone, model = deviceModels[0].name, radiusKm = 3.5, batteryCycles = 20, ageYears = 0.8 } = values;
+  const { pilotName, pilotPhone, model = deviceModels[0].name, radiusKm = 12.0, batteryCycles = 20, ageYears = 0.8 } = values;
   if (!pilotName) throw profileError('pilotName', '请填写飞手姓名');
   if (!pilotPhone) throw profileError('pilotPhone', '请填写飞手联系方式');
 
@@ -1030,7 +1041,7 @@ function getLedger() {
       missingFields: comp.missing,
       liveStatus: d?.phase || 'idle',
       battery: d ? Number(d.battery.toFixed(1)) : 100,
-      cumDistKm: Number((((d?.cumDistM || 0)) / 1000).toFixed(2)),
+      cumDistKm: Number((((d?.cumDistM || 0) * DISTANCE_SCALE) / 1000).toFixed(2)),
     };
   });
 }

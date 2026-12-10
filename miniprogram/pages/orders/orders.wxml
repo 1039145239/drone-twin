@@ -30,7 +30,11 @@
           <text wx:if="{{item.droneId}}"> · 派单机体 {{item.droneId}}</text>
         </view>
         <view class="ometa" wx:if="{{item.financeText}}">{{item.financeText}}</view>
-        <view wx:if="{{item.isTrackable}}" class="otrack" data-id="{{item.id}}" bindtap="onTrack">
+        <view wx:if="{{item.status==='land_transfer' || item.isLandTransfer}}" style="margin-top:12rpx;padding:14rpx 16rpx;border-radius:14rpx;background:#fff4e6;border:1px solid #ff9c3b;color:#9a3c00;font-size:23rpx;line-height:1.5;">
+          <view style="font-weight:700;color:#c24b00;">⛈ 气象熔断 · 机器停飞，订单持续有效</view>
+          <view>🚚 {{item.landTransfer && item.landTransfer.etaCommitText ? item.landTransfer.etaCommitText : '已自动转彭城坝公路陆运接驳，预计 25 分钟内送达'}}</view>
+        </view>
+        <view wx:elif="{{item.isTrackable}}" class="otrack" data-id="{{item.id}}" bindtap="onTrack">
           <view>
             <text wx:if="{{item.distText}}">🛰️ 距终点 <text class="otrack-dist">{{item.distText}}</text><text wx:if="{{item.etaSec}}"> · 约{{item.etaSec}}秒</text></text>
             <text wx:else>🛰️ 正在等待无人机起飞...</text>

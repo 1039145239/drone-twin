@@ -285,9 +285,14 @@ test('weather grounding cancels a pending takeoff and releases its task and dron
   assert.equal(order.status, 'land_transfer');
   assert.equal(order.assignedDrone, null);
 
-  const [stored] = await query(`SELECT o.status AS orderStatus, t.status AS taskStatus, d.current_task_id AS currentTaskId
+  const [stored] = await query(`SELECT o.status AS orderStatus, o.extra AS orderExtra, t.status AS taskStatus, d.current_task_id AS currentTaskId
     FROM task t JOIN delivery_order o ON o.id=t.order_id JOIN drone d ON d.id=t.drone_id WHERE t.id=?`, [taskId]);
-  assert.deepEqual(stored, { orderStatus: 'cancelled', taskStatus: 'aborted', currentTaskId: null });
+  assert.deepEqual(
+    { orderStatus: stored.orderStatus, taskStatus: stored.taskStatus, currentTaskId: stored.currentTaskId },
+    { orderStatus: 'pending', taskStatus: 'aborted', currentTaskId: null }
+  );
+  const storedExtra = typeof stored.orderExtra === 'string' ? JSON.parse(stored.orderExtra) : stored.orderExtra;
+  assert.equal(storedExtra?.landTransfer?.active, true);
 });
 
 test('weather recall sends a paused airborne drone home without restarting its delivery', async (t) => {

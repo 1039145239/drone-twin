@@ -61,6 +61,7 @@ const reportExport = z.object({
 const getSchemas = {
   '/api/orders': z.object({ status: optionalText, limit: count }),
   '/api/orders/score': z.object({ ...orderId, mode }),
+  '/api/orders/split-preview': z.object(orderId),
   '/api/events': z.object({ limit: count }),
   '/api/replay': z.object({ sec: count }),
   '/api/a/analytics': z.object({ batteryDeltaPct: override, dailySorties: override, unitPrice: override }),
