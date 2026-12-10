@@ -77,7 +77,7 @@ export function createCameraController({
   let hasLastFollowPos = false;
   const _tmpOffset = new THREE.Vector3();
   const _tmpSph = new THREE.Spherical();
-  const DEFAULT_MIN_DISTANCE = 180;
+  const DEFAULT_MIN_DISTANCE = 110;
   const EXIT_FOLLOW_MIN_DISTANCE = 45;
   const DEFAULT_MAX_POLAR = Math.PI * 0.4;
   const cockpit = document.getElementById('cockpit');
@@ -138,7 +138,7 @@ export function createCameraController({
     }
     const camGround = terrain.sampleHeight(camera.position.x, camera.position.z);
     if (Number.isFinite(camGround)) {
-      const minCamY = camGround + 24;
+      const minCamY = camGround + 16;
       if (camera.position.y < minCamY) {
         camera.position.y = minCamY;
       }
