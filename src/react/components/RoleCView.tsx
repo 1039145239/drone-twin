@@ -927,8 +927,8 @@ export function RoleCView() {
                   : null;
                 const manualMatching = !autoConfirm || isDemo;
                 const needsPayment = ex.paymentRequired === true && (mem.paymentStatus ?? o.paymentStatus) !== 'succeeded';
-                const canRelease = !needsPayment && (mem.hold ?? o.hold) && (!dispatchToB || !manualMatching);
-                const canCancel = isUnconfirmed || Boolean(matchFailure);
+                const canRelease = !needsPayment && !isPurposeBlockedOrder && (mem.hold ?? o.hold) && (!dispatchToB || !manualMatching);
+                const canCancel = isUnconfirmed || Boolean(matchFailure) || isPurposeBlockedOrder;
                 const stCls =
                   matchFailure ? 'bad' : st === 'delivered' ? 'ok' : isUnconfirmed || st === 'awaiting_b' || st === 'land_transfer' || waitingForTakeoff ? 'warn' : 'info';
 
@@ -1976,8 +1976,8 @@ export function RoleCView() {
             </div>
 
             <div className="c-override-banner">
-              <b>✓ 前四项安全与空域约束全部达标</b>
-              <span>仅放行第⑤项综合毛利约束，派单后将写入经营特批审计日志。</span>
+              <b>✓ 合规闸门与前四项安全/空域约束全部达标</b>
+              <span>仅放行第⑤项综合毛利约束，合规闸门绝不可绕过，派单后将写入经营特批审计日志。</span>
             </div>
 
             <div className="c-override-grid">

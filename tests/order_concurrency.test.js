@@ -673,4 +673,20 @@ test('compliance gate blocks non-agri cargo and uncertified/unregistered drones 
   assert.equal(candOk.compliance.ok, true);
   assert.equal(candOk.is_downlink_piggyback, true);
   assert.match(candOk.algo_highlight, /回程顺路搭载/);
+
+  // Returning drone must report non-zero legDistM and legEtaSec for Role B ETA HUD
+  const retDrone = sim.state.drones.get(d2);
+  const toPort = sim.state.ports.get(parcelOrder.to_port);
+  retDrone.phase = 'returning';
+  retDrone.lat = toPort.lat;
+  retDrone.lon = toPort.lon;
+  retDrone.toId = retDrone.home.id;
+  const retSnap = sim.snapshot().drones.find((d) => d.id === d2);
+  assert.ok(retSnap.legDistM > 0);
+  assert.ok(retSnap.legEtaSec > 0);
+
+  // Overweight non-agri order must be rejected by split optimizer compliance gate
+  illegalOrder.weight_kg = 90;
+  sim.state.orders.push(illegalOrder);
+  await assert.rejects(sim.previewSplitOrder(illegalOrder.id, 2), { statusCode: 409, message: /用途不合规/ });
 });

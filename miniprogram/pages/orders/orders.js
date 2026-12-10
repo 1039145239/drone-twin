@@ -127,7 +127,7 @@ Page({
       return;
     }
     wx.navigateTo({
-      url: `/pages/order-create/order-create?svc=${o.serviceType}&fromPort=${o.fromPort}&toPort=${o.toPort}&acreage=${o.acreage || 12}&weightKg=${o.weightKg}`,
+      url: `/pages/order-create/order-create?svc=${o.serviceType}&fromPort=${o.fromPort}&toPort=${o.toPort}&acreage=${o.acreage || 12}&weightKg=${o.weightKg}&crop=${encodeURIComponent(o.crop || '')}`,
     });
   },
 });

@@ -1177,21 +1177,34 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
             return;
           }
           if (!droneId) {
-            appendLine('GATE-4', 'gate', `Scanning 4 hard safety gates for ${orderId} to select optimal override UAV...`);
+            appendLine('GATE-4', 'gate', `Scanning 1-Gate + 4 hard safety gates for ${orderId} to select optimal override UAV...`);
             const scored = await onOpenMatchOrder(orderId);
             if (runId !== runTokenRef.current) return;
-            const pick = (scored.candidates || []).find((c) => c.businessOverrideEligible || !c.reject);
-            if (!pick) {
-              appendLine('ERR', 'err', `订单 ${orderId} 当前无可特批运力（前四项安全约束均未达标）。`, { tone: 'err' });
+            const ovrPick = (scored.candidates || []).find((c) => c.businessOverrideEligible);
+            if (!ovrPick) {
+              const directPick = (scored.candidates || []).find((c) => !c.reject);
+              if (directPick) {
+                appendLine(
+                  'WARN',
+                  'warn',
+                  `订单 ${orderId} 已有通过全约束运力 ${directPick.drone}（无需经营特批），请输入 match ${orderId} 常规派单。`,
+                  { tone: 'warn' }
+                );
+              } else {
+                const reason = scored.complianceSummary?.purpose?.ok === false
+                  ? scored.complianceSummary.purpose.reason
+                  : `订单 ${orderId} 当前无可特批运力（合规闸门或前四项安全约束未达标）。`;
+                appendLine('ERR', 'err', reason, { tone: 'err' });
+              }
               if (soundOnRef.current) audioRef.current?.chime(false);
               setBusy(false);
               return;
             }
-            droneId = pick.drone;
+            droneId = ovrPick.drone;
             appendLine(
               'GATE-4',
               'gate',
-              `Auto-selected ${droneId} (${(pick.model || '').replace(/^DJI\s+/i, '')}) · radius=OK payload=OK SOC=OK airspace=CLEAR`
+              `Auto-selected ${droneId} (${(ovrPick.model || '').replace(/^DJI\s+/i, '')}) · compliance=OK · radius/payload/SOC/airspace=OK`
             );
           }
           appendLine('AUDIT-TX', 'audit', `Bypassing Gate-05 margin check → ${orderId} -> ${droneId} (${effMode}) · signing ledger...`, {

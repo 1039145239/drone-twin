@@ -71,7 +71,7 @@
       <text class="lbl">优先级</text>
       <view class="pills">
         <view class="pill {{priority==='normal'?'on':''}}" data-val="normal" bindtap="onPrioPick">常规派单</view>
-        <view class="pill {{priority==='urgent'?'on':''}}" data-val="urgent" bindtap="onPrioPick">加急优先 (+¥25)</view>
+        <view class="pill {{priority==='urgent'?'on':''}}" data-val="urgent" bindtap="onPrioPick">加急优先 (+¥{{serviceType==='downlink' ? 15 : 25}})</view>
       </view>
     </view>
     <view class="row">

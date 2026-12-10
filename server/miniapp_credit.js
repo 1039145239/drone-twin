@@ -131,8 +131,8 @@ async function syncFarmerCreditState(query, user) {
     const dueMs = new Date(b.due_at).getTime();
     const amt = Number(b.amount || 0);
     const extra = parseOrderExtra(b.extra);
-    const isLift = !extra.serviceType || extra.serviceType === 'lift';
-    const routeLabel = isLift
+    const isPointToPoint = !extra.serviceType || extra.serviceType === 'lift' || extra.serviceType === 'downlink';
+    const routeLabel = isPointToPoint
       ? `${b.from_name || '起运点'} → ${b.to_name || '送达点'}`
       : `${extra.plotName || b.to_name || '作业地块'}`;
 
@@ -338,6 +338,15 @@ async function getFarmerProfitSummary(query, { userId = null, period = '30d' } =
       // 山地果蔬无人机吊运：鲜果抢鲜溢价+损耗降低(¥14/kg) + 节省山路背运人工(¥4.5/kg)
       grossValue = Math.round(kg * 18.5 + 95);
       laborSaved = Math.round(kg * 4.5 + 40);
+    } else if (svc === 'downlink') {
+      // 农村生活物资与农资回程顺路下行：免专车进镇采购省时省路费 + 及时农资保障价值
+      grossValue = Math.round(kg * 9.5 + 52);
+      laborSaved = Math.round(kg * 3.5 + 25);
+    } else if (svc === 'patrol') {
+      // 植保巡田监测：提前预警病虫害减损 + 替代人工巡园省工
+      const effAcres = Math.max(5, acres || 15);
+      grossValue = Math.round(effAcres * 42);
+      laborSaved = Math.round(effAcres * 15);
     } else if (svc === 'spray') {
       // 无人机精喷打药：防虫保产增收 + 省工省药约 ¥145/亩
       const effAcres = Math.max(5, acres || 10);
@@ -372,8 +381,20 @@ async function getFarmerProfitSummary(query, { userId = null, period = '30d' } =
         orderId: r.id,
         date: dayStr,
         serviceType: svc,
-        serviceLabel: svc === 'spray' ? '精准打药' : svc === 'spread' ? '农资撒肥' : '鲜果吊运',
-        targetLabel: svc === 'lift' ? `${r.from_name || r.from_port}→${r.to_name || r.to_port}` : (extra.plotName || r.to_name || r.to_port),
+        serviceLabel:
+          svc === 'spray'
+            ? '精准打药'
+            : svc === 'spread'
+              ? '农资撒肥'
+              : svc === 'patrol'
+                ? '植保巡田'
+                : svc === 'downlink'
+                  ? '顺路下行包裹'
+                  : '鲜果吊运',
+        targetLabel:
+          svc === 'lift' || svc === 'downlink'
+            ? `${r.from_name || r.from_port}→${r.to_name || r.to_port}`
+            : (extra.plotName || r.to_name || r.to_port),
         farmerName: extra.farmerName || '彭城坝农户',
         grossValue,
         droneFee: Number(droneFee.toFixed(2)),

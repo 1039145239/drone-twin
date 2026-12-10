@@ -523,6 +523,11 @@ function snapshot() {
       } else {
         rawDistToDestM = haversine(d.lat, d.lon, destPort.lat, destPort.lon);
       }
+    } else if (d.phase === 'returning') {
+      const returnTarget = (d.toId ? state.ports.get(d.toId) : null) || d.home;
+      if (returnTarget) {
+        rawDistToDestM = haversine(d.lat, d.lon, returnTarget.lat, returnTarget.lon);
+      }
     }
     const distToPickupM = rawDistToPickupM * DISTANCE_SCALE;
     const distToDestM = rawDistToDestM * DISTANCE_SCALE;

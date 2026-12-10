@@ -69,6 +69,10 @@ function syncFormUI() {
           : '肥料 / 播撒物';
   $('#valWeight').textContent = state.form.weightKg + ' kg';
   $('#valAcre').textContent = state.form.acreage + ' 亩';
+  const urgentBtn = document.querySelector('#prioPills .choice-pill[data-val="urgent"]');
+  if (urgentBtn) {
+    urgentBtn.textContent = isDownlink ? '加急优先 (+¥15)' : '加急优先 (+¥25)';
+  }
   $('#inpFromPort').value = state.form.fromPort;
   $('#inpToPort').value = state.form.toPort;
   $('#inpPlotName').value = state.form.plotName;

@@ -725,6 +725,10 @@ function allocateBalancedWeights(totalKg, capacities) {
 
 function optimizeSplitPlan(order, { modelCosts = state.modelCosts, requestedBatches = null } = {}) {
   const t0 = performance.now();
+  const purposeCheck = evaluateCargoPurpose(order);
+  if (!purposeCheck.ok) {
+    throw dispatchConflict(purposeCheck.reason);
+  }
   const from = state.ports.get(order.from_port);
   const to = state.ports.get(order.to_port);
   const totalKg = Number(order.weight_kg || 0);
@@ -787,6 +791,7 @@ function optimizeSplitPlan(order, { modelCosts = state.modelCosts, requestedBatc
     const blockers = operatingBlockers(order, d, prof, durationMs, now);
     if (state.weatherMeltdown.active) blockers.push('气象熔断停飞');
     if (prof.reviewStatus !== 'approved' || state.reviewingDrones.has(d.id)) blockers.push('A岗未准入');
+    if (prof.uomRegistered === false || prof.pilotCertified === false) blockers.push('未完成UOM实名/无操控员证');
     if (!deliveryPlan.ok || !approachPlan.ok || !returnPlan.ok) blockers.push('禁飞区阻断');
     if (d.manual || d.phase === 'manual') blockers.push('B岗驾驶锁定');
     else if (d.maintenanceFrozen || d.faultFrozen || d.phase === 'fault' || d._faulting) blockers.push('故障/检修冻结');
