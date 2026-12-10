@@ -4,46 +4,110 @@
    ============================================================================ */
 
 body.auth-locked #dispatch-cli-backdrop,
-body.scene-preload #dispatch-cli-backdrop {
+body.auth-locked #dispatch-cli-fab,
+body.scene-preload #dispatch-cli-backdrop,
+body.scene-preload #dispatch-cli-fab,
+body.nfz-drawing-overlay #dispatch-cli-fab {
   display: none !important;
 }
 
-/* C 岗策略栏右上角 [ >_ CLI ] 呼出按钮 */
-.c-mode-head-right {
+/* 独立可拖动全息终端悬浮入口（C 岗三维视口左下角，与右侧云翼智脑光球对称，绝不改动或遮挡原有面板） */
+.dcli-fab {
+  position: fixed;
+  left: calc(clamp(248px, 22vw, 310px) + 24px);
+  bottom: 112px;
+  z-index: 56;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-}
-
-.c-cli-trigger-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 5px;
+  gap: 8px;
+  padding: 7px 13px 7px 9px;
+  border-radius: 999px;
   border: 1px solid rgba(56, 228, 255, 0.52);
-  background: linear-gradient(135deg, rgba(6, 36, 66, 0.9), rgba(10, 22, 48, 0.92));
-  color: #7ef9ff;
+  background:
+    radial-gradient(circle at 22% 50%, rgba(16, 185, 129, 0.24), transparent 56%),
+    linear-gradient(135deg, rgba(5, 22, 46, 0.92), rgba(7, 15, 36, 0.95));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #e6fbff;
   font-family: 'JetBrains Mono', 'Cascadia Code', ui-monospace, Consolas, monospace;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.4px;
-  cursor: pointer;
-  box-shadow: 0 0 12px rgba(0, 229, 255, 0.16), inset 0 1px 0 rgba(165, 243, 252, 0.2);
-  transition: all 180ms ease;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.52),
+    0 0 20px rgba(0, 229, 255, 0.22),
+    inset 0 1px 0 rgba(165, 243, 252, 0.28);
+  transition: box-shadow 200ms ease, border-color 200ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
 }
 
-.c-cli-trigger-btn:hover {
+@media (max-width: 1400px) {
+  .dcli-fab {
+    left: calc(clamp(220px, 22vw, 276px) + 18px);
+    bottom: 112px;
+  }
+}
+
+body.focus .dcli-fab {
+  opacity: 0.24;
+}
+
+body.focus .dcli-fab:hover {
+  opacity: 1;
+}
+
+.dcli-fab:hover {
   border-color: #5fffe0;
   color: #ffffff;
-  background: linear-gradient(135deg, rgba(12, 62, 104, 0.95), rgba(32, 34, 96, 0.92));
-  box-shadow: 0 0 18px rgba(95, 255, 224, 0.42), inset 0 0 10px rgba(95, 255, 224, 0.16);
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.6),
+    0 0 28px rgba(95, 255, 224, 0.42),
+    0 0 14px rgba(168, 85, 247, 0.28);
   transform: translateY(-1px);
 }
 
-.c-cli-trigger-prompt {
-  color: #34d399;
+.dcli-fab.is-dragging {
+  cursor: grabbing;
+  transition: none;
+  transform: scale(1.04);
+  border-color: #5fffe0;
+  box-shadow:
+    0 18px 40px rgba(0, 0, 0, 0.66),
+    0 0 34px rgba(95, 255, 224, 0.52);
+}
+
+.dcli-fab-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, rgba(95, 255, 224, 0.28), rgba(6, 28, 56, 0.92));
+  border: 1px solid rgba(95, 255, 224, 0.58);
+  color: #5fffe0;
+  font-size: 11px;
   font-weight: 800;
+  box-shadow: 0 0 12px rgba(95, 255, 224, 0.3);
+}
+
+.dcli-fab-label {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+}
+
+.dcli-fab-label strong {
+  font-size: 11.5px;
+  color: #e9fbff;
+}
+
+.dcli-fab-label small {
+  font-size: 9.5px;
+  font-weight: 500;
+  color: #79b8d9;
 }
 
 /* 遮罩背景 */

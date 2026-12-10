@@ -109,6 +109,37 @@ interface CliLine {
   tone?: 'ok' | 'warn' | 'err';
 }
 
+const FAB_STORAGE_KEY = 'yunyi_dispatch_cli_fab_pos_v1';
+
+interface FabPos {
+  x: number;
+  y: number;
+}
+
+function clampFabPos(x: number, y: number, w = 136, h = 44): FabPos {
+  if (typeof window === 'undefined') return { x, y };
+  const margin = 12;
+  return {
+    x: Math.max(margin, Math.min(window.innerWidth - w - margin, x)),
+    y: Math.max(60, Math.min(window.innerHeight - h - margin, y)),
+  };
+}
+
+function loadFabPos(): FabPos | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(FAB_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { x?: number; y?: number };
+    if (Number.isFinite(parsed?.x) && Number.isFinite(parsed?.y)) {
+      return clampFabPos(Number(parsed.x), Number(parsed.y));
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
 const SUBCOMMANDS = new Set([
   'match',
   'dispatch',
@@ -314,11 +345,25 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
   const [autoCloseEnabled, setAutoCloseEnabled] = useState(true);
   const [soundOn, setSoundOn] = useState(true);
   const [drainMs, setDrainMs] = useState<number | null>(null);
+  const [fabPos, setFabPos] = useState<FabPos | null>(() => loadFabPos());
+  const [fabDragging, setFabDragging] = useState(false);
 
   const historyRef = useRef<string[]>([]);
   const histCursorRef = useRef<number>(-1);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const fabRef = useRef<HTMLButtonElement | null>(null);
+  const fabDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    width: number;
+    height: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressFabClickRef = useRef(false);
   const runTokenRef = useRef(0);
   const skipRef = useRef(false);
   const skipResolversRef = useRef<Array<() => void>>([]);
@@ -335,6 +380,18 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
   useEffect(() => {
     autoCloseRef.current = autoCloseEnabled;
   }, [autoCloseEnabled]);
+
+  useEffect(() => {
+    const onResize = () => {
+      setFabPos((cur) => {
+        if (!cur) return cur;
+        const rect = fabRef.current?.getBoundingClientRect();
+        return clampFabPos(cur.x, cur.y, rect?.width || 136, rect?.height || 44);
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     audioRef.current = createCyberAudio();
@@ -702,7 +759,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
     [openInteractive, openSplitInteractive, runMatchSequence, runOverrideSequence, open, closing]
   );
 
-  // Active order helpers for quick chips & Tab completion
+  // Active order helpers for quick chips, auto-detected overweight banner & Tab completion
   const pendingOrders = useMemo(
     () => orders.filter((o) => o.status === 'pending' && !o.needsSplitConfirm),
     [orders]
@@ -711,6 +768,23 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
     () => orders.filter((o) => o.status === 'pending' && o.needsSplitConfirm),
     [orders]
   );
+  const activeSplitCtx = useMemo<SplitCliContext | null>(() => {
+    if (splitCtx) return splitCtx;
+    const ow = overweightOrders[0];
+    if (!ow) return null;
+    const maxCapKg = Number(ow.maxPayloadCap || maxPayloadCap || 50);
+    const weightKg = Number(ow.weight_kg || 0);
+    const minBatches = Math.max(2, Math.ceil(weightKg / Math.max(1, maxCapKg)));
+    return {
+      orderId: ow.id,
+      fromName: ow.fromName || ow.from_port,
+      toName: ow.toName || ow.to_port,
+      weightKg,
+      maxCapKg,
+      minBatches,
+      suggestedBatches: Math.max(minBatches, Number(ow.suggestedBatches || minBatches)),
+    };
+  }, [splitCtx, overweightOrders, maxPayloadCap]);
 
   // --- Interactive Command Execution ---
   const executeCommand = useCallback(
@@ -1040,16 +1114,23 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
             setBusy(false);
             return;
           }
-          appendLine('DIJKSTRA', 'dijkstra', `Running 6:4 Dijkstra 5-Gate evaluation for ${orderId}...`);
+          appendLine('KERNEL', 'kernel', `Mounting Pengchengba 9-vertex airspace mesh · scale=4.2x · order=${orderId}`);
+          await waitOrSkip(140, runId);
+          if (runId !== runTokenRef.current) return;
+          appendLine('DIJKSTRA', 'dijkstra', `Running 6:4 Dijkstra 5-Gate evaluation for ${orderId} (NFZ bypass active)...`);
           const data = await onOpenMatchOrder(orderId);
           if (runId !== runTokenRef.current) return;
           const cands = data.candidates || [];
           const okCnt = cands.filter((c) => !c.reject).length;
+          const ovrCnt = cands.filter((c) => c.businessOverrideEligible).length;
+          const top = cands[0];
           appendLine(
-            'OK',
-            'ok',
-            `Verified ${cands.length} UAVs · ${okCnt} full-pass · launching cockpit · sig=${makeSigHash(orderId)}`,
-            { tone: 'ok' }
+            okCnt > 0 ? 'OK' : 'WARN',
+            okCnt > 0 ? 'ok' : 'warn',
+            okCnt > 0
+              ? `Verified ${cands.length} UAVs · ${okCnt} passed 5/5 gates · top=${top?.drone || '—'} · launching cockpit · sig=${makeSigHash(orderId)}`
+              : `Verified ${cands.length} UAVs · ${ovrCnt} passed 4/5 hard gates (override ready) · top=${top?.drone || '—'} · sig=${makeSigHash(orderId)}`,
+            { tone: okCnt > 0 ? 'ok' : 'warn' }
           );
           if (soundOnRef.current) audioRef.current?.chime(true);
           const pauseMs = 460;
@@ -1078,21 +1159,41 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
             rest.find((a) => /^O\d+/i.test(a)) ||
             pendingOrders[0]?.id ||
             '';
-          const droneId =
+          let droneId =
             (typeof (flags.drone ?? flags.d) === 'string' ? String(flags.drone ?? flags.d) : '') ||
             rest.find((a) => /^D\d+/i.test(a)) ||
             '';
           const modeRaw = String(flags.mode ?? flags.m ?? dispatchMode).toLowerCase();
           const effMode: 'auto' | 'confirm_b' = ['b', 'confirm_b', 'mode2'].includes(modeRaw) ? 'confirm_b' : 'auto';
-          if (!orderId || !droneId) {
-            appendLine('ERR', 'err', '缺少参数。示例：yunyi dispatch override --order O1266413 --drone D02', { tone: 'err' });
+          if (!orderId) {
+            appendLine('ERR', 'err', '当前无待处理订单。示例：yunyi dispatch override --order O1266413 --drone D02', { tone: 'err' });
             if (soundOnRef.current) audioRef.current?.chime(false);
             setBusy(false);
             return;
           }
-          appendLine('AUDIT-TX', 'audit', `Executing business override dispatch ${orderId} → ${droneId} (${effMode})...`, {
+          if (!droneId) {
+            appendLine('GATE-4', 'gate', `Scanning 4 hard safety gates for ${orderId} to select optimal override UAV...`);
+            const scored = await onOpenMatchOrder(orderId);
+            if (runId !== runTokenRef.current) return;
+            const pick = (scored.candidates || []).find((c) => c.businessOverrideEligible || !c.reject);
+            if (!pick) {
+              appendLine('ERR', 'err', `订单 ${orderId} 当前无可特批运力（前四项安全约束均未达标）。`, { tone: 'err' });
+              if (soundOnRef.current) audioRef.current?.chime(false);
+              setBusy(false);
+              return;
+            }
+            droneId = pick.drone;
+            appendLine(
+              'GATE-4',
+              'gate',
+              `Auto-selected ${droneId} (${(pick.model || '').replace(/^DJI\s+/i, '')}) · radius=OK payload=OK SOC=OK airspace=CLEAR`
+            );
+          }
+          appendLine('AUDIT-TX', 'audit', `Bypassing Gate-05 margin check → ${orderId} -> ${droneId} (${effMode}) · signing ledger...`, {
             tone: 'warn',
           });
+          await waitOrSkip(160, runId);
+          if (runId !== runTokenRef.current) return;
           const res = await onExecuteOverride(orderId, droneId, effMode);
           if (runId !== runTokenRef.current) return;
           appendLine(
@@ -1228,10 +1329,10 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
   }
 
   function applySplitBatchPill(batchNum: number) {
-    if (!splitCtx || busy) return;
+    if (!activeSplitCtx || busy) return;
     let next = input.trim();
     if (!next || !/\bsplit\b/i.test(next)) {
-      next = `yunyi split --order ${splitCtx.orderId} --batches ${batchNum} --constraints 4`;
+      next = `yunyi split --order ${activeSplitCtx.orderId} --batches ${batchNum} --constraints 4`;
     } else if (/--batches\s+\d+/.test(next)) {
       next = next.replace(/--batches\s+\d+/, `--batches ${batchNum}`);
     } else if (/-b\s+\d+/.test(next)) {
@@ -1246,27 +1347,112 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
 
   const currentBatchInInput = useMemo(() => {
     const m = /(?:--batches|-b)\s+(\d+)/.exec(input);
-    return m ? Number(m[1]) : splitCtx?.suggestedBatches ?? null;
-  }, [input, splitCtx]);
+    return m ? Number(m[1]) : activeSplitCtx?.suggestedBatches ?? null;
+  }, [input, activeSplitCtx]);
 
-  if (!open || typeof document === 'undefined') return null;
+  if (typeof document === 'undefined') return null;
 
   const firstPendingId = pendingOrders[0]?.id;
   const firstOverweight = overweightOrders[0];
 
+  const fabStyle: React.CSSProperties | undefined = fabPos
+    ? { left: fabPos.x, top: fabPos.y, right: 'auto', bottom: 'auto' }
+    : undefined;
+
+  function onFabPointerDown(e: React.PointerEvent<HTMLButtonElement>) {
+    if (e.button !== 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    fabDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: rect.left,
+      originY: rect.top,
+      width: rect.width,
+      height: rect.height,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+
+  function onFabPointerMove(e: React.PointerEvent<HTMLButtonElement>) {
+    const d = fabDragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (!d.moved && Math.hypot(dx, dy) > 5) {
+      d.moved = true;
+      setFabDragging(true);
+    }
+    if (d.moved) {
+      setFabPos(clampFabPos(d.originX + dx, d.originY + dy, d.width, d.height));
+    }
+  }
+
+  function onFabPointerUp(e: React.PointerEvent<HTMLButtonElement>) {
+    const d = fabDragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (d.moved) {
+      const next = clampFabPos(d.originX + (e.clientX - d.startX), d.originY + (e.clientY - d.startY), d.width, d.height);
+      setFabPos(next);
+      try {
+        window.localStorage.setItem(FAB_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      suppressFabClickRef.current = true;
+      window.setTimeout(() => {
+        suppressFabClickRef.current = false;
+      }, 60);
+    }
+    fabDragRef.current = null;
+    setFabDragging(false);
+  }
+
   return createPortal(
-    <div
-      id="dispatch-cli-backdrop"
-      className={`dcli-backdrop${closing ? ' is-closing' : ''}`}
-      role="dialog"
-      aria-modal="true"
-      aria-label="云翼调度内核全息终端"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) {
-          closeAnimated();
-        }
-      }}
-    >
+    <>
+      {!open && (
+        <button
+          ref={fabRef}
+          id="dispatch-cli-fab"
+          type="button"
+          className={`dcli-fab${fabDragging ? ' is-dragging' : ''}`}
+          style={fabStyle}
+          title="打开云翼调度内核终端（快捷键 ` 或 Ctrl+K，可自由拖动）"
+          onPointerDown={onFabPointerDown}
+          onPointerMove={onFabPointerMove}
+          onPointerUp={onFabPointerUp}
+          onPointerCancel={onFabPointerUp}
+          onClick={() => {
+            if (suppressFabClickRef.current) return;
+            openInteractive();
+          }}
+        >
+          <span className="dcli-fab-icon" aria-hidden="true">
+            &gt;_
+          </span>
+          <span className="dcli-fab-label">
+            <strong>调度终端</strong>
+            <small>CLI · Ctrl+K</small>
+          </span>
+        </button>
+      )}
+      {open && (
+        <div
+          id="dispatch-cli-backdrop"
+          className={`dcli-backdrop${closing ? ' is-closing' : ''}`}
+          role="dialog"
+          aria-modal="true"
+          aria-label="云翼调度内核全息终端"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busy) {
+              closeAnimated();
+            }
+          }}
+        >
       <div className="dcli-shell" id="dispatch-cli-terminal">
         <span className="dcli-laser-top" aria-hidden="true" />
         <span className="dcli-scan-overlay" aria-hidden="true" />
@@ -1359,14 +1545,14 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           </div>
         </div>
 
-        {/* 场景三：超载拆单批次数快捷引导栏 */}
-        {splitCtx && (
+        {/* 场景三：检测到超载待拆单时自动浮现批次数快捷引导栏 */}
+        {activeSplitCtx && (
           <div className="dcli-split-banner">
             <div className="dcli-split-info">
               <span>⚡ 超载拆合指定批次</span>
-              <b>{splitCtx.orderId}</b>
+              <b>{activeSplitCtx.orderId}</b>
               <span>
-                {splitCtx.fromName} → {splitCtx.toName} · {splitCtx.weightKg}kg（单机上限 {splitCtx.maxCapKg}kg · 最少 {splitCtx.minBatches} 批）
+                {activeSplitCtx.fromName} → {activeSplitCtx.toName} · {activeSplitCtx.weightKg}kg（单机上限 {activeSplitCtx.maxCapKg}kg · 最少 {activeSplitCtx.minBatches} 批）
               </span>
             </div>
             <div className="dcli-batch-picks">
@@ -1376,8 +1562,8 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
                   key={n}
                   type="button"
                   className={`dcli-batch-btn${currentBatchInInput === n ? ' on' : ''}`}
-                  disabled={busy || n < splitCtx.minBatches}
-                  title={n < splitCtx.minBatches ? `载重 ${splitCtx.weightKg}kg 至少需拆为 ${splitCtx.minBatches} 批` : `将指令修改为拆 ${n} 批`}
+                  disabled={busy || n < activeSplitCtx.minBatches}
+                  title={n < activeSplitCtx.minBatches ? `载重 ${activeSplitCtx.weightKg}kg 至少需拆为 ${activeSplitCtx.minBatches} 批` : `将指令修改为拆 ${n} 批`}
                   onClick={() => applySplitBatchPill(n)}
                 >
                   拆 {n} 批
@@ -1519,18 +1705,32 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
                 </button>
               )}
               {firstPendingId && (
-                <button
-                  type="button"
-                  className="dcli-quick-chip tone-purple"
-                  disabled={busy}
-                  onClick={() =>
-                    void executeCommand(`yunyi match --order ${firstPendingId} --algo dijkstra-64 --gates 5`, {
-                      animatedType: true,
-                    })
-                  }
-                >
-                  <em>撮合</em> 五约束 {firstPendingId}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="dcli-quick-chip tone-purple"
+                    disabled={busy}
+                    onClick={() =>
+                      void executeCommand(`yunyi match --order ${firstPendingId} --algo dijkstra-64 --gates 5`, {
+                        animatedType: true,
+                      })
+                    }
+                  >
+                    <em>撮合</em> 五约束 {firstPendingId}
+                  </button>
+                  <button
+                    type="button"
+                    className="dcli-quick-chip tone-warn"
+                    disabled={busy}
+                    onClick={() =>
+                      void executeCommand(`yunyi dispatch override --order ${firstPendingId} --bypass gate5-margin --audit`, {
+                        animatedType: true,
+                      })
+                    }
+                  >
+                    <em>特批</em> 经营特批 {firstPendingId}
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -1544,7 +1744,9 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           </div>
         )}
       </div>
-    </div>,
+        </div>
+      )}
+    </>,
     document.body
   );
 });

@@ -155,6 +155,7 @@ export function RoleCView() {
   const [drillNotice, setDrillNotice] = useState<{ text: string; targetTab?: RoleCTab } | null>(null);
   const [pendingPreflightIds, setPendingPreflightIds] = useState<string[]>([]);
   const [splitPreview, setSplitPreview] = useState<SplitOptimizationPlan | null>(null);
+  const [splitLoadingId, setSplitLoadingId] = useState<string | null>(null);
   const [splitConfirming, setSplitConfirming] = useState(false);
   const cliRef = useRef<DispatchCliHandle | null>(null);
 
@@ -378,33 +379,16 @@ export function RoleCView() {
     return data as OrderMatchPending;
   }
 
-  function openOrderMatchViaCli(
-    orderMeta: { orderId: string; fromName: string; toName: string; weightKg: number },
-    url: string,
-    options: RequestInit
-  ) {
-    if (!cliRef.current) {
-      void fetchOrderMatchData(url, options)
-        .then((data) => {
-          setVerifiedMatch(null);
-          setPending(data);
-          setActiveTab('dispatch');
-        })
-        .catch((e) => {
-          void showAlert(e instanceof Error ? e.message : '撮合请求失败', { title: '撮合请求失败', tone: 'bad' });
-        });
-      return;
+  async function openOrderMatch(url: string, options: RequestInit) {
+    try {
+      const data = await fetchOrderMatchData(url, options);
+      setVerifiedMatch(null);
+      setPending(data);
+      setActiveTab('dispatch');
+    } catch (e) {
+      await showAlert(e instanceof Error ? e.message : '撮合请求失败', { title: '撮合请求失败', tone: 'bad' });
     }
-    cliRef.current.runMatchSequence({
-      ...orderMeta,
-      mode: cDispatchMode,
-      fetchMatch: () => fetchOrderMatchData(url, options),
-      onComplete: (data) => {
-        setVerifiedMatch(null);
-        setPending(data);
-        setActiveTab('dispatch');
-      },
-    });
+    await refreshOrdersAndSnap();
   }
 
   async function executeOverrideDispatchRequest(orderId: string, droneId: string, mode: 'auto' | 'confirm_b') {
@@ -745,20 +729,9 @@ export function RoleCView() {
               <div className="c-mode-card">
                 <div className="c-mode-head">
                   <span className="c-mode-title">订单确认与派单策略</span>
-                  <div className="c-mode-head-right">
-                    <button
-                      type="button"
-                      className="c-cli-trigger-btn"
-                      title="打开云翼调度内核终端（快捷键 ` 或 Ctrl+K，一条命令切换模式/拆单/撮合）"
-                      onClick={() => cliRef.current?.openInteractive()}
-                    >
-                      <span className="c-cli-trigger-prompt">&gt;_</span>
-                      <span>CLI</span>
-                    </button>
-                    <span className={`badge ${autoConfirm ? 'ok' : 'warn'}`}>
-                      {autoConfirm ? '自动撮合' : '人工审单'}
-                    </span>
-                  </div>
+                  <span className={`badge ${autoConfirm ? 'ok' : 'warn'}`}>
+                    {autoConfirm ? '自动撮合' : '人工审单'}
+                  </span>
                 </div>
                 <div className="seg-row c-seg">
                   {([
@@ -956,24 +929,24 @@ export function RoleCView() {
                         <button
                           type="button"
                           className="cmd tiny warn"
-                          disabled={dispatchControlsBusy}
-                          onClick={(ev) => {
+                          disabled={dispatchControlsBusy || splitLoadingId === o.id}
+                          onClick={async (ev) => {
                             ev.stopPropagation();
-                            const maxCapKg = Number(mem.maxPayloadCap ?? o.maxPayloadCap ?? 50);
-                            const weightKg = Number(o.weight_kg || 0);
-                            const minBatches = Math.max(2, Math.ceil(weightKg / Math.max(1, maxCapKg)));
-                            cliRef.current?.openSplitInteractive({
-                              orderId: o.id,
-                              fromName: fromTxt,
-                              toName: plotTxt,
-                              weightKg,
-                              maxCapKg,
-                              minBatches,
-                              suggestedBatches: Math.max(minBatches, suggestedBatches),
-                            });
+                            setSplitLoadingId(o.id);
+                            try {
+                              const plan = await fetchSplitPreviewPlan(o.id);
+                              setSplitPreview(plan);
+                            } catch (err) {
+                              await showAlert(err instanceof Error ? err.message : '拆单组合寻优失败', {
+                                title: '超载拆单预览失败',
+                                tone: 'bad',
+                              });
+                            } finally {
+                              setSplitLoadingId(null);
+                            }
                           }}
                         >
-                          {`✓ 确认拆合为 ${suggestedBatches} 批次 (终端指定批次)`}
+                          {splitLoadingId === o.id ? '四约束组合寻优中…' : `✓ 确认拆合为 ${suggestedBatches} 批次 (四约束寻优)`}
                         </button>
                       </div>
                     )}
@@ -988,15 +961,11 @@ export function RoleCView() {
                             onClick={(ev) => {
                               ev.stopPropagation();
                               if (manualMatching) {
-                                openOrderMatchViaCli(
-                                  { orderId: o.id, fromName: fromTxt, toName: plotTxt, weightKg: Number(o.weight_kg || 0) },
-                                  '/api/orders/confirm',
-                                  {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ orderId: o.id, action: 'match', mode: cDispatchMode }),
-                                  }
-                                );
+                                void openOrderMatch('/api/orders/confirm', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ orderId: o.id, action: 'match', mode: cDispatchMode }),
+                                });
                               } else {
                                 void confirmForAutomaticMatching(o.id, needsPayment);
                               }
@@ -1012,8 +981,7 @@ export function RoleCView() {
                                 className={`cmd tiny${!manualMatching && matchFailure ? ' warn' : ''}`}
                                 onClick={(ev) => {
                                   ev.stopPropagation();
-                                  openOrderMatchViaCli(
-                                    { orderId: o.id, fromName: fromTxt, toName: plotTxt, weightKg: Number(o.weight_kg || 0) },
+                                  void openOrderMatch(
                                     '/api/orders/score?' + new URLSearchParams({ orderId: o.id, mode: cDispatchMode }),
                                     { cache: 'no-store' }
                                   );
@@ -1606,25 +1574,22 @@ export function RoleCView() {
                                   type="button"
                                   className="cmd tiny warn business-override c-mt-override-btn c-mt-cta-glow"
                                   disabled={dispatchControlsBusy || isMelt || !matchVerified}
-                                  title={matchVerified ? '前四项约束全部达标，点击将唤起内核终端执行经营特批派单' : '正在同步最新五约束校核…'}
-                                  onClick={() => {
-                                    const orderId = pending.order.id;
-                                    const droneId = c.drone;
-                                    const model = c.model || 'DJI T100S';
-                                    cliRef.current?.runOverrideSequence({
-                                      orderId,
-                                      fromName: pendingFromName,
-                                      toName: pendingToName,
+                                  title={matchVerified ? '前四项约束全部达标，点击可经营特批放行第⑤项毛利约束' : '正在同步最新五约束校核…'}
+                                  onClick={() =>
+                                    setOverrideConfirm({
+                                      orderId: pending.order.id,
+                                      fromPort: pendingFromName,
+                                      toPort: pendingToName,
                                       weightKg: pending.order.weight_kg,
-                                      droneId,
-                                      model,
+                                      droneId: c.drone,
+                                      model: c.model || 'DJI T100S',
+                                      yearSorties: Number(c.year_sorties ?? 0),
                                       estRevenue: c.est_revenue,
                                       unitCost: c.unit_cost,
                                       estMargin: c.est_margin,
                                       mode: cDispatchMode,
-                                      executeOverride: () => executeOverrideDispatchRequest(orderId, droneId, cDispatchMode),
-                                    });
-                                  }}
+                                    })
+                                  }
                                 >
                                   经营特批派单
                                 </button>
@@ -1689,36 +1654,14 @@ export function RoleCView() {
                   原始批量 <b>{splitPreview.originalKg} kg</b>（超单机上限 {splitPreview.maxSinglePayloadKg} kg）→ 裂变为 <b>{splitPreview.sorties}</b> 个均衡子分单 · 装载均衡度 <b style={{ color: '#5fffe0' }}>{splitPreview.loadBalancePct}%</b>
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                <button
-                  type="button"
-                  className="cmd tiny warn"
-                  disabled={splitConfirming}
-                  onClick={() => {
-                    const cur = splitPreview;
-                    setSplitPreview(null);
-                    cliRef.current?.openSplitInteractive({
-                      orderId: cur.orderId,
-                      fromName: cur.fromName,
-                      toName: cur.toName,
-                      weightKg: cur.originalKg,
-                      maxCapKg: cur.maxSinglePayloadKg,
-                      minBatches: cur.minRequiredBatches ?? Math.max(2, Math.ceil(cur.originalKg / Math.max(1, cur.maxSinglePayloadKg))),
-                      suggestedBatches: cur.sorties,
-                    });
-                  }}
-                >
-                  &gt;_ 终端重设批次
-                </button>
-                <button
-                  type="button"
-                  className="cmd tiny"
-                  disabled={splitConfirming}
-                  onClick={() => setSplitPreview(null)}
-                >
-                  关闭 ✕
-                </button>
-              </div>
+              <button
+                type="button"
+                className="cmd tiny"
+                disabled={splitConfirming}
+                onClick={() => setSplitPreview(null)}
+              >
+                关闭 ✕
+              </button>
             </div>
 
             <div className="c-split-algo-banner">
