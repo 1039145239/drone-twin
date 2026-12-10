@@ -1280,7 +1280,258 @@ body[data-role="D"] .vignette {
     0 18px 44px rgba(0, 0, 0, 0.56);
 }
 .panel-left { left: 14px; bottom: 18px; }
-.panel-right { right: 14px; bottom: 70px; }
+.panel-right { right: 14px; bottom: 72px; }
+
+/* ---- 右下角全景 / 沉浸 / 实时数据全息快捷指令槽（与右栏等宽贴齐、零重叠） ---- */
+.quick-dock {
+  right: 14px;
+  bottom: 18px;
+  z-index: 22;
+  width: clamp(248px, 22vw, 310px);
+  max-width: none;
+  height: 44px;
+  padding: 4px;
+  gap: 5px;
+  align-items: stretch;
+  justify-content: space-between;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 229, 255, 0.3);
+  background:
+    linear-gradient(90deg, #00e5ff 10px, transparent 10px) 0 0 / 100% 2px no-repeat,
+    linear-gradient(180deg, #00e5ff 10px, transparent 10px) 0 0 / 2px 100% no-repeat,
+    linear-gradient(270deg, #00e5ff 10px, transparent 10px) 100% 0 / 100% 2px no-repeat,
+    linear-gradient(180deg, #00e5ff 10px, transparent 10px) 100% 0 / 2px 100% no-repeat,
+    linear-gradient(90deg, #00e5ff 10px, transparent 10px) 0 100% / 100% 2px no-repeat,
+    linear-gradient(0deg, #00e5ff 10px, transparent 10px) 0 100% / 2px 100% no-repeat,
+    linear-gradient(270deg, #00e5ff 10px, transparent 10px) 100% 100% / 100% 2px no-repeat,
+    linear-gradient(0deg, #00e5ff 10px, transparent 10px) 100% 100% / 2px 100% no-repeat,
+    linear-gradient(180deg, rgba(4, 20, 48, 0.9) 0%, rgba(3, 12, 30, 0.95) 100%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow:
+    inset 0 1px 0 rgba(126, 249, 255, 0.14),
+    inset 0 0 18px rgba(0, 229, 255, 0.08),
+    0 12px 30px rgba(0, 0, 0, 0.56);
+  pointer-events: auto;
+  box-sizing: border-box;
+}
+
+@media (max-width: 1400px) {
+  .quick-dock {
+    width: clamp(220px, 22vw, 276px);
+    max-width: none;
+    height: 42px;
+    padding: 4px;
+    gap: 4px;
+  }
+}
+
+body[data-role="A"] .quick-dock,
+body[data-role="D"] .quick-dock {
+  display: none !important;
+}
+
+.quick-dock .drawer-btn {
+  --qd-accent: #22e5ff;
+  --qd-accent-soft: rgba(34, 229, 255, 0.22);
+  --qd-accent-glow: rgba(34, 229, 255, 0.42);
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  padding: 0 7px;
+  gap: 5px;
+  overflow: hidden;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  background: linear-gradient(180deg, rgba(10, 34, 68, 0.72) 0%, rgba(5, 19, 44, 0.86) 100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: #d6f1ff;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  box-shadow: inset 0 1px 0 rgba(160, 240, 255, 0.1);
+  transition:
+    color 0.2s ease,
+    border-color 0.22s ease,
+    background 0.22s ease,
+    box-shadow 0.24s ease,
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.24s ease;
+}
+
+@media (max-width: 1400px) {
+  .quick-dock .drawer-btn {
+    padding: 0 5px;
+    gap: 4px;
+    font-size: 10.5px;
+    letter-spacing: 0.01em;
+  }
+}
+
+/* 底部激光指示条 */
+.quick-dock .drawer-btn::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--qd-accent), transparent);
+  box-shadow: 0 0 8px var(--qd-accent-glow);
+  transform: translateX(-50%);
+  opacity: 0;
+  transition: width 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+  pointer-events: none;
+}
+
+/* 全息斜向扫光 */
+.quick-dock .drawer-btn::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  left: -75%;
+  width: 48%;
+  height: 140%;
+  background: linear-gradient(105deg, transparent 0%, rgba(255, 255, 255, 0.24) 50%, transparent 100%);
+  transform: skewX(-20deg);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.quick-dock .drawer-btn svg {
+  width: 13.5px;
+  height: 13.5px;
+  color: var(--qd-accent);
+  filter: drop-shadow(0 0 5px var(--qd-accent-soft));
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.22s ease, color 0.2s ease;
+}
+
+.quick-dock .drawer-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 三个按键独立全息色相区分 */
+#panorama-btn {
+  --qd-accent: #22e5ff;
+  --qd-accent-soft: rgba(34, 229, 255, 0.24);
+  --qd-accent-glow: rgba(34, 229, 255, 0.5);
+}
+
+#focus-btn {
+  --qd-accent: #a78bfa;
+  --qd-accent-soft: rgba(167, 139, 250, 0.24);
+  --qd-accent-glow: rgba(167, 139, 250, 0.52);
+}
+
+#drawer-btn {
+  flex: 1.42 1 0;
+  --qd-accent: #2be08a;
+  --qd-accent-soft: rgba(43, 224, 138, 0.24);
+  --qd-accent-glow: rgba(43, 224, 138, 0.5);
+}
+
+.quick-dock .drawer-btn:hover {
+  color: #ffffff;
+  border-color: var(--qd-accent);
+  background:
+    radial-gradient(circle at 50% 0%, var(--qd-accent-soft), transparent 72%),
+    linear-gradient(180deg, rgba(16, 48, 90, 0.92) 0%, rgba(7, 24, 54, 0.96) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 0 14px var(--qd-accent-soft),
+    0 4px 12px rgba(0, 0, 0, 0.36);
+  transform: translateY(-1px);
+}
+
+.quick-dock .drawer-btn:hover::before,
+.quick-dock .drawer-btn.is-pulse::before {
+  width: 68%;
+  opacity: 1;
+}
+
+.quick-dock .drawer-btn:hover::after {
+  opacity: 1;
+  animation: qdShimmer 0.58s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+#panorama-btn:hover svg {
+  transform: rotate(28deg) scale(1.1);
+  filter: drop-shadow(0 0 8px var(--qd-accent-glow));
+}
+
+#focus-btn:hover svg {
+  transform: scale(1.14);
+  filter: drop-shadow(0 0 8px var(--qd-accent-glow));
+}
+
+#drawer-btn:hover svg {
+  transform: translateY(-1.5px) scale(1.1);
+  filter: drop-shadow(0 0 8px var(--qd-accent-glow));
+}
+
+.quick-dock .drawer-btn:active {
+  transform: scale(0.95);
+}
+
+.quick-dock .drawer-btn.is-pulse {
+  border-color: var(--qd-accent);
+  box-shadow:
+    inset 0 0 12px var(--qd-accent-soft),
+    0 0 18px var(--qd-accent-glow);
+}
+
+@keyframes qdShimmer {
+  0% { left: -75%; opacity: 0; }
+  25% { opacity: 0.9; }
+  100% { left: 135%; opacity: 0; }
+}
+
+/* 沉浸模式：隐藏底座框，仅保留轻盈半透明退出按钮 */
+body.focus .quick-dock {
+  width: auto;
+  height: auto;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: none;
+}
+
+body.focus .quick-dock .drawer-btn.focus-btn {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  opacity: 0.34;
+  filter: blur(0.3px);
+  color: rgba(214, 241, 255, 0.88);
+  background: rgba(6, 20, 44, 0.56);
+  border: 1px solid rgba(167, 139, 250, 0.38);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+body.focus .quick-dock .drawer-btn.focus-btn:hover,
+body.focus .quick-dock .drawer-btn.focus-btn:focus-visible {
+  opacity: 1;
+  filter: none;
+  color: #031322;
+  background: linear-gradient(135deg, #22e5ff, #818cf8);
+  border-color: rgba(255, 255, 255, 0.52);
+  box-shadow: 0 0 22px rgba(34, 229, 255, 0.48), 0 8px 20px rgba(0, 0, 0, 0.42);
+}
+
+body.focus .quick-dock .drawer-btn.focus-btn:hover svg {
+  color: #031322;
+  filter: none;
+}
 .c-drone-float {
   top: 128px;
   right: calc(clamp(286px, 22vw, 310px) + 26px);

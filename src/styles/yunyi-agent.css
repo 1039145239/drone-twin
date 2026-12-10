@@ -11,11 +11,11 @@ body.nfz-drawing-overlay #yunyi-agent-drawer {
   display: none !important;
 }
 
-/* --- 右下角可拖动全息悬浮光球 --- */
+/* --- 右下角可拖动全息悬浮光球（B/C 岗默认避让右侧指令栏与底栏，拖动后按用户位置驻留） --- */
 .ya-orb {
   position: fixed;
-  right: 20px;
-  bottom: 72px;
+  right: 22px;
+  bottom: 20px;
   z-index: 58;
   display: inline-flex;
   align-items: center;
@@ -36,8 +36,30 @@ body.nfz-drawing-overlay #yunyi-agent-drawer {
     0 12px 32px rgba(0, 0, 0, 0.55),
     0 0 24px rgba(0, 229, 255, 0.28),
     inset 0 1px 0 rgba(165, 243, 252, 0.32);
-  transition: box-shadow 220ms ease, border-color 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: box-shadow 220ms ease, border-color 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
   animation: ya-orb-float 3.8s ease-in-out infinite;
+}
+
+body[data-role="B"] .ya-orb,
+body[data-role="C"] .ya-orb {
+  right: calc(clamp(248px, 22vw, 310px) + 28px);
+  bottom: 112px;
+}
+
+@media (max-width: 1400px) {
+  body[data-role="B"] .ya-orb,
+  body[data-role="C"] .ya-orb {
+    right: calc(clamp(220px, 22vw, 276px) + 22px);
+    bottom: 112px;
+  }
+}
+
+body.focus .ya-orb {
+  opacity: 0.24;
+}
+
+body.focus .ya-orb:hover {
+  opacity: 1;
 }
 
 .ya-orb:hover {

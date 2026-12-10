@@ -85,7 +85,12 @@ export function createCameraController({
   const focusBtn = document.getElementById('focus-btn');
 
   function toggleFocus() {
-    document.body.classList.toggle('focus');
+    const on = document.body.classList.toggle('focus');
+    if (focusBtn) {
+      focusBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      const label = focusBtn.querySelector('span');
+      if (label) label.textContent = on ? '退出沉浸' : '沉浸';
+    }
   }
   focusBtn?.addEventListener('click', toggleFocus);
 
@@ -286,7 +291,12 @@ export function createCameraController({
     }
   });
 
-  document.getElementById('panorama-btn')?.addEventListener('click', () => {
+  const panoramaBtn = document.getElementById('panorama-btn');
+  panoramaBtn?.addEventListener('click', () => {
+    panoramaBtn.classList.remove('is-pulse');
+    void panoramaBtn.offsetWidth;
+    panoramaBtn.classList.add('is-pulse');
+    window.setTimeout(() => panoramaBtn.classList.remove('is-pulse'), 520);
     flyToPanorama();
   });
 
