@@ -11,7 +11,7 @@ body.nfz-drawing-overlay #yunyi-agent-drawer {
   display: none !important;
 }
 
-/* --- 右下角全息悬浮光球 --- */
+/* --- 右下角可拖动全息悬浮光球 --- */
 .ya-orb {
   position: fixed;
   right: 20px;
@@ -20,31 +20,44 @@ body.nfz-drawing-overlay #yunyi-agent-drawer {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 14px 6px 7px;
+  padding: 5px 15px 5px 6px;
   border-radius: 999px;
   border: 1px solid rgba(56, 228, 255, 0.56);
   background:
-    radial-gradient(circle at 22% 50%, rgba(168, 85, 247, 0.34), transparent 58%),
-    linear-gradient(135deg, rgba(6, 24, 54, 0.92), rgba(8, 16, 44, 0.94));
+    radial-gradient(circle at 24% 50%, rgba(139, 92, 246, 0.32), transparent 56%),
+    linear-gradient(135deg, rgba(6, 24, 54, 0.94), rgba(8, 16, 44, 0.96));
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   color: #e9fbff;
-  cursor: pointer;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
   box-shadow:
     0 12px 32px rgba(0, 0, 0, 0.55),
     0 0 24px rgba(0, 229, 255, 0.28),
     inset 0 1px 0 rgba(165, 243, 252, 0.32);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease, border-color 220ms ease;
-  animation: ya-orb-float 3.6s ease-in-out infinite;
+  transition: box-shadow 220ms ease, border-color 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: ya-orb-float 3.8s ease-in-out infinite;
 }
 
 .ya-orb:hover {
-  transform: translateY(-3px) scale(1.03);
-  border-color: rgba(95, 255, 224, 0.88);
+  border-color: rgba(95, 255, 224, 0.9);
   box-shadow:
     0 16px 38px rgba(0, 0, 0, 0.62),
     0 0 34px rgba(95, 255, 224, 0.45),
     0 0 18px rgba(168, 85, 247, 0.35);
+}
+
+.ya-orb.is-dragging {
+  cursor: grabbing;
+  animation: none;
+  transition: none;
+  transform: scale(1.04);
+  border-color: #5fffe0;
+  box-shadow:
+    0 20px 44px rgba(0, 0, 0, 0.68),
+    0 0 38px rgba(95, 255, 224, 0.58),
+    0 0 22px rgba(168, 85, 247, 0.45);
 }
 
 .ya-orb.is-alert {
@@ -54,52 +67,59 @@ body.nfz-drawing-overlay #yunyi-agent-drawer {
     0 0 28px rgba(255, 152, 56, 0.42);
 }
 
-.ya-orb-core {
+/* 严格同心的 44x44 全息球体容器，彻底杜绝轨道偏心与外溢穿帮 */
+.ya-orb-globe {
   position: relative;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.ya-orb-halo {
+  position: absolute;
+  inset: 0;
   border-radius: 50%;
-  background:
-    radial-gradient(circle at 32% 28%, #9ef7ff, #00c4ff 45%, #6d28d9 95%);
-  color: #031528;
-  box-shadow:
-    0 0 18px rgba(0, 229, 255, 0.72),
-    inset 0 0 10px rgba(255, 255, 255, 0.65);
-  z-index: 2;
+  background: radial-gradient(circle, rgba(0, 229, 255, 0.34), rgba(139, 92, 246, 0.14) 55%, transparent 74%);
+  pointer-events: none;
 }
 
 .ya-orb-ring {
   position: absolute;
-  left: 7px;
-  top: 50%;
-  width: 40px;
-  height: 40px;
-  margin-top: -20px;
   border-radius: 50%;
   pointer-events: none;
+  box-sizing: border-box;
 }
 
 .ya-orb-ring.outer {
-  inset: auto;
-  left: 2px;
-  width: 50px;
-  height: 50px;
-  margin-top: -25px;
-  border: 1.5px dashed rgba(95, 255, 224, 0.65);
+  inset: 1px;
+  border: 1.5px dashed rgba(95, 255, 224, 0.72);
   animation: ya-spin 9s linear infinite;
 }
 
 .ya-orb-ring.inner {
-  left: 4px;
-  width: 46px;
-  height: 46px;
-  margin-top: -23px;
-  border: 1px solid rgba(192, 132, 252, 0.58);
-  border-left-color: transparent;
-  border-right-color: transparent;
-  animation: ya-spin-rev 5.4s linear infinite;
+  inset: 4px;
+  border: 1.5px solid transparent;
+  border-top-color: rgba(192, 132, 252, 0.9);
+  border-bottom-color: rgba(56, 228, 255, 0.85);
+  animation: ya-spin-rev 4.6s linear infinite;
+}
+
+.ya-orb-core {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 30% 28%, #c8fbff, #00c4ff 48%, #6d28d9 96%);
+  color: #031528;
+  box-shadow:
+    0 0 14px rgba(0, 229, 255, 0.75),
+    inset 0 0 8px rgba(255, 255, 255, 0.72);
+  z-index: 2;
 }
 
 .ya-orb-tag {

@@ -93,6 +93,37 @@ interface BrowserSpeechRecognition {
   stop: () => void;
 }
 
+interface OrbPos {
+  x: number;
+  y: number;
+}
+
+const ORB_STORAGE_KEY = 'yunyi_agent_orb_pos_v1';
+
+function clampOrbPos(x: number, y: number, w = 138, h = 54): OrbPos {
+  if (typeof window === 'undefined') return { x, y };
+  const margin = 12;
+  return {
+    x: Math.max(margin, Math.min(window.innerWidth - w - margin, x)),
+    y: Math.max(60, Math.min(window.innerHeight - h - margin, y)),
+  };
+}
+
+function loadInitialOrbPos(): OrbPos | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(ORB_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { x?: number; y?: number };
+    if (Number.isFinite(parsed?.x) && Number.isFinite(parsed?.y)) {
+      return clampOrbPos(Number(parsed.x), Number(parsed.y));
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
 export function YunyiAgentDock() {
   const authUser = useTwinSelector((s) => s.authUser);
   const authGateOpen = useTwinSelector((s) => s.authGateOpen);
@@ -100,6 +131,8 @@ export function YunyiAgentDock() {
   const currentRole = useTwinSelector((s) => s.role);
 
   const [open, setOpen] = useState(false);
+  const [orbPos, setOrbPos] = useState<OrbPos | null>(() => loadInitialOrbPos());
+  const [dragging, setDragging] = useState(false);
   const [voiceOn, setVoiceOn] = useState(true);
   const [speaking, setSpeaking] = useState(false);
   const [listening, setListening] = useState(false);
@@ -122,7 +155,31 @@ export function YunyiAgentDock() {
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const recogRef = useRef<BrowserSpeechRecognition | null>(null);
+  const orbRef = useRef<HTMLButtonElement | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    width: number;
+    height: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
   const mountedRef = useRef(true);
+
+  useEffect(() => {
+    const onResize = () => {
+      setOrbPos((cur) => {
+        if (!cur) return cur;
+        const rect = orbRef.current?.getBoundingClientRect();
+        return clampOrbPos(cur.x, cur.y, rect?.width || 138, rect?.height || 54);
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -947,24 +1004,93 @@ export function YunyiAgentDock() {
 
   return createPortal(
     <>
-      {/* 右下角全息悬浮光球（未展开抽屉时显示） */}
+      {/* 右下角可自由拖动全息悬浮光球（未展开抽屉时显示） */}
       {!open && (
         <button
+          ref={orbRef}
           type="button"
           id="yunyi-agent-orb"
-          className={`ya-orb${alertPulse ? ' is-alert' : ''}`}
-          onClick={() => setOpen(true)}
-          aria-label="打开云翼智脑 AI Agent"
-          title="点击唤醒「云翼智脑 · AI Agent」"
+          className={`ya-orb${alertPulse ? ' is-alert' : ''}${dragging ? ' is-dragging' : ''}`}
+          style={orbPos ? { left: orbPos.x, top: orbPos.y, right: 'auto', bottom: 'auto' } : undefined}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            const el = e.currentTarget;
+            const rect = el.getBoundingClientRect();
+            el.setPointerCapture(e.pointerId);
+            dragRef.current = {
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              originX: rect.left,
+              originY: rect.top,
+              width: rect.width,
+              height: rect.height,
+              moved: false,
+            };
+          }}
+          onPointerMove={(e) => {
+            const d = dragRef.current;
+            if (!d || d.pointerId !== e.pointerId) return;
+            const dx = e.clientX - d.startX;
+            const dy = e.clientY - d.startY;
+            if (!d.moved && Math.hypot(dx, dy) >= 5) {
+              d.moved = true;
+              setDragging(true);
+            }
+            if (d.moved) {
+              const next = clampOrbPos(d.originX + dx, d.originY + dy, d.width, d.height);
+              setOrbPos(next);
+            }
+          }}
+          onPointerUp={(e) => {
+            const d = dragRef.current;
+            if (!d || d.pointerId !== e.pointerId) return;
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+            if (d.moved) {
+              suppressClickRef.current = true;
+              const next = clampOrbPos(
+                d.originX + (e.clientX - d.startX),
+                d.originY + (e.clientY - d.startY),
+                d.width,
+                d.height
+              );
+              setOrbPos(next);
+              try {
+                window.localStorage.setItem(ORB_STORAGE_KEY, JSON.stringify(next));
+              } catch {
+                /* ignore */
+              }
+            }
+            dragRef.current = null;
+            setDragging(false);
+          }}
+          onPointerCancel={() => {
+            dragRef.current = null;
+            setDragging(false);
+          }}
+          onClick={() => {
+            if (suppressClickRef.current) {
+              suppressClickRef.current = false;
+              return;
+            }
+            setOpen(true);
+          }}
+          aria-label="打开云翼智脑 AI Agent（支持拖动移动位置）"
+          title="拖动可自由移动位置 · 点击唤醒「云翼智脑 · AI Agent」"
         >
-          <span className="ya-orb-ring outer" aria-hidden="true" />
-          <span className="ya-orb-ring inner" aria-hidden="true" />
-          <span className="ya-orb-core" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 2a4 4 0 0 1 4 4v1a3 3 0 0 1 2 5.24A4 4 0 0 1 16 19h-1v2a1 1 0 0 1-2 0v-2h-2v2a1 1 0 0 1-2 0v-2H8a4 4 0 0 1-2-6.76A3 3 0 0 1 8 7V6a4 4 0 0 1 4-4Z" />
-              <circle cx="9.5" cy="11.5" r="1" fill="currentColor" />
-              <circle cx="14.5" cy="11.5" r="1" fill="currentColor" />
-            </svg>
+          <span className="ya-orb-globe" aria-hidden="true">
+            <span className="ya-orb-halo" />
+            <span className="ya-orb-ring outer" />
+            <span className="ya-orb-ring inner" />
+            <span className="ya-orb-core">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 2a4 4 0 0 1 4 4v1a3 3 0 0 1 2 5.24A4 4 0 0 1 16 19h-1v2a1 1 0 0 1-2 0v-2h-2v2a1 1 0 0 1-2 0v-2H8a4 4 0 0 1-2-6.76A3 3 0 0 1 8 7V6a4 4 0 0 1 4-4Z" />
+                <circle cx="9.5" cy="11.5" r="1" fill="currentColor" />
+                <circle cx="14.5" cy="11.5" r="1" fill="currentColor" />
+              </svg>
+            </span>
           </span>
           <span className="ya-orb-tag">
             <b>云翼智脑</b>
