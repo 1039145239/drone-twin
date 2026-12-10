@@ -12,6 +12,7 @@ const optionalNumber = number.nullish();
 const positiveTinyInt = number.pipe(z.int().min(1).max(127)).nullish();
 const nonnegativeNumber = number.pipe(z.number().nonnegative()).nullish();
 const count = z.union([z.literal('').transform(() => undefined), numericText.pipe(z.int().nonnegative())]).optional();
+const splitBatches = z.union([z.literal('').transform(() => undefined), number.pipe(z.int().min(2).max(8))]).nullish();
 const override = z.union([z.literal('').transform(() => 0), numericText.pipe(z.number())]).optional();
 const phone = z.union([text, z.int().transform(String)]).pipe(text.trim().regex(/^1\d{10}$/));
 const verificationCode = z.union([text.min(1), z.int().transform(String)]);
@@ -61,7 +62,7 @@ const reportExport = z.object({
 const getSchemas = {
   '/api/orders': z.object({ status: optionalText, limit: count }),
   '/api/orders/score': z.object({ ...orderId, mode }),
-  '/api/orders/split-preview': z.object(orderId),
+  '/api/orders/split-preview': z.object({ ...orderId, batches: splitBatches }),
   '/api/events': z.object({ limit: count }),
   '/api/replay': z.object({ sec: count }),
   '/api/a/analytics': z.object({ batteryDeltaPct: override, dailySorties: override, unitPrice: override }),
@@ -114,7 +115,7 @@ const postSchemas = {
   '/api/orders/cancel': z.object(orderId),
   '/api/orders/redispatch': z.object(orderId),
   '/api/orders/split-demo': z.object({ from_port: optionalText, to_port: optionalText, totalKg: optionalNumber }),
-  '/api/orders/confirm-split': z.object(orderId),
+  '/api/orders/confirm-split': z.object({ ...orderId, batches: splitBatches }),
   '/api/conflict/resolve': z.object({ a: id, b: id, action: z.enum(['descend', 'avoid', 'hold']).optional() }),
   '/api/conflict/push-b': z.object({ a: id, b: id }),
   '/api/demo/abort': empty,

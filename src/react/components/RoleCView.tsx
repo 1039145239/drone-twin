@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
 import { showAlert, showConfirm } from '../utils/dialog';
@@ -6,6 +6,7 @@ import { FleetPool } from './FleetPool';
 import { DroneCard } from './DroneCard';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
 import { SciFiViewportHud } from './HoloVisuals';
+import { DispatchCliTerminal, type DispatchCliHandle } from './DispatchCliTerminal';
 import { MATCH_FAILED_PREFIX } from '../../../shared/dispatch_stages.mjs';
 import type { OrderItem, OrderMatchPending, SplitOptimizationPlan } from '../../types/twin';
 
@@ -154,8 +155,8 @@ export function RoleCView() {
   const [drillNotice, setDrillNotice] = useState<{ text: string; targetTab?: RoleCTab } | null>(null);
   const [pendingPreflightIds, setPendingPreflightIds] = useState<string[]>([]);
   const [splitPreview, setSplitPreview] = useState<SplitOptimizationPlan | null>(null);
-  const [splitLoadingId, setSplitLoadingId] = useState<string | null>(null);
   const [splitConfirming, setSplitConfirming] = useState(false);
+  const cliRef = useRef<DispatchCliHandle | null>(null);
 
   const leftEl = typeof document !== 'undefined' ? document.getElementById('react-panel-left') : null;
   const rightEl = typeof document !== 'undefined' ? document.getElementById('react-panel-right') : null;
@@ -317,11 +318,33 @@ export function RoleCView() {
     }, 170);
   }
 
+  // C 岗全局快捷键：` 或 Ctrl/Cmd+K 随时呼出云翼内核终端（自动过滤输入框打字）
+  useEffect(() => {
+    if (role !== 'C' || !authenticated) return;
+    const onShortcut = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        Boolean(target) &&
+        (target!.tagName === 'INPUT' ||
+          target!.tagName === 'TEXTAREA' ||
+          target!.tagName === 'SELECT' ||
+          target!.isContentEditable);
+      if (isTyping) return;
+      if ((e.key === '`' && !e.ctrlKey && !e.metaKey && !e.altKey) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
+        e.preventDefault();
+        cliRef.current?.openInteractive();
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, [role, authenticated]);
+
   // Close override confirmation modal (or match modal) on Escape
   useEffect(() => {
     if (!overrideConfirm && !(pending && canShowMatch)) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (cliRef.current?.isOpen()) return;
       if (overrideConfirm) {
         if (!businessDispatching) closeOverrideModal();
       } else if (pending && canShowMatch) {
@@ -347,18 +370,114 @@ export function RoleCView() {
   const dispatchControlsBusy = switchingDispatchMode || cancellingOrderId !== null || businessDispatching;
   const matchVerified = Boolean(matchKey && verifiedMatch === matchKey);
 
-  async function openOrderMatch(url: string, options: RequestInit) {
-    try {
-      const r = await fetch(url, options);
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.error || '撮合请求失败');
-      setVerifiedMatch(null);
-      setPending(data as OrderMatchPending);
-      setActiveTab('dispatch');
-    } catch (e) {
-      await showAlert(e instanceof Error ? e.message : '撮合请求失败', { title: '撮合请求失败', tone: 'bad' });
+  async function fetchOrderMatchData(url: string, options: RequestInit): Promise<OrderMatchPending> {
+    const r = await fetch(url, options);
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || '撮合请求失败');
+    void refreshOrdersAndSnap();
+    return data as OrderMatchPending;
+  }
+
+  function openOrderMatchViaCli(
+    orderMeta: { orderId: string; fromName: string; toName: string; weightKg: number },
+    url: string,
+    options: RequestInit
+  ) {
+    if (!cliRef.current) {
+      void fetchOrderMatchData(url, options)
+        .then((data) => {
+          setVerifiedMatch(null);
+          setPending(data);
+          setActiveTab('dispatch');
+        })
+        .catch((e) => {
+          void showAlert(e instanceof Error ? e.message : '撮合请求失败', { title: '撮合请求失败', tone: 'bad' });
+        });
+      return;
     }
+    cliRef.current.runMatchSequence({
+      ...orderMeta,
+      mode: cDispatchMode,
+      fetchMatch: () => fetchOrderMatchData(url, options),
+      onComplete: (data) => {
+        setVerifiedMatch(null);
+        setPending(data);
+        setActiveTab('dispatch');
+      },
+    });
+  }
+
+  async function executeOverrideDispatchRequest(orderId: string, droneId: string, mode: 'auto' | 'confirm_b') {
+    setBusinessDispatching(true);
+    try {
+      const res = await fetch('/api/orders/dispatch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId, droneId, mode, businessOverride: true }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        taskId?: string | number | null;
+        drone?: string;
+        mode?: string;
+        queuedCount?: number;
+        waitingReason?: string;
+        businessOverride?: boolean;
+      };
+      if (!res.ok || !data.ok) throw new Error(data.error || '经营特批派单失败');
+      setPending((current) => (current?.order.id === orderId ? null : current));
+      setVerifiedMatch(null);
+      const count = data.queuedCount ?? 0;
+      if (data.taskId) {
+        const stage =
+          data.mode === 'confirm_b'
+            ? '等待 B 岗安检'
+            : manualTakeoffGate
+              ? '等待 B 岗起飞放行'
+              : '按指令自动飞行';
+        setCDispatchNotice(
+          `${orderId} 已经营特批派给 ${data.drone}，${stage}${count ? `。同组另有 ${count} 个架次已入队` : ''}`
+        );
+      } else {
+        const stage = data.mode === 'confirm_b' ? '等待派给 B 岗' : '等待自动派单';
+        setCDispatchNotice(
+          `${orderId} · ${count} 架次已入队，${stage}${data.waitingReason ? `。${data.waitingReason}` : ''}`
+        );
+      }
+      await refreshOrdersAndSnap();
+      return data;
+    } finally {
+      setBusinessDispatching(false);
+    }
+  }
+
+  async function fetchSplitPreviewPlan(orderId: string, batches?: number): Promise<SplitOptimizationPlan> {
+    const qs = new URLSearchParams({ orderId });
+    if (batches != null) qs.set('batches', String(batches));
+    const r = await fetch(`/api/orders/split-preview?${qs.toString()}`, { cache: 'no-store' });
+    const j = (await r.json()) as { ok?: boolean; error?: string; plan?: SplitOptimizationPlan };
+    if (!r.ok || !j.ok || !j.plan) throw new Error(j.error || '组合寻优拆单计算失败');
+    return j.plan;
+  }
+
+  async function commitSplitOrderRequest(orderId: string, batches?: number) {
+    const payload: { orderId: string; batches?: number } = { orderId };
+    if (batches != null) payload.batches = batches;
+    const r = await fetch('/api/orders/confirm-split', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const j = (await r.json()) as { ok?: boolean; error?: string; sorties?: number; originalKg?: number; plan?: SplitOptimizationPlan };
+    if (!r.ok || !j.ok) throw new Error(j.error || '拆单失败');
+    setCDispatchNotice(
+      `超载单 ${orderId} (${j.originalKg ?? j.plan?.originalKg ?? '—'}kg) 已耗时 ${j.plan?.elapsedSec ?? '0.01'}s 裂变为 ${
+        j.sorties || j.plan?.sorties || batches || 2
+      } 个均衡子分单${j.plan ? `（均衡度 ${j.plan.loadBalancePct}%）` : ''}`
+    );
     await refreshOrdersAndSnap();
+    return j;
   }
 
   async function sendDispatchAction(url: string, orderId: string, values: Record<string, unknown>, confirmationNotice?: string) {
@@ -626,9 +745,20 @@ export function RoleCView() {
               <div className="c-mode-card">
                 <div className="c-mode-head">
                   <span className="c-mode-title">订单确认与派单策略</span>
-                  <span className={`badge ${autoConfirm ? 'ok' : 'warn'}`}>
-                    {autoConfirm ? '自动撮合' : '人工审单'}
-                  </span>
+                  <div className="c-mode-head-right">
+                    <button
+                      type="button"
+                      className="c-cli-trigger-btn"
+                      title="打开云翼调度内核终端（快捷键 ` 或 Ctrl+K，一条命令切换模式/拆单/撮合）"
+                      onClick={() => cliRef.current?.openInteractive()}
+                    >
+                      <span className="c-cli-trigger-prompt">&gt;_</span>
+                      <span>CLI</span>
+                    </button>
+                    <span className={`badge ${autoConfirm ? 'ok' : 'warn'}`}>
+                      {autoConfirm ? '自动撮合' : '人工审单'}
+                    </span>
+                  </div>
                 </div>
                 <div className="seg-row c-seg">
                   {([
@@ -826,28 +956,24 @@ export function RoleCView() {
                         <button
                           type="button"
                           className="cmd tiny warn"
-                          disabled={dispatchControlsBusy || splitLoadingId === o.id}
-                          onClick={async (ev) => {
+                          disabled={dispatchControlsBusy}
+                          onClick={(ev) => {
                             ev.stopPropagation();
-                            setSplitLoadingId(o.id);
-                            try {
-                              const r = await fetch(`/api/orders/split-preview?orderId=${encodeURIComponent(o.id)}`, {
-                                cache: 'no-store',
-                              });
-                              const j = (await r.json()) as { ok?: boolean; error?: string; plan?: SplitOptimizationPlan };
-                              if (!r.ok || !j.ok || !j.plan) throw new Error(j.error || '组合寻优拆单计算失败');
-                              setSplitPreview(j.plan);
-                            } catch (err) {
-                              await showAlert(err instanceof Error ? err.message : '拆单组合寻优失败', {
-                                title: '超载拆单预览失败',
-                                tone: 'bad',
-                              });
-                            } finally {
-                              setSplitLoadingId(null);
-                            }
+                            const maxCapKg = Number(mem.maxPayloadCap ?? o.maxPayloadCap ?? 50);
+                            const weightKg = Number(o.weight_kg || 0);
+                            const minBatches = Math.max(2, Math.ceil(weightKg / Math.max(1, maxCapKg)));
+                            cliRef.current?.openSplitInteractive({
+                              orderId: o.id,
+                              fromName: fromTxt,
+                              toName: plotTxt,
+                              weightKg,
+                              maxCapKg,
+                              minBatches,
+                              suggestedBatches: Math.max(minBatches, suggestedBatches),
+                            });
                           }}
                         >
-                          {splitLoadingId === o.id ? '四约束组合寻优中…' : `✓ 确认拆合为 ${suggestedBatches} 批次 (四约束寻优)`}
+                          {`✓ 确认拆合为 ${suggestedBatches} 批次 (终端指定批次)`}
                         </button>
                       </div>
                     )}
@@ -862,11 +988,15 @@ export function RoleCView() {
                             onClick={(ev) => {
                               ev.stopPropagation();
                               if (manualMatching) {
-                                void openOrderMatch('/api/orders/confirm', {
-                                  method: 'POST',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ orderId: o.id, action: 'match', mode: cDispatchMode }),
-                                });
+                                openOrderMatchViaCli(
+                                  { orderId: o.id, fromName: fromTxt, toName: plotTxt, weightKg: Number(o.weight_kg || 0) },
+                                  '/api/orders/confirm',
+                                  {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ orderId: o.id, action: 'match', mode: cDispatchMode }),
+                                  }
+                                );
                               } else {
                                 void confirmForAutomaticMatching(o.id, needsPayment);
                               }
@@ -882,7 +1012,8 @@ export function RoleCView() {
                                 className={`cmd tiny${!manualMatching && matchFailure ? ' warn' : ''}`}
                                 onClick={(ev) => {
                                   ev.stopPropagation();
-                                  void openOrderMatch(
+                                  openOrderMatchViaCli(
+                                    { orderId: o.id, fromName: fromTxt, toName: plotTxt, weightKg: Number(o.weight_kg || 0) },
                                     '/api/orders/score?' + new URLSearchParams({ orderId: o.id, mode: cDispatchMode }),
                                     { cache: 'no-store' }
                                   );
@@ -1475,22 +1606,25 @@ export function RoleCView() {
                                   type="button"
                                   className="cmd tiny warn business-override c-mt-override-btn c-mt-cta-glow"
                                   disabled={dispatchControlsBusy || isMelt || !matchVerified}
-                                  title={matchVerified ? '前四项约束全部达标，点击可经营特批放行第⑤项毛利约束' : '正在同步最新五约束校核…'}
-                                  onClick={() =>
-                                    setOverrideConfirm({
-                                      orderId: pending.order.id,
-                                      fromPort: pendingFromName,
-                                      toPort: pendingToName,
+                                  title={matchVerified ? '前四项约束全部达标，点击将唤起内核终端执行经营特批派单' : '正在同步最新五约束校核…'}
+                                  onClick={() => {
+                                    const orderId = pending.order.id;
+                                    const droneId = c.drone;
+                                    const model = c.model || 'DJI T100S';
+                                    cliRef.current?.runOverrideSequence({
+                                      orderId,
+                                      fromName: pendingFromName,
+                                      toName: pendingToName,
                                       weightKg: pending.order.weight_kg,
-                                      droneId: c.drone,
-                                      model: c.model || 'DJI T100S',
-                                      yearSorties: Number(c.year_sorties ?? 0),
+                                      droneId,
+                                      model,
                                       estRevenue: c.est_revenue,
                                       unitCost: c.unit_cost,
                                       estMargin: c.est_margin,
                                       mode: cDispatchMode,
-                                    })
-                                  }
+                                      executeOverride: () => executeOverrideDispatchRequest(orderId, droneId, cDispatchMode),
+                                    });
+                                  }}
                                 >
                                   经营特批派单
                                 </button>
@@ -1555,14 +1689,36 @@ export function RoleCView() {
                   原始批量 <b>{splitPreview.originalKg} kg</b>（超单机上限 {splitPreview.maxSinglePayloadKg} kg）→ 裂变为 <b>{splitPreview.sorties}</b> 个均衡子分单 · 装载均衡度 <b style={{ color: '#5fffe0' }}>{splitPreview.loadBalancePct}%</b>
                 </div>
               </div>
-              <button
-                type="button"
-                className="cmd tiny"
-                disabled={splitConfirming}
-                onClick={() => setSplitPreview(null)}
-              >
-                关闭 ✕
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="cmd tiny warn"
+                  disabled={splitConfirming}
+                  onClick={() => {
+                    const cur = splitPreview;
+                    setSplitPreview(null);
+                    cliRef.current?.openSplitInteractive({
+                      orderId: cur.orderId,
+                      fromName: cur.fromName,
+                      toName: cur.toName,
+                      weightKg: cur.originalKg,
+                      maxCapKg: cur.maxSinglePayloadKg,
+                      minBatches: cur.minRequiredBatches ?? Math.max(2, Math.ceil(cur.originalKg / Math.max(1, cur.maxSinglePayloadKg))),
+                      suggestedBatches: cur.sorties,
+                    });
+                  }}
+                >
+                  &gt;_ 终端重设批次
+                </button>
+                <button
+                  type="button"
+                  className="cmd tiny"
+                  disabled={splitConfirming}
+                  onClick={() => setSplitPreview(null)}
+                >
+                  关闭 ✕
+                </button>
+              </div>
             </div>
 
             <div className="c-split-algo-banner">
@@ -1638,18 +1794,8 @@ export function RoleCView() {
                 onClick={async () => {
                   setSplitConfirming(true);
                   try {
-                    const r = await fetch('/api/orders/confirm-split', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ orderId: splitPreview.orderId }),
-                    });
-                    const j = (await r.json()) as { ok?: boolean; error?: string; sorties?: number; plan?: SplitOptimizationPlan };
-                    if (!r.ok || !j.ok) throw new Error(j.error || '拆单失败');
-                    setCDispatchNotice(
-                      `超载单 ${splitPreview.orderId} (${splitPreview.originalKg}kg) 已耗时 ${j.plan?.elapsedSec ?? splitPreview.elapsedSec}s 裂变为 ${j.sorties || splitPreview.sorties} 个均衡子分单（均衡度 ${j.plan?.loadBalancePct ?? splitPreview.loadBalancePct}%）`
-                    );
+                    await commitSplitOrderRequest(splitPreview.orderId, splitPreview.requestedBatches ?? splitPreview.sorties);
                     setSplitPreview(null);
-                    await refreshOrdersAndSnap();
                   } catch (err) {
                     await showAlert(err instanceof Error ? err.message : '拆单确认失败', {
                       title: '超载拆单失败',
@@ -1760,6 +1906,61 @@ export function RoleCView() {
         </div>,
         document.body
       )}
+      <DispatchCliTerminal
+        ref={cliRef}
+        autoConfirm={autoConfirm}
+        dispatchMode={cDispatchMode}
+        orders={merged}
+        idleDroneCount={(snap?.drones || []).filter((d) => d.status === 'idle').length}
+        flyingDroneCount={snap?.moving ?? 0}
+        totalDroneCount={(snap?.drones || []).length}
+        isMeltdown={isMelt}
+        maxPayloadCap={Math.max(30, ...(snap?.drones || []).map((d) => Number(d.maxPayloadKg || 0)))}
+        onChangePolicy={async (changes) => {
+          const res = await fetch('/api/orders/confirm-mode', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(changes),
+          });
+          const result = await res.json();
+          if (!res.ok || !result.ok) throw new Error(result.error || '派单模式切换失败');
+          if (changes.defaultDispatchMode) setUserPickedMode(true);
+          setCDispatchMode(result.defaultDispatchMode);
+          setCDispatchNotice(
+            `终端策略热更新：${(result.autoConfirmOrders ?? changes.autoConfirm ?? autoConfirm) ? '自动确认+撮合' : '人工审单'} · ${
+              result.defaultDispatchMode === 'confirm_b' ? '模式二·派给B岗' : '模式一·自动飞行'
+            }`
+          );
+          await refreshOrdersAndSnap();
+        }}
+        onOpenMatchOrder={async (orderId) => {
+          const target = merged.find((o) => o.id === orderId);
+          const isUnconf = target && (target.confirmStatus ?? 'confirmed') === 'unconfirmed';
+          if (isUnconf) {
+            return fetchOrderMatchData('/api/orders/confirm', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ orderId, action: 'match', mode: cDispatchMode }),
+            });
+          }
+          return fetchOrderMatchData(
+            '/api/orders/score?' + new URLSearchParams({ orderId, mode: cDispatchMode }),
+            { cache: 'no-store' }
+          );
+        }}
+        onCompleteMatch={(data) => {
+          setVerifiedMatch(null);
+          setPending(data);
+          setActiveTab('dispatch');
+        }}
+        onExecuteOverride={(orderId, droneId, mode) => executeOverrideDispatchRequest(orderId, droneId, mode)}
+        onPreviewSplit={(orderId, batches) => fetchSplitPreviewPlan(orderId, batches)}
+        onConfirmSplit={(orderId, batches) => commitSplitOrderRequest(orderId, batches)}
+        onOpenSplitPlan={(plan) => {
+          setSplitPreview(plan);
+          setActiveTab('dispatch');
+        }}
+      />
     </>
   );
 }

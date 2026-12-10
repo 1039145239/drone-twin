@@ -701,6 +701,8 @@ export interface SplitOptimizationPlan {
   toName: string;
   originalKg: number;
   maxSinglePayloadKg: number;
+  requestedBatches?: number | null;
+  minRequiredBatches?: number;
   sorties: number;
   weights: number[];
   legDistM: number;

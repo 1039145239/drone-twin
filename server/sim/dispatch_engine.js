@@ -662,12 +662,24 @@ function allocateBalancedWeights(totalKg, capacities) {
   return raw.map((h) => Number((h / 100).toFixed(2)));
 }
 
-function optimizeSplitPlan(order, { modelCosts = state.modelCosts } = {}) {
+function optimizeSplitPlan(order, { modelCosts = state.modelCosts, requestedBatches = null } = {}) {
   const t0 = performance.now();
   const from = state.ports.get(order.from_port);
   const to = state.ports.get(order.to_port);
   const totalKg = Number(order.weight_kg || 0);
   const maxCap = getMaxApprovedPayloadKg();
+  const minRequiredBatches = Math.max(2, Math.ceil(totalKg / Math.max(1, maxCap)));
+  let targetBatches = null;
+  if (requestedBatches != null && requestedBatches !== '') {
+    const parsed = Math.trunc(Number(requestedBatches));
+    if (!Number.isInteger(parsed) || parsed < 2 || parsed > 8) {
+      throw dispatchConflict('指定拆单批次数须为 2–8 之间的整数');
+    }
+    if (parsed < minRequiredBatches) {
+      throw dispatchConflict(`载重 ${totalKg}kg 超过单机上限 ${maxCap}kg，至少需拆为 ${minRequiredBatches} 批次（当前指定 ${parsed} 批不满足载荷硬约束）`);
+    }
+    targetBatches = parsed;
+  }
   const now = Date.now();
   const deliveryPlan = from && to
     ? planSafePath(from, to, { allowStartInside: false })
@@ -747,7 +759,7 @@ function optimizeSplitPlan(order, { modelCosts = state.modelCosts } = {}) {
   const topPool = eligible.slice(0, 12);
   let bestCombo = null;
   let bestObjective = Infinity;
-  const maxK = Math.min(6, topPool.length);
+  const maxK = Math.min(8, topPool.length);
 
   function searchCombo(start, targetK, picked, sumCap) {
     if (picked.length === targetK) {
@@ -775,9 +787,16 @@ function optimizeSplitPlan(order, { modelCosts = state.modelCosts } = {}) {
     }
   }
 
-  for (let k = 2; k <= maxK; k++) {
-    searchCombo(0, k, [], 0);
-    if (bestCombo) break; // 在满足四约束的前提下优先最小可行架次数，并在该架次内全局组合寻优
+  if (targetBatches != null) {
+    if (targetBatches <= topPool.length) {
+      searchCombo(0, targetBatches, [], 0);
+    }
+  } else {
+    const autoMaxK = Math.min(6, topPool.length);
+    for (let k = 2; k <= autoMaxK; k++) {
+      searchCombo(0, k, [], 0);
+      if (bestCombo) break; // 在满足四约束的前提下优先最小可行架次数，并在该架次内全局组合寻优
+    }
   }
 
   let assignments = [];
@@ -811,14 +830,19 @@ function optimizeSplitPlan(order, { modelCosts = state.modelCosts } = {}) {
       };
     });
   } else {
-    // 若在线空闲运力总载荷暂不足以一次性全覆盖，按最小必要架次均衡拆分并标记待补位运力
+    // 若在线空闲运力总载荷暂不足以一次性全覆盖，按目标架次或最小必要架次均衡拆分并标记待补位运力
     const eachMax = Math.min(45, maxCap);
-    const sorties = Math.max(2, Math.ceil(totalKg / eachMax));
-    const caps = Array.from({ length: sorties }, (_, idx) => eligible[idx]?.maxPayloadKg || eachMax);
+    const sorties = targetBatches ?? Math.max(2, Math.ceil(totalKg / eachMax));
+    const minAvgCap = Math.min(maxCap, Math.ceil(totalKg / sorties));
+    const slotCapDefault = Math.max(eachMax, minAvgCap);
+    const caps = Array.from({ length: sorties }, (_, idx) => {
+      const candidateCap = eligible[idx]?.maxPayloadKg;
+      return candidateCap && candidateCap >= minAvgCap ? candidateCap : slotCapDefault;
+    });
     weights = allocateBalancedWeights(totalKg, caps);
     assignments = weights.map((assignedKg, idx) => {
-      const p = eligible[idx] || null;
-      const cap = p ? p.maxPayloadKg : eachMax;
+      const p = eligible[idx] && eligible[idx].maxPayloadKg >= assignedKg ? eligible[idx] : null;
+      const cap = p ? p.maxPayloadKg : caps[idx];
       const loadPct = Math.round((assignedKg / cap) * 100);
       return {
         sortieIdx: idx + 1,
@@ -856,6 +880,8 @@ function optimizeSplitPlan(order, { modelCosts = state.modelCosts } = {}) {
     toName: to?.name || order.to_port,
     originalKg: totalKg,
     maxSinglePayloadKg: maxCap,
+    requestedBatches: targetBatches,
+    minRequiredBatches,
     sorties: weights.length,
     weights,
     legDistM,
@@ -865,12 +891,14 @@ function optimizeSplitPlan(order, { modelCosts = state.modelCosts } = {}) {
     loadBalancePct,
     elapsedMs,
     elapsedSec: Number((elapsedMs / 1000).toFixed(3)),
-    algorithmNote: '非简单除法 · 基于位置成本、剩余电量、档期空档与装载均衡四组约束组合寻优',
+    algorithmNote: targetBatches != null
+      ? `按终端指令指定拆为 ${weights.length} 批次 · 基于位置成本、剩余电量、档期空档与装载均衡四组约束组合寻优`
+      : '非简单除法 · 基于位置成本、剩余电量、档期空档与装载均衡四组约束组合寻优',
     assignments,
   };
 }
 
-async function previewSplitOrder(orderId) {
+async function previewSplitOrder(orderId, requestedBatches = null) {
   const order = await getDispatchOrder(orderId);
   assertPendingOrder(order);
   const maxCap = getMaxApprovedPayloadKg();
@@ -883,7 +911,7 @@ async function previewSplitOrder(orderId) {
   }
   const modelCosts = await loadModelCostMap(query);
   state.modelCosts = modelCosts;
-  return { ok: true, plan: optimizeSplitPlan(order, { modelCosts }) };
+  return { ok: true, plan: optimizeSplitPlan(order, { modelCosts, requestedBatches }) };
 }
 
 async function autoSplitIfOverweight(order, { plan = null } = {}) {
@@ -936,9 +964,9 @@ async function autoSplitIfOverweight(order, { plan = null } = {}) {
           paymentStatus: order.paymentStatus,
           priority: order.priority || 'normal',
           status: 'pending',
-          confirmStatus: order.confirmStatus,
-          hold: order.hold,
-          dispatchMode: order.dispatchMode,
+          confirmStatus: order.confirmStatus || 'confirmed',
+          hold: Boolean(order.hold),
+          dispatchMode: order.dispatchMode || state.defaultDispatchMode || 'auto',
           extra: {
             ...splitExtra,
             splitIdx: i + 1,
@@ -976,7 +1004,7 @@ async function autoSplitIfOverweight(order, { plan = null } = {}) {
   return opt;
 }
 
-async function confirmSplitOrder(orderId) {
+async function confirmSplitOrder(orderId, requestedBatches = null) {
   const order = await getDispatchOrder(orderId);
   assertPendingOrder(order);
   const maxCap = getMaxApprovedPayloadKg();
@@ -989,7 +1017,7 @@ async function confirmSplitOrder(orderId) {
   }
   const modelCosts = await loadModelCostMap(query);
   state.modelCosts = modelCosts;
-  const plan = optimizeSplitPlan(order, { modelCosts });
+  const plan = optimizeSplitPlan(order, { modelCosts, requestedBatches });
   await autoSplitIfOverweight(order, { plan });
   state.automaticMatchFailures.delete(order);
   const mustHoldForPay = requiresPayment(order);

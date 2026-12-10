@@ -151,7 +151,7 @@ const getRoutes = {
   },
 
   '/api/orders/score': async ({ orderId, mode }) => sim.scoreForOrder(orderId, mode),
-  '/api/orders/split-preview': async ({ orderId }) => sim.previewSplitOrder(orderId),
+  '/api/orders/split-preview': async ({ orderId, batches }) => sim.previewSplitOrder(orderId, batches),
 
   // 待回单（已送达但未结算）
   '/api/settle/pending': async () => {
@@ -389,8 +389,8 @@ const postRoutes = {
 
   '/api/orders/split-demo': async (body) => sim.createSplitOrder(body || {}),
 
-  '/api/orders/confirm-split': async ({ orderId }) => {
-    const r = await sim.confirmSplitOrder(orderId);
+  '/api/orders/confirm-split': async ({ orderId, batches }) => {
+    const r = await sim.confirmSplitOrder(orderId, batches);
     await writeAuditLog({
       query,
       actor: 'C岗调度',

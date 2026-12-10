@@ -579,3 +579,57 @@ test('switching to automatic flight queues confirmed miniapp orders and preserve
   const byId = new Map(stored.map((row) => [row.id, [row.dispatch_mode, Boolean(row.dispatch_hold)]]));
   assert.deepEqual(fixtures.map(({ id }) => byId.get(id)), expected);
 });
+
+test('overweight split preview and confirm support custom batch counts with payload floor validation', async (t) => {
+  const { order } = await dispatchFixture(t, { extra: { source: 'c_demo' } });
+  const from = sim.state.ports.get(order.from_port);
+  order.weight_kg = 110;
+  order.dispatchMode = 'auto';
+  await query('UPDATE delivery_order SET weight_kg=110 WHERE id=?', [order.id]);
+  const extraIds = [fixtureId('S1'), fixtureId('S2'), fixtureId('S3')];
+  t.after(async () => {
+    for (const id of extraIds) {
+      sim.state.drones.delete(id);
+      sim.state.profiles.delete(id);
+    }
+    const childIds = sim.state.orders.filter((o) => o.id.startsWith(`${order.id}-`)).map((o) => o.id);
+    sim.state.orders = sim.state.orders.filter((o) => !o.id.startsWith(`${order.id}-`));
+    if (childIds.length) {
+      await query(`DELETE FROM delivery_order WHERE id IN (${childIds.map(() => '?').join(',')})`, childIds);
+    }
+  });
+  for (const id of extraIds) {
+    sim.state.drones.set(id, { id, home: from, parkPort: from, phase: 'idle', battery: 96, lat: from.lat, lon: from.lon, alt: 0 });
+    sim.state.profiles.set(id, {
+      droneId: id,
+      model: 'DJI T100S',
+      maxPayloadKg: 50,
+      radiusKm: 12,
+      healthScore: 95,
+      reviewStatus: 'approved',
+      serviceTypes: 'lift',
+      weeklySlots: '全周 全天',
+      airspaceZone: '全区适飞走廊',
+      unitCost: 28,
+    });
+  }
+
+  // 110kg / 50kg cap requires at least 3 batches; requesting 2 batches must be rejected
+  await assert.rejects(sim.previewSplitOrder(order.id, 2), { statusCode: 409, message: /至少需拆为 3 批次/ });
+
+  // Requesting 4 batches explicitly returns 4 balanced sorties summing to 110kg
+  const preview = await sim.previewSplitOrder(order.id, 4);
+  assert.equal(preview.ok, true);
+  assert.equal(preview.plan.requestedBatches, 4);
+  assert.equal(preview.plan.sorties, 4);
+  assert.equal(preview.plan.weights.length, 4);
+  assert.equal(Number(preview.plan.weights.reduce((s, w) => s + w, 0).toFixed(2)), 110);
+
+  // Confirming split with batches=4 creates 4 sub-orders (primary + 3 children) in MySQL
+  const confirmed = await sim.confirmSplitOrder(order.id, 4);
+  assert.equal(confirmed.ok, true);
+  assert.equal(confirmed.sorties, 4);
+  const rows = await query('SELECT id, weight_kg FROM delivery_order WHERE id=? OR id LIKE ?', [order.id, `${order.id}-%`]);
+  assert.equal(rows.length, 4);
+  assert.equal(Number(rows.reduce((s, r) => s + Number(r.weight_kg), 0).toFixed(2)), 110);
+});
