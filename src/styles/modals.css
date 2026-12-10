@@ -2,7 +2,7 @@
   .wb-modal {
     position: fixed;
     inset: 0;
-    z-index: 35;
+    z-index: 62;
     display: grid;
     place-items: center;
     background: rgba(4, 10, 18, 0.82);
@@ -115,8 +115,7 @@
     left: 50%;
     transform: translateX(-50%) translateY(-14px) scale(0.97);
     z-index: 42;
-    width: min(636px, calc(100vw - 560px));
-    min-width: 480px;
+    width: min(636px, max(320px, calc(100vw - 540px)));
     max-height: calc(100vh - 150px);
     overflow-y: auto;
     display: flex;
@@ -125,7 +124,11 @@
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
-    transition: opacity 0.24s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.3s;
+    transition: top 0.24s ease, opacity 0.24s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.3s;
+  }
+  #meltdown-banner.on ~ #react-root .b-global-popup {
+    top: 174px;
+    max-height: calc(100vh - 196px);
   }
   .b-global-popup.open {
     opacity: 1;

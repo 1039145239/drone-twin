@@ -576,7 +576,12 @@ export function RoleAView() {
                 prefix="¥"
                 minDigits={4}
                 tone="green"
-                sub={`本年 ${pas?.totalSorties ?? ms.delivered} 架次 · 均单 ¥${fmt(pas?.avgUnitCost ?? ms.avgUnitCost ?? 0, 1)}`}
+                sub={`本年 ${pas?.totalSorties ?? ms.delivered} 架次 · 均单营收 ¥${fmt(
+                  (pas?.totalSorties ?? ms.delivered) > 0
+                    ? (pas?.totalRevenue ?? ms.settledRevenue) / (pas?.totalSorties ?? ms.delivered)
+                    : 0,
+                  1
+                )}`}
               />
             </div>
 
@@ -1278,7 +1283,7 @@ export function RoleAView() {
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#9ecdf0' }}>
                       <span>
-                        建议定价区间：
+                        全额摊销保本区间（按本年 {pas?.totalSorties ?? ms.delivered} 架次）：
                         <b style={{ color: '#5fffe0' }}>
                           ¥{analytics?.suggestedPriceRange?.[0] ?? 198} ~ ¥{analytics?.suggestedPriceRange?.[1] ?? 298}
                         </b>

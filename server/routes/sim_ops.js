@@ -215,7 +215,14 @@ function createSimOpsRoutes({ getStreamStats }) {
     '/api/drone/cmd': async ({ droneId, cmd, source, toPort }) =>
       sim.droneCommand(droneId, cmd, { source: source || 'B', toPort }),
 
-    '/api/b/confirm': async ({ orderId, actor, taskId }) => sim.confirmByB(orderId, actor || 'B', taskId),
+    '/api/b/confirm': async ({ orderId, actor, taskId }, _req, _res, user) => {
+      const requested = actor === 'C' ? 'C' : 'B';
+      const roles = Array.isArray(user?.roles) ? user.roles : [];
+      if (!user?.isSuper && !roles.includes(requested)) {
+        throw new AppError(`当前账号无权以 ${requested} 岗身份执行放行`, 403);
+      }
+      return sim.confirmByB(orderId, requested, taskId);
+    },
 
     '/api/b/fleet-policy': async (body) => {
       const r = sim.setFleetPolicy(body || {});

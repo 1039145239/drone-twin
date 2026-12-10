@@ -156,6 +156,8 @@ export function renderCreditSection() {
           </div>`
           )
           .join('')}`
+      : Number(c.usedCredit || 0) > 0
+      ? `<div style="font-size:11.5px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 8px;margin-top:6px">✓ 暂无已完工待付账单（另有 ¥${Number(c.usedCredit).toFixed(0)} 履约中挂账占用额度，完工后出账）</div>`
       : '<div style="font-size:11.5px;color:var(--muted);padding-top:4px">✓ 当前无待付款账单，信用记录良好</div>';
   }
 }

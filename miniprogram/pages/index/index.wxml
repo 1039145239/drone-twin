@@ -12,9 +12,11 @@
     <view class="tele-top">
       <view class="tele-left">
         <view class="dot"></view>
-        <text class="tele-bold">附近 {{availableDrones}} 架空闲 / 共 {{totalDrones}} 架 T100S</text>
+        <text wx:if="{{weatherMeltdown && weatherMeltdown.active}}" class="tele-bold" style="color:#c24b00">⛈ 气象熔断红锁 · 地面陆运接驳兜底中</text>
+        <text wx:else class="tele-bold">附近 {{availableDrones}} 架空闲 / 共 {{totalDrones}} 架 T100S</text>
       </view>
-      <text class="eta-tag">最快 {{etaMin}} 分钟到场</text>
+      <text wx:if="{{weatherMeltdown && weatherMeltdown.active}}" class="eta-tag" style="background:#fff4e6;color:#c24b00">陆运时效承诺</text>
+      <text wx:else class="eta-tag">最快 {{etaMin}} 分钟到场</text>
     </view>
     <view class="tele-weather" bindtap="onWeatherTap">
       <view class="w-left">

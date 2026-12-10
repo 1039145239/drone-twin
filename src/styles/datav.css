@@ -2198,14 +2198,40 @@ body.focus .quick-dock .drawer-btn.focus-btn:hover svg {
   border: 1px solid rgba(0, 229, 255, 0.2);
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   min-width: 0;
-  overflow: hidden;
+  min-height: 0;
+  overflow-y: auto;
+}
+.dv-d2-inspect-card .kv {
+  gap: 8px;
+  align-items: flex-start;
+}
+.dv-d2-inspect-card .kv .k {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.dv-d2-inspect-card .kv .v {
+  text-align: right;
+  word-break: break-word;
 }
 .dv-d2-inspect-card .dv-rank-list {
   flex: 0 0 auto;
   justify-content: flex-start;
   gap: 4px;
+}
+.dv-d1-funnel-compact {
+  margin-top: 2px;
+  min-height: 0;
+  flex-shrink: 0;
+}
+.dv-d1-funnel-compact .dv-rank-list {
+  flex: 0 0 auto;
+  justify-content: flex-start;
+  gap: 2px;
+}
+.dv-d1-funnel-compact .dv-rank-row {
+  padding: 1.5px 6px;
 }
 .dv-d2-wave-card {
   flex: 1 1 155px;

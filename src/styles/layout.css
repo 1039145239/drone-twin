@@ -527,7 +527,7 @@
   .drawer {
     position: fixed;
     inset: 0;
-    z-index: 30;
+    z-index: 62;
     display: flex;
     align-items: center;
     justify-content: center;

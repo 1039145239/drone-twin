@@ -6,10 +6,11 @@ Page({
     availableDrones: 4,
     totalDrones: 4,
     etaMin: 8,
+    weatherMeltdown: null,
     weather: { badge: '适飞 · 优', tempC: 19, wind: '东南风2级', rainProb: '5%', summary: '未来6小时无降水，适合无人机作业' },
     presets: [
       { id: 'c1', serviceType: 'spray', toPort: 'P05', plotName: '五谷台柑橘园', acreage: 15, crop: '柑橘果树', title: '五谷台柑橘园防虫精喷', sub: '打药 · 15亩 · 预计 ¥240' },
-      { id: 'c2', serviceType: 'lift', fromPort: 'P06', toPort: 'P04', weightKg: 50, crop: '鲜果农产品', title: '圆觉寺果蔬吊运至彭城镇', sub: '吊运 · 50kg · 预计 ¥305' },
+      { id: 'c2', serviceType: 'lift', fromPort: 'P06', toPort: 'P04', weightKg: 50, crop: '鲜果农产品', title: '圆觉寺果蔬吊运至彭城镇', sub: '吊运 · 50kg · 透明里程计价' },
       { id: 'c3', serviceType: 'spread', toPort: 'P07', plotName: '界牌村水田北片', acreage: 20, crop: '复合颗粒肥', title: '界牌村水田颗粒肥追施', sub: '撒肥 · 20亩 · 预计 ¥245' },
     ],
   },
@@ -27,6 +28,7 @@ Page({
         totalDrones: res.totalDrones,
         etaMin: res.etaMin,
         weather: res.weather,
+        weatherMeltdown: res.weatherMeltdown || null,
       });
     } catch (e) {
       // 保持默认兜底展示

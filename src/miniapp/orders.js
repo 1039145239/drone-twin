@@ -411,13 +411,18 @@ export async function loadOrders() {
       const dM = mLive.length
         ? Math.max(...mLive.map((d) => (allPick ? (d.distToPickupM ?? d.legDistM ?? 0) : (d.legDistM ?? d.distToDestM ?? 0))))
         : top.distToDestM;
-      const fleetTxt = top.sortieCount > 1
+      const isLandTop = top.status === 'land_transfer' || Boolean(top.isLandTransfer);
+      const fleetTxt = isLandTop
+        ? '气象熔断 · 地面陆运接驳中'
+        : top.sortieCount > 1
         ? `${top.droneIds?.length ? top.droneIds.join('/') + ' ' : ''}${top.sortieCount}架协同`
         : (top.droneId ? `${top.droneId} 飞行中` : '正在派单');
       $('#liveBanner').style.display = 'flex';
       $('#liveBanner').dataset.orderId = top.id;
       $('#liveBannerTitle').textContent = `${top.serviceLabel}（#${top.id}）· ${fleetTxt}`;
-      $('#liveBannerSub').textContent = dM != null
+      $('#liveBannerSub').textContent = isLandTop
+        ? (top.landTransfer?.etaCommitText || '机器停飞，订单持续有效 · 村道接驳车送达中')
+        : dM != null
         ? `${allPick ? '距取货点' : '距终点'} ${Math.round(dM)} m · 点击实时追踪无人机位置`
         : `${top.plotName || top.toName} · 点击查看实时地图定位`;
     } else {

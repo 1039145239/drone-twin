@@ -282,6 +282,9 @@ export function createCameraController({
     const fleet = getFleet();
     const terrain = getTerrain();
     if (id && e?.detail?.fly && fleet && terrain) {
+      if (followId && followId !== id) {
+        exitFollow(true, { smooth: false });
+      }
       const snap = fleet.latest;
       const d = snap?.drones?.find((x) => x.id === id);
       if (d) {
@@ -328,6 +331,9 @@ export function createCameraController({
   });
 
   window.addEventListener('keydown', (e) => {
+    const tag = e.target?.tagName;
+    const isEditing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable;
+    if (e.code === 'KeyF' && isEditing) return;
     if (e.code === 'KeyF' || e.code === 'Escape') {
       exitFollow();
       onStopNfzDrawing?.();

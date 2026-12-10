@@ -532,21 +532,36 @@ function step(d, dt) {
             setupLeg(d, { lon: d.lon, lat: d.lat }, home, 22);
             d.phase = 'returning';
             d.stage = 'returning';
-            // 弃单：订单退回池子并挂起，等人工改派
-            if (d.orderId) {
-              const o = state.orders.find((x) => x.id === d.orderId);
+            // 弃单：订单退回池子并挂起，同时中止当前任务，避免落地时误标为 done 或累加完成架次
+            const abortedOrderId = d.orderId;
+            const abortedTaskId = d.taskId;
+            d.orderId = null;
+            d.taskId = null;
+            if (abortedOrderId) {
+              const o = state.orders.find((x) => x.id === abortedOrderId);
               if (o) {
                 o.status = 'pending';
                 o.hold = true;
                 o.aborted = true;
+                o.assignedDrone = null;
                 o.reason = '低电量弃单';
                 query("UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('assigned','in_flight')", [o.id]).catch(reportStateWriteFailure);
               }
             }
+            if (abortedTaskId) {
+              query(
+                `UPDATE drone d JOIN task t ON t.id=d.current_task_id AND t.drone_id=d.id
+                 SET d.current_task_id=NULL, t.status='aborted'
+                 WHERE d.id=? AND t.id=? AND t.status IN ('assigned','takeoff','enroute','returning')`,
+                [d.id, abortedTaskId]
+              ).then(({ affectedRows }) => {
+                if (affectedRows && d.persistedTaskId === abortedTaskId) d.persistedTaskId = null;
+              }).catch(reportStateWriteFailure);
+            }
             logEvent('low_battery', 2, d.id, {
               battery: Math.round(d.battery),
               need: Math.round(need),
-              aborted: d.orderId,
+              aborted: abortedOrderId,
             });
           } else if (!d._lowBatWarned) {
             d._lowBatWarned = true;
@@ -665,7 +680,8 @@ function step(d, dt) {
         } else if (d.landedAway) {
           d.phase = 'landed';
         } else if (d.parkPort && d.home && d.parkPort.id !== d.home.id) {
-          if (shouldAutoReturnForBattery(d) || state.weatherMeltdown.active) {
+          // 气象熔断期间就近备降落地后必须原地停机待命，严禁重新拉起顶风飞回母港
+          if (!state.weatherMeltdown.active && shouldAutoReturnForBattery(d)) {
             d.parkPort = d.home;
             d.toId = d.home.id;
             setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22);
@@ -1097,12 +1113,13 @@ async function droneCommand(droneId, cmd, opts = {}) {
     if ((d.phase === 'idle' && atHome) || d.phase === 'charging') {
       return { ok: true, note: '已在机巢' };
     }
-    const waitingForB = d.phase === 'awaiting_b';
+    const waitingForRelease = d.phase === 'awaiting_b' || d.phase === 'awaiting_takeoff';
     clearManualState();
     const orphanedId = d.orderId;
+    const orphanedTaskId = d.taskId;
+    d.orderId = null;
+    d.taskId = null;
     if (orphanedId) {
-      d.orderId = null;
-      d.taskId = null;
       const o = state.orders.find((x) => x.id === orphanedId);
       if (o && ['assigned', 'in_flight', 'awaiting_b'].includes(o.status)) {
         o.status = 'pending';
@@ -1115,10 +1132,27 @@ async function droneCommand(droneId, cmd, opts = {}) {
         ).catch(reportStateWriteFailure);
       }
     }
-    if (waitingForB && d.alt <= 1) {
+    if (orphanedTaskId) {
+      query(
+        `UPDATE drone d JOIN task t ON t.id=d.current_task_id AND t.drone_id=d.id
+         SET d.current_task_id=NULL, t.status='aborted'
+         WHERE d.id=? AND t.id=? AND t.status IN ('assigned','takeoff','enroute','returning')`,
+        [d.id, orphanedTaskId]
+      ).then(({ affectedRows }) => {
+        if (affectedRows && d.persistedTaskId === orphanedTaskId) d.persistedTaskId = null;
+      }).catch(reportStateWriteFailure);
+    }
+    if (waitingForRelease && d.alt <= 1 && atHome) {
       d.phase = 'idle';
       d.stage = null;
-      return { ok: true, phase: 'idle', note: '已撤回待安检任务' };
+      d.payloadLoaded = false;
+      return { ok: true, phase: 'idle', note: '已撤回待放行任务' };
+    }
+    if (d.alt <= 1 && state.weatherMeltdown.active) {
+      d.phase = 'idle';
+      d.stage = null;
+      d.payloadLoaded = false;
+      return { ok: true, phase: 'idle', note: '气象熔断期间已原地撤单停机' };
     }
     d.parkPort = d.home;
     d.toId = d.home.id;
@@ -1155,6 +1189,9 @@ async function droneCommand(droneId, cmd, opts = {}) {
 
   if (cmd === 'resume') {
     if (faultBlocksResume(d)) throw dispatchConflict('机体处于故障处置或检修状态，不能恢复作业');
+    if (state.weatherMeltdown.active && d.alt <= 2) {
+      throw dispatchConflict('当前处于气象熔断红锁停飞状态，地面机体禁止恢复起飞');
+    }
     d.paused = false;
     logEvent('takeoff', 1, d.id, { cmd: 'resume' });
     return { ok: true, phase: d.phase, note: '已恢复飞行' };
@@ -1163,9 +1200,10 @@ async function droneCommand(droneId, cmd, opts = {}) {
   if (cmd === 'estop') {
     const apart = d.alt;
     const orphanedId = d.orderId;
+    const orphanedTaskId = d.taskId;
+    d.orderId = null;
+    d.taskId = null;
     if (orphanedId) {
-      d.orderId = null;
-      d.taskId = null;
       const o = state.orders.find((x) => x.id === orphanedId);
       if (o && ['assigned', 'in_flight', 'awaiting_b'].includes(o.status)) {
         o.status = 'pending';
@@ -1177,6 +1215,16 @@ async function droneCommand(droneId, cmd, opts = {}) {
           [orphanedId]
         ).catch(reportStateWriteFailure);
       }
+    }
+    if (orphanedTaskId) {
+      query(
+        `UPDATE drone d JOIN task t ON t.id=d.current_task_id AND t.drone_id=d.id
+         SET d.current_task_id=NULL, t.status='aborted'
+         WHERE d.id=? AND t.id=? AND t.status IN ('assigned','takeoff','enroute','returning')`,
+        [d.id, orphanedTaskId]
+      ).then(({ affectedRows }) => {
+        if (affectedRows && d.persistedTaskId === orphanedTaskId) d.persistedTaskId = null;
+      }).catch(reportStateWriteFailure);
     }
     d.manual = false;
     d.manualHolder = null;
@@ -1219,6 +1267,9 @@ async function droneCommand(droneId, cmd, opts = {}) {
   }
 
   if (cmd === 'reroute') {
+    if (state.weatherMeltdown.active) {
+      throw dispatchConflict('气象熔断停飞期间禁止切换航线起飞，请先解除熔断');
+    }
     const requestedId = typeof opts?.toPort === 'string' ? opts.toPort.trim() : '';
     let target = null;
     if (requestedId) {
@@ -1504,14 +1555,34 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
     state.weatherMeltdown.landRoutes = [];
     state.weatherMeltdown.etaCommitText = '';
     for (const o of state.orders) {
-      if (o.status === 'weather_postponed') {
+      if (o.status === 'weather_postponed' || o.status === 'land_transfer') {
+        const wasLand = o.status === 'land_transfer';
         o.status = 'pending';
-        o.hold = o.confirmStatus !== 'confirmed';
+        const needsPay = Boolean(o.extra?.paymentRequired && !o.extra?.paid);
+        o.hold = o.confirmStatus !== 'confirmed' || needsPay;
         o.reason = null;
-        await query(
-          "UPDATE delivery_order SET dispatch_hold=? WHERE id=? AND status='pending'",
-          [Number(o.hold), o.id]
-        ).catch(reportStateWriteFailure);
+        if (wasLand) {
+          delete o.landBatch;
+          if (o.extra?.landTransfer) {
+            o.extra = {
+              ...o.extra,
+              landTransfer: {
+                ...o.extra.landTransfer,
+                active: false,
+                clearedAt: new Date().toISOString(),
+              },
+            };
+          }
+          await query(
+            "UPDATE delivery_order SET dispatch_hold=?, extra=? WHERE id=? AND status='pending'",
+            [Number(o.hold), JSON.stringify(o.extra || {}), o.id]
+          ).catch(reportStateWriteFailure);
+        } else {
+          await query(
+            "UPDATE delivery_order SET dispatch_hold=? WHERE id=? AND status='pending'",
+            [Number(o.hold), o.id]
+          ).catch(reportStateWriteFailure);
+        }
       }
     }
     pushAlert('info', 'WEATHER_CLEAR', '气象预警解除 · 恢复低空通航', '运力池已解除红色锁定，重新开放撮合派单');
@@ -1738,12 +1809,12 @@ async function fleetBatchCommand(action) {
   if (action === 'return_all') {
     for (const d of state.drones.values()) {
       if (d.manual || d.phase === 'manual' || d.phase === 'fault') continue;
-      const airborne = ['enroute', 'takeoff', 'hovering', 'loading', 'awaiting_b'].includes(d.phase) && d.phase !== 'returning';
-      const parkedAway = d.phase === 'idle' && d.parkPort && d.home && d.parkPort.id !== d.home.id;
+      const airborne = ['enroute', 'takeoff', 'hovering', 'loading', 'awaiting_b', 'awaiting_takeoff'].includes(d.phase) && d.phase !== 'returning';
+      const parkedAway = (d.phase === 'idle' || d.phase === 'awaiting_return') && d.parkPort && d.home && d.parkPort.id !== d.home.id;
       if (airborne) {
         await droneCommand(d.id, 'return', { source: 'B' });
         affected.push(d.id);
-      } else if (parkedAway) {
+      } else if (parkedAway && !state.weatherMeltdown.active) {
         d.parkPort = d.home;
         d.toId = d.home.id;
         setupLeg(d, { lon: d.lon, lat: d.lat }, d.home, 22);

@@ -36,7 +36,7 @@
         </view>
         <view wx:elif="{{item.isTrackable}}" class="otrack" data-id="{{item.id}}" bindtap="onTrack">
           <view>
-            <text wx:if="{{item.distText}}">🛰️ 距终点 <text class="otrack-dist">{{item.distText}}</text><text wx:if="{{item.etaSec}}"> · 约{{item.etaSec}}秒</text></text>
+            <text wx:if="{{item.distText}}">🛰️ {{item.legTarget==='pickup' ? '距取货点' : '距终点'}} <text class="otrack-dist">{{item.distText}}</text><text wx:if="{{item.etaSec}}"> · 约{{item.etaSec}}秒</text></text>
             <text wx:else>🛰️ 正在等待无人机起飞...</text>
           </view>
           <text class="otrack-go">实时位置 ›</text>

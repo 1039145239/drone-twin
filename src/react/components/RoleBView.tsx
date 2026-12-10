@@ -1195,7 +1195,9 @@ export function RoleBView() {
                 const distM = isPickup ? (active.distToPickupM ?? active.legDistM ?? 0) : (active.distToDestM ?? active.legDistM ?? 0);
                 const altM = Number(active.alt || 0);
                 const maxAlt = isPickup ? 18 : 15;
-                const inRange = distM <= 28;
+                // 后端手动判达阈值为物理 28m，换算至 4.2× 逻辑显示里程为 118m
+                const arrivalRangeM = Math.round(28 * 4.2);
+                const inRange = distM <= arrivalRangeM;
                 return (
                   <div
                     className={`alert-card ${inRange ? 'info' : ''}`}
@@ -1210,8 +1212,8 @@ export function RoleBView() {
                     <span>
                       当前高度 {altM.toFixed(1)} m ·{' '}
                       {inRange
-                        ? `已进入目标范围（≤28m），请降高至 ${maxAlt}m 内自动${isPickup ? '装货' : '签收回单'}`
-                        : `飞至目标 28m 内且高度 ≤${maxAlt}m 自动${isPickup ? '装货' : '签收回单并交还控制权'}`}
+                        ? `已进入目标范围（≤${arrivalRangeM}m），请降高至 ${maxAlt}m 内自动${isPickup ? '装货' : '签收回单'}`
+                        : `飞至目标 ${arrivalRangeM}m 内且高度 ≤${maxAlt}m 自动${isPickup ? '装货' : '签收回单并交还控制权'}`}
                     </span>
                   </div>
                 );

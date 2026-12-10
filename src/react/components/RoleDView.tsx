@@ -509,7 +509,7 @@ export function RoleDView() {
                             },
                           ]}
                         />
-                        <div style={{ marginTop: 6 }}>
+                        <div className="dv-d1-funnel-compact">
                           <HoloRankBars
                             items={(d1.funnel || []).slice(0, 3).map((f, idx) => ({
                               id: `fn-${idx}`,
@@ -540,7 +540,7 @@ export function RoleDView() {
                 const recentChron = [...(d2.recentSettlements || [])].slice(0, 7).reverse();
                 const d2WaveLabels =
                   recentChron.length >= 2
-                    ? recentChron.map((s) => s.orderId.slice(-5))
+                    ? recentChron.map((s) => `#${s.orderId.slice(-4)}`)
                     : hourlyBins.map((b) => b.label);
                 const d2WaveSeries =
                   recentChron.length >= 2

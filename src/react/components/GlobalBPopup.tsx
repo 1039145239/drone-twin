@@ -49,7 +49,22 @@ export function GlobalBPopup() {
   const list = rawList ?? EMPTY_LIST;
   const [pendingKeys, setPendingKeys] = useState<string[]>([]);
   const [boards, setBoards] = useState<Record<string, BoardState>>({});
-  const cascadeTimersRef = useRef<number[]>([]);
+  const cascadeTimersRef = useRef<Map<string, number[]>>(new Map());
+
+  function clearCascadeTimers(key?: string) {
+    if (key != null) {
+      const listIds = cascadeTimersRef.current.get(key);
+      if (listIds) {
+        for (const id of listIds) window.clearTimeout(id);
+        cascadeTimersRef.current.delete(key);
+      }
+      return;
+    }
+    for (const listIds of cascadeTimersRef.current.values()) {
+      for (const id of listIds) window.clearTimeout(id);
+    }
+    cascadeTimersRef.current.clear();
+  }
 
   const pendingSet = useMemo(() => new Set(pendingKeys), [pendingKeys]);
 
@@ -80,13 +95,15 @@ export function GlobalBPopup() {
   }, [boards]);
 
   useEffect(() => () => {
-    for (const id of cascadeTimersRef.current) window.clearTimeout(id);
-    cascadeTimersRef.current = [];
+    clearCascadeTimers();
   }, []);
 
-  // 清理已完成/消失的订单翻牌状态，保持弹窗与当前待接单同步
+  // 清理已完成/消失的订单翻牌状态与对应定时器，保持弹窗与当前待接单同步
   useEffect(() => {
     const activeKeys = new Set(list.map((bo) => String(bo.taskId ?? bo.id)));
+    for (const k of [...cascadeTimersRef.current.keys()]) {
+      if (!activeKeys.has(k)) clearCascadeTimers(k);
+    }
     setBoards((prev) => {
       const keys = Object.keys(prev);
       if (keys.every((k) => activeKeys.has(k))) return prev;
@@ -109,6 +126,7 @@ export function GlobalBPopup() {
   }
 
   function toggleOneCard(key: string, idx: number) {
+    clearCascadeTimers(key);
     setBoards((prev) => {
       const cur = prev[key] ?? createInitialBoard();
       const nextChecked = [...cur.checked];
@@ -143,6 +161,7 @@ export function GlobalBPopup() {
   }
 
   function togglePaceDemo(key: string) {
+    clearCascadeTimers(key);
     setBoards((prev) => {
       const cur = prev[key] ?? createInitialBoard();
       const allGreen = cur.checked.every(Boolean);
@@ -155,10 +174,12 @@ export function GlobalBPopup() {
   }
 
   function flipAllGreen(key: string) {
+    clearCascadeTimers(key);
     setBoards((prev) => {
       const cur = prev[key] ?? createInitialBoard();
       return { ...prev, [key]: { ...cur, playing: false } };
     });
+    const ids: number[] = [];
     OUTBOUND_CHECKS.forEach((_, idx) => {
       const tid = window.setTimeout(() => {
         setBoards((prev) => {
@@ -175,11 +196,13 @@ export function GlobalBPopup() {
           };
         });
       }, idx * 85);
-      cascadeTimersRef.current.push(tid);
+      ids.push(tid);
     });
+    cascadeTimersRef.current.set(key, ids);
   }
 
   function resetBoard(key: string) {
+    clearCascadeTimers(key);
     setBoards((prev) => ({ ...prev, [key]: createInitialBoard() }));
   }
 

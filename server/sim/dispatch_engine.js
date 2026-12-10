@@ -236,12 +236,14 @@ function scoreCandidates(order, {
   const maxPath = Math.max(...pathValues);
 
   for (const c of cands) {
-    const costNorm = maxMC > minMC
+    const rawCostNorm = maxMC > minMC
       ? 0.35 + 0.65 * (1 - (c.marginal_cost - minMC) / (maxMC - minMC))
       : 0.92;
-    const pathNorm = maxPath > minPath
+    const rawPathNorm = maxPath > minPath
       ? 0.30 + 0.70 * (1 - (c.incremental_dist_m - minPath) / (maxPath - minPath))
       : (c.is_piggyback ? 0.96 : 0.88);
+    const costNorm = Math.max(0, Math.min(1, rawCostNorm));
+    const pathNorm = Math.max(0, Math.min(1, rawPathNorm));
     const weighted = Math.max(0.01, Math.min(1, 0.60 * costNorm + 0.40 * pathNorm - c.aged_penalty * 0.15));
     c.cost_score = Number((costNorm * 100).toFixed(1));
     c.path_score = Number((pathNorm * 100).toFixed(1));
@@ -990,19 +992,22 @@ async function confirmSplitOrder(orderId) {
   const plan = optimizeSplitPlan(order, { modelCosts });
   await autoSplitIfOverweight(order, { plan });
   state.automaticMatchFailures.delete(order);
-  if (order.confirmStatus !== 'confirmed') {
-    await updatePendingControl(order, { confirmStatus: 'confirmed', hold: false });
-  } else if (order.hold) {
-    await updatePendingControl(order, { hold: false });
+  const mustHoldForPay = requiresPayment(order);
+  const targetHold = mustHoldForPay ? true : false;
+  if (order.confirmStatus !== 'confirmed' || order.hold !== targetHold) {
+    await updatePendingControl(order, { confirmStatus: 'confirmed', hold: targetHold });
   }
   const groupId = order.extra?.splitGroupId;
   if (groupId) {
-    for (const o of state.orders) {
-      if (o.extra?.splitGroupId === groupId && o.status === 'pending') {
-        o.confirmStatus = 'confirmed';
-        o.hold = false;
-        query("UPDATE delivery_order SET confirm_status='confirmed', dispatch_hold=0 WHERE id=? AND status='pending'", [o.id]).catch(() => {});
-      }
+    const siblings = state.orders.filter((o) => o.id !== order.id && o.extra?.splitGroupId === groupId && o.status === 'pending');
+    for (const o of siblings) {
+      const sibHold = mustHoldForPay || requiresPayment(o);
+      await query(
+        "UPDATE delivery_order SET confirm_status='confirmed', dispatch_hold=? WHERE id=? AND status='pending'",
+        [Number(sibHold), o.id]
+      );
+      o.confirmStatus = 'confirmed';
+      o.hold = sibHold;
     }
   }
   return {

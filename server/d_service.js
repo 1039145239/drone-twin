@@ -262,7 +262,7 @@ async function getD1Overview({ query, simState }) {
     funnel: [
       { key: 'created', label: '下单', count: funnelCreated },
       { key: 'dispatched', label: '派单', count: funnelDispatched },
-      { key: 'inflight', label: '在飞', count: funnelInflight },
+      { key: 'inflight', label: '履约中', count: funnelInflight },
       { key: 'delivered', label: '送达', count: funnelDelivered },
       { key: 'settled', label: '已结算', count: funnelSettled },
     ],

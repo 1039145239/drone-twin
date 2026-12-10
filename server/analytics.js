@@ -9,6 +9,8 @@ const { airspacePorts, serviceTypes } = require('./dispatch_policy');
 const { profileFieldError } = require('../src/droneProfileFields.mjs');
 const { readWeeklyRoster } = require('../src/weeklyRoster.mjs');
 const { loadModelCostMap, resolveModelCostParam, calcDroneDynamicCost } = require('./model_costs');
+const { DISTANCE_SCALE } = require('../shared/pricing.mjs');
+const { FULL_BATTERY_RANGE_KM } = require('./sim/state');
 const { AppError } = require('./lib/errors');
 
 function calcCostModel(paramRow, overrides = {}) {
@@ -903,11 +905,11 @@ async function getDroneHealthProfile({ query, simState, droneId }) {
     { key: 'fc', label: '飞控导航', score: fcScore, wear: 100 - fcScore },
   ];
 
-  // 电池衰减曲线（0..300 次）
+  // 电池衰减曲线（0..300 次，与 4.2× 逻辑里程同源满电 36 km）
   const batteryCurve = [0, 50, 100, 150, 180, 220, 260, 300].map((c) => {
     const r = c / maxCycles;
     const capPct = Number(Math.max(68, 100 - 28 * Math.pow(r, 1.22)).toFixed(1));
-    const rangeKm = Number(((capPct / 100) * 9.0).toFixed(2));
+    const rangeKm = Number(((capPct / 100) * FULL_BATTERY_RANGE_KM).toFixed(2));
     return { cycles: c, capPct, rangeKm };
   });
 
@@ -937,7 +939,7 @@ async function getDroneHealthProfile({ query, simState, droneId }) {
     maxBatteryCycles: maxCycles,
     wearRecords: {
       totalFlights: Number(storedDrone?.total_flights ?? prof.totalFlights ?? 0),
-      cumDistKm: mileageSince ? Number((distanceM / 1000).toFixed(3)) : null,
+      cumDistKm: mileageSince ? Number(((distanceM * DISTANCE_SCALE) / 1000).toFixed(3)) : null,
       mileageSince,
       opsDays: prof.opsDays || 0,
       faultCount,

@@ -289,7 +289,7 @@ const getRoutes = {
         source: extra.source || 'dispatch',
         status: aggStatus,
         isLandTransfer,
-        landTransfer,
+        landTransfer: isLandTransfer ? landTransfer : null,
         legTarget: allActivePickup ? 'pickup' : 'dest',
         droneId: liveMasterSortie?.droneId || droneIds[0] || null,
         droneIds,
@@ -413,7 +413,13 @@ const getRoutes = {
     const totalDistM = Math.max(100, Math.round(hav(Number(masterRow.from_lat), Number(masterRow.from_lon), Number(masterRow.to_lat), Number(masterRow.to_lon)) * DISTANCE_SCALE));
     const members = groupRows;
     const progress = summarizeFulfillment(groupRows.map((sr) => ({ status: sr.status, extra: sr._extra })));
-    const aggStatus = progress.status;
+    const memOrder = sim.state.orders.find((mo) => mo.id === masterRow.id);
+    const landTransfer = memOrder?.extra?.landTransfer || masterExtra.landTransfer || null;
+    const isLandTransfer = Boolean(
+      memOrder?.status === 'land_transfer'
+      || (landTransfer?.active && progress.status !== 'delivered' && progress.status !== 'cancelled')
+    );
+    const aggStatus = isLandTransfer ? 'land_transfer' : progress.status;
 
     const isDeliveryLeg = (d) => d && !['hovering', 'returning', 'landing', 'idle', 'charging'].includes(d.status);
     const sorties = members.map((sr, idx) => {
@@ -454,7 +460,11 @@ const getRoutes = {
           ? Math.max(...undelivered.map((s) => (allPickup ? (s.legDistM ?? totalDistM) : (s.distToDestM ?? totalDistM))))
           : totalDistM);
     const etaVals = undelivered.map((s) => (allPickup ? s.legEtaSec : s.etaSec)).filter((v) => v != null && v > 0);
-    const etaSec = aggStatus === 'delivered' || aggStatus === 'cancelled' ? 0 : (etaVals.length ? Math.max(...etaVals) : null);
+    const etaSec = aggStatus === 'delivered' || aggStatus === 'cancelled'
+      ? 0
+      : isLandTransfer
+        ? Math.max(60, Number(landTransfer?.etaMinutes || 25) * 60)
+        : (etaVals.length ? Math.max(...etaVals) : null);
     const pctSum = sorties.reduce((sum, s) => {
       if (s.status === 'delivered') return sum + 100;
       if (s.status === 'pending' || s.status === 'cancelled') return sum;
@@ -462,11 +472,13 @@ const getRoutes = {
       return sum + spct;
     }, 0);
     const progressPct = aggStatus === 'delivered' ? 100
+      : isLandTransfer ? 35
       : Math.min(99, Math.round(pctSum / Math.max(1, progress.sortieCount)));
 
     const deliveredCount = progress.deliveredCount;
     let stageLabel = '等待附近飞手接单';
-    if (aggStatus === 'pending' && masterExtra.paymentRequired && !billed?.fullyPaid) stageLabel = '等待支付成功后安排作业';
+    if (isLandTransfer) stageLabel = landTransfer?.etaCommitText || '气象熔断停飞 · 已转村道地面接驳车送达';
+    else if (aggStatus === 'pending' && masterExtra.paymentRequired && !billed?.fullyPaid) stageLabel = '等待支付成功后安排作业';
     else if (aggStatus === 'delivered') stageLabel = sorties.length > 1 ? `全部 ${sorties.length} 架次已送达 / 作业完成` : '已送达 / 作业完成';
     else if (aggStatus === 'cancelled') stageLabel = '订单已取消';
     else if (aggStatus === 'partial') stageLabel = `合运部分取消 · 已送达 ${deliveredCount}/${progress.sortieCount} · 已取消 ${progress.cancelledCount} 架次`;
@@ -489,6 +501,8 @@ const getRoutes = {
         serviceType,
         serviceLabel: serviceType === 'spray' ? '无人机打药' : serviceType === 'spread' ? '无人机撒肥' : '无人机吊运',
         status: aggStatus,
+        isLandTransfer,
+        landTransfer: isLandTransfer ? landTransfer : null,
         weightKg: Number(totalWeightKg.toFixed(1)),
         acreage: Number(masterExtra.acreage || 0),
         crop: masterExtra.crop || '',
@@ -584,8 +598,8 @@ const postRoutes = {
 
     const pFrom = portMap.get(fromPort);
     const pTo = portMap.get(toPort);
-    const { haversineKm, estimateOrderPricing } = require('../../shared/pricing.mjs');
-    const km = haversineKm(pFrom, pTo);
+    const { logicalRouteKm, estimateOrderPricing } = require('../../shared/pricing.mjs');
+    const km = logicalRouteKm(pFrom, pTo);
     const pricing = estimateOrderPricing({
       serviceType,
       weightKg,

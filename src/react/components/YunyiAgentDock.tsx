@@ -124,6 +124,20 @@ function loadInitialOrbPos(): OrbPos | null {
   return null;
 }
 
+function makeWelcomeMessage(): AgentMessage {
+  const welcomeText =
+    '您好，我是「云翼智脑 · AI Agent」。已接入彭城坝低空数字孪生实时遥测、Dijkstra 6:4 调度引擎、四约束组合拆单与三维沙盘控制总线。\n您可以直接点击下方快捷指令，或语音/文字下达调度、巡检、大风熔断与 3D 导览任务。';
+  return {
+    id: 'welcome',
+    role: 'agent',
+    ts: nowTimeStr(),
+    activeAgent: 'analytics',
+    text: welcomeText,
+    shownText: welcomeText,
+    speechText: '您好，我是云翼智脑 AI Agent。已接入彭城坝低空数字孪生系统，随时为您执行智能调度、应急推演与三维导览。',
+  };
+}
+
 export function YunyiAgentDock() {
   const authUser = useTwinSelector((s) => s.authUser);
   const authGateOpen = useTwinSelector((s) => s.authGateOpen);
@@ -139,19 +153,7 @@ export function YunyiAgentDock() {
   const [busy, setBusy] = useState(false);
   const [activeSubAgent, setActiveSubAgent] = useState<SubAgentKey | null>(null);
   const [input, setInput] = useState('');
-  const [messages, setMessages] = useState<AgentMessage[]>(() => [
-    {
-      id: 'welcome',
-      role: 'agent',
-      ts: nowTimeStr(),
-      activeAgent: 'analytics',
-      text:
-        '您好，我是「云翼智脑 · AI Agent」。已接入彭城坝低空数字孪生实时遥测、Dijkstra 6:4 调度引擎、四约束组合拆单与三维沙盘控制总线。\n您可以直接点击下方快捷指令，或语音/文字下达调度、巡检、大风熔断与 3D 导览任务。',
-      shownText:
-        '您好，我是「云翼智脑 · AI Agent」。已接入彭城坝低空数字孪生实时遥测、Dijkstra 6:4 调度引擎、四约束组合拆单与三维沙盘控制总线。\n您可以直接点击下方快捷指令，或语音/文字下达调度、巡检、大风熔断与 3D 导览任务。',
-      speechText: '您好，我是云翼智脑 AI Agent。已接入彭城坝低空数字孪生系统，随时为您执行智能调度、应急推演与三维导览。',
-    },
-  ]);
+  const [messages, setMessages] = useState<AgentMessage[]>(() => [makeWelcomeMessage()]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const recogRef = useRef<BrowserSpeechRecognition | null>(null);
@@ -181,6 +183,11 @@ export function YunyiAgentDock() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const voiceOnRef = useRef(voiceOn);
+  useEffect(() => {
+    voiceOnRef.current = voiceOn;
+  }, [voiceOn]);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -191,6 +198,21 @@ export function YunyiAgentDock() {
       recogRef.current?.stop();
     };
   }, []);
+
+  // 退出登录或切回登录门禁时，立即中止语音/识别并重置会话，避免跨账号残留对话与动作闭包
+  const authUserId = authUser?.id ?? null;
+  useEffect(() => {
+    if (!authUserId || authGateOpen) {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      recogRef.current?.stop();
+      setSpeaking(false);
+      setListening(false);
+      setOpen(false);
+      setMessages([makeWelcomeMessage()]);
+    }
+  }, [authUserId, authGateOpen]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -213,7 +235,7 @@ export function YunyiAgentDock() {
   }
 
   function speakText(text: string, force = false) {
-    if (!force && !voiceOn) return;
+    if (!force && !voiceOnRef.current) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     const content = cleanSpeechText(text);
     if (!content) return;
@@ -613,11 +635,15 @@ export function YunyiAgentDock() {
                   doneLabel: '✓ 已解除熔断并恢复通航',
                   run: async () => {
                     switchRoleViaTab('C');
-                    await fetch('/api/weather/meltdown', {
+                    const res = await fetch('/api/weather/meltdown', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ active: false }),
                     });
+                    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+                    if (!res.ok || data.ok === false) {
+                      throw new Error(data.error || `解除熔断失败（HTTP ${res.status}，需要 C 岗权限）`);
+                    }
                     window.dispatchEvent(new CustomEvent('twin:refresh-panel'));
                     return '气象熔断已解除，彭城坝空域恢复通航。';
                   },
@@ -629,11 +655,15 @@ export function YunyiAgentDock() {
                   doneLabel: '✓ 已触发熔断 · 运力红锁与橙色公路线已生效',
                   run: async () => {
                     switchRoleViaTab('C');
-                    await fetch('/api/weather/meltdown', {
+                    const res = await fetch('/api/weather/meltdown', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ active: true, reason: '云翼智脑 AI Agent · 8级大风应急熔断' }),
                     });
+                    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+                    if (!res.ok || data.ok === false) {
+                      throw new Error(data.error || `触发熔断失败（HTTP ${res.status}，需要 C 岗权限）`);
+                    }
                     window.dispatchEvent(new CustomEvent('twin:refresh-panel'));
                     return '已执行全场气象熔断，全机队红锁，橙色公路陆运线已点亮，时效承诺已同步推送小程序。';
                   },
@@ -648,6 +678,7 @@ export function YunyiAgentDock() {
         switchRoleViaTab('C');
         let overOrder = orders.find((o) => o.status === 'pending' && o.needsSplitConfirm);
         let createdDemo = false;
+        let splitErr = '';
         if (!overOrder) {
           const r = await fetch('/api/orders/new', {
             method: 'POST',
@@ -662,7 +693,7 @@ export function YunyiAgentDock() {
               cargoName: '80kg批量鲜果',
             }),
           });
-          const j = (await r.json().catch(() => ({}))) as { order?: { id: string; from_port: string; to_port: string; weight_kg: number } };
+          const j = (await r.json().catch(() => ({}))) as { error?: string; order?: { id: string; from_port: string; to_port: string; weight_kg: number } };
           if (r.ok && j.order?.id) {
             overOrder = {
               id: j.order.id,
@@ -674,13 +705,37 @@ export function YunyiAgentDock() {
               needsSplitConfirm: true,
             };
             createdDemo = true;
+          } else {
+            splitErr = j.error || `无权创建超载演练单（HTTP ${r.status}，请使用 C 岗或超管账号）`;
           }
         }
         let plan: SplitOptimizationPlan | null = null;
         if (overOrder) {
           const pr = await fetch(`/api/orders/split-preview?orderId=${encodeURIComponent(overOrder.id)}`, { cache: 'no-store' });
-          const pj = (await pr.json().catch(() => ({}))) as { ok?: boolean; plan?: SplitOptimizationPlan };
+          const pj = (await pr.json().catch(() => ({}))) as { ok?: boolean; error?: string; plan?: SplitOptimizationPlan };
           if (pr.ok && pj.ok && pj.plan) plan = pj.plan;
+          else splitErr = pj.error || `获取四约束拆单预演失败（HTTP ${pr.status}）`;
+        }
+
+        if (!plan) {
+          await streamReply(msgId, {
+            activeAgent: 'dispatch',
+            thinking: '尝试拉取超载订单四约束组合寻优方案，接口返回受限或当前无满足拆单条件的待处理超载单。',
+            tools: [
+              {
+                id: 't-err',
+                agent: 'dispatch',
+                agentLabel: '调度撮合 Agent',
+                toolName: 'optimize_four_constraint_split',
+                argsSummary: '{ mode: "four_constraint_split" }',
+                status: 'warn',
+                resultText: splitErr || '未获取到可拆单方案',
+                ms: 12,
+              },
+            ],
+            fullText: `未能执行超载拆单寻优：**${splitErr || '当前无可用超载单或缺少 C 岗权限'}**。请切换具备 C 岗权限的账号后重试。`,
+          });
+          return;
         }
 
         if (plan) {
@@ -870,6 +925,24 @@ export function YunyiAgentDock() {
             return;
           }
         }
+        await streamReply(msgId, {
+          activeAgent: 'dispatch',
+          thinking: '尝试拉取 C 岗五约束与 6:4 综合撮合候选池，接口返回受限或当前无待撮合订单。',
+          tools: [
+            {
+              id: 't-match-warn',
+              agent: 'dispatch',
+              agentLabel: '调度撮合 Agent',
+              toolName: 'score_five_gate_dispatch',
+              argsSummary: '{ mode: "dijkstra_6_4" }',
+              status: 'warn',
+              resultText: '未获取到可撮合订单或当前账号缺少 C 岗调度权限',
+              ms: 12,
+            },
+          ],
+          fullText: '当前未能获取五约束撮合候选方案（可能是账号缺少 **C 岗调度权限** 或当前订单池暂无可撮合待派单）。请切换 C 岗或超管账号后重试。',
+        });
+        return;
       }
 
       // 6) B 岗出库核验 / 七项翻牌板 / 机载遥测巡检

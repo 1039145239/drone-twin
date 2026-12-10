@@ -432,6 +432,7 @@ async function init(currentUser) {
     const pid = e?.detail?.portId;
     const pt = projected.find((x) => x.id === pid);
     if (pt) {
+      cam.exitFollow(true, { smooth: false });
       cam.flyToPoint(pt.x, terrain.sampleHeight(pt.x, pt.z) + 20, pt.z, 340);
     }
   });

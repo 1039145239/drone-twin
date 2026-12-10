@@ -46,7 +46,7 @@ const POST_ADMIN_PERMS = {
   '/api/a/push-peak-alert': ['A'],
   '/api/a/drone/save': ['A'],
   '/api/a/drone/judge': ['A'],
-  '/api/b/confirm': ['B'],
+  '/api/b/confirm': ['B', 'C'],
   '/api/b/fleet-policy': ['B'],
   '/api/b/fleet-cmd': ['B'],
   '/api/drone/manual': ['B'],

@@ -50,8 +50,8 @@ Page({
     const svc = options.svc || 'lift';
     this.setData({
       serviceType: svc,
-      acreage: Number(options.acreage || 12),
-      weightKg: Number(options.weightKg || 40),
+      acreage: Math.max(3, Number(options.acreage || 12)),
+      weightKg: Math.max(5, Math.min(95, Number(options.weightKg || 40))),
       plotName: options.plotName ? decodeURIComponent(options.plotName) : '',
       crop: options.crop ? decodeURIComponent(options.crop) : svc === 'lift' ? '鲜果农产品' : '柑橘果树',
     });
@@ -136,13 +136,14 @@ Page({
       const a = Math.sin(dLat / 2) ** 2 + Math.cos(Number(p1.lat) * rad) * Math.cos(Number(p2.lat) * rad) * Math.sin(dLon / 2) ** 2;
       km = Number((((2 * R * Math.asin(Math.sqrt(a))) / 1000) * 4.2).toFixed(2));
     }
+    const billedAcres = Math.max(3, Number(acreage || 0));
     let amt = serviceType === 'lift'
       ? 80 + Math.max(0, weightKg - 5) * 5 + Math.max(0, km - 3) * 7
       : serviceType === 'spray'
-      ? 30 + acreage * 14
-      : 25 + acreage * 11;
+      ? 30 + billedAcres * 14
+      : 25 + billedAcres * 11;
     if (priority === 'urgent') amt += 25;
-    const desc = serviceType === 'lift' ? `起步¥80 + 载重${weightKg}kg + 航距${km.toFixed(1)}km` : `调度费 + ${acreage}亩作业`;
+    const desc = serviceType === 'lift' ? `起步¥80 + 载重${weightKg}kg + 航距${km.toFixed(1)}km` : `调度费 + ${billedAcres}亩作业`;
     this.setData({ estAmount: Math.round(amt), estDesc: desc });
   },
 
