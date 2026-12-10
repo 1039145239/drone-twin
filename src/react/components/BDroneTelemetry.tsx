@@ -23,6 +23,79 @@ function formatDist(meters: number | undefined | null) {
   return m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m} m`;
 }
 
+function formatEtaCountdown(sec: number): { value: string; unit: string; compact: string } {
+  const s = Math.max(1, Math.round(sec));
+  if (s < 60) {
+    return { value: String(s), unit: 's', compact: `${s}s` };
+  }
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  const formatted = `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  return { value: formatted, unit: '分:秒', compact: formatted };
+}
+
+function formatArrivalClock(etaSec: number): string {
+  const arrival = new Date(Date.now() + Math.max(0, Math.round(etaSec)) * 1000);
+  return `${String(arrival.getHours()).padStart(2, '0')}:${String(arrival.getMinutes()).padStart(2, '0')}`;
+}
+
+function computePowerTelemetry(
+  drone: DroneSnapshot,
+  airborne: boolean,
+  speedMps: number,
+  verticalSpeed: number,
+  remainingDistM: number
+) {
+  const modelKey = String(drone.model || '').toLowerCase();
+  const packKwh = modelKey.includes('p150') ? 2.4 : modelKey.includes('30') ? 1.9 : 2.2;
+  const isCharging = drone.status === 'charging';
+  if (isCharging) {
+    const chargeKw = 2.8;
+    const estFullMin = Math.max(1, Math.ceil((100 - Number(drone.battery || 0)) * 0.28));
+    return {
+      powerKw: chargeKw,
+      loadRatio: clampRatio(chargeKw / 6.5),
+      tone: 'charging' as const,
+      displayVal: `+${chargeKw.toFixed(2)}`,
+      note: `快充补能 · 约 ${estFullMin} 分满电`,
+      compact: `+${chargeKw.toFixed(1)}kW`,
+    };
+  }
+  if (!airborne) {
+    const standbyKw = 0.18;
+    return {
+      powerKw: standbyKw,
+      loadRatio: 0.06,
+      tone: 'idle' as const,
+      displayVal: standbyKw.toFixed(2),
+      note: remainingDistM > 0
+        ? `待机 · 本段约耗 ${Math.max(1, Math.round(drone.preflight?.estBatteryPct ?? (remainingDistM / 36000) * 100))}%`
+        : '待机功耗 · 满电36km',
+      compact: `${standbyKw.toFixed(2)}kW`,
+    };
+  }
+  const scale = Math.max(0.72, Math.min(1.28, Number(drone.maxPayloadKg || 50) / 50));
+  const baseHoverKw = (drone.payloadLoaded ? 4.35 : 3.15) * scale;
+  const climbKw = verticalSpeed > 0 ? verticalSpeed * 0.42 : verticalSpeed * 0.1;
+  const dragKw = Math.pow(Math.max(0, speedMps) / 12, 2) * 0.88;
+  const powerKw = Math.max(1.8, Number((baseHoverKw + climbKw + dragKw).toFixed(2)));
+  const drainPerMinPct = (powerKw / packKwh) * (100 / 60);
+  const estLegPct = remainingDistM > 0
+    ? Math.max(1, Math.round((remainingDistM / 36000) * 100 * (drone.payloadLoaded ? 1.12 : 0.92)))
+    : null;
+  const tone = powerKw >= 5.2 ? ('high' as const) : ('normal' as const);
+  return {
+    powerKw,
+    loadRatio: clampRatio(powerKw / 6.8),
+    tone,
+    displayVal: powerKw.toFixed(2),
+    note: estLegPct != null
+      ? `余段约耗 ${estLegPct}% · ${drainPerMinPct.toFixed(1)}%/min`
+      : `实时耗率 ${drainPerMinPct.toFixed(1)}%/min`,
+    compact: `${powerKw.toFixed(1)}kW`,
+  };
+}
+
 function getFlightLeg(drone: DroneSnapshot) {
   if (drone.status === 'returning') return { label: '返航航段', target: drone.homeName || drone.toId, active: true };
   if (drone.stage === 'working' || drone.stage === 'unloaded_wait') {
@@ -194,6 +267,40 @@ export function BDroneTelemetry({ drone, statusLabel, cruiseKmh, lowBatteryThres
   const leg = getFlightLeg(drone);
   const rangeKm = Number(drone.rangeKm ?? battery * 0.36);
   const healthScore = Number(drone.healthScore ?? 95);
+  const remainingDistM = Math.max(
+    0,
+    Number(
+      drone.legTarget === 'pickup'
+        ? (drone.legDistM || drone.distToPickupM || 0)
+        : (drone.legDistM || drone.distToDestM || 0)
+    )
+  );
+  const rawEtaSec = Number(
+    drone.legTarget === 'pickup'
+      ? (drone.legEtaSec || 0)
+      : (drone.legEtaSec || drone.etaSec || 0)
+  );
+  const effectiveEtaSec = rawEtaSec > 0
+    ? rawEtaSec
+    : (airborne && leg.active && remainingDistM > 0 && speedMps > 0.4)
+      ? Math.max(1, Math.round(remainingDistM / (speedMps * 4.2)))
+      : 0;
+  const hasLiveEta = airborne && leg.active && effectiveEtaSec > 0;
+  const etaParts = hasLiveEta ? formatEtaCountdown(effectiveEtaSec) : null;
+  const arrivalClock = hasLiveEta ? formatArrivalClock(effectiveEtaSec) : null;
+  const waitingTakeoff = ['awaiting_takeoff', 'awaiting_b', 'loading'].includes(drone.status);
+  const etaDisplayValue = etaParts ? etaParts.value : waitingTakeoff ? '待起飞' : '--:--';
+  const etaDisplayUnit = etaParts ? etaParts.unit : '';
+  const etaNote = hasLiveEta
+    ? `预计 ${arrivalClock} 抵 · 剩 ${formatDist(remainingDistM)}`
+    : waitingTakeoff && remainingDistM > 0
+      ? `待放行 · 航距 ${formatDist(remainingDistM)}`
+      : drone.status === 'hovering'
+        ? '已抵目标点 · 作业悬停中'
+        : '当前无在飞航段';
+  const etaCompact = etaParts ? etaParts.compact : waitingTakeoff ? '待飞' : '--';
+  const power = computePowerTelemetry(drone, airborne, speedMps, verticalSpeed, remainingDistM);
+  const powerBarStyle = { '--bt-level': power.loadRatio } as React.CSSProperties;
 
   const card = (
     <section
@@ -250,6 +357,8 @@ export function BDroneTelemetry({ drone, statusLabel, cruiseKmh, lowBatteryThres
           <span data-warning={lowBattery}>电量 <b>{battery.toFixed(1)}%</b></span>
           <span>高度 <b>{altitude.toFixed(1)} m</b></span>
           <span>速度 <b>{speedKmh.toFixed(1)} km/h</b></span>
+          <span>能耗 <b>{power.compact}</b></span>
+          <span>ETA <b>{etaCompact}</b></span>
           {!drone.hatchLocked && <span data-warning="true"><b>吊钩未锁</b></span>}
         </div>
       )}
@@ -331,6 +440,42 @@ export function BDroneTelemetry({ drone, statusLabel, cruiseKmh, lowBatteryThres
               </div>
             </div>
           </div>
+
+          {/* 实时能耗全息功率计 */}
+          <div className={`bt-tile bt-energy tone-${power.tone}`} style={powerBarStyle}>
+            <div className="bt-tile-top">
+              <span className="bt-label">实时能耗</span>
+              <em className="bt-code">PWR</em>
+            </div>
+            <div className="bt-tile-reading">
+              <b>{power.displayVal}</b>
+              <small>kW</small>
+            </div>
+            <div className="bt-energy-track" aria-hidden="true">
+              <i />
+            </div>
+            <span className="bt-note" title={power.note}>
+              {power.note}
+            </span>
+          </div>
+
+          {/* 预计到达倒计时 HUD */}
+          <div className={`bt-tile bt-eta${hasLiveEta ? ' is-live' : ''}`}>
+            <div className="bt-tile-top">
+              <span className="bt-label">预计到达</span>
+              <em className="bt-code">ETA</em>
+            </div>
+            <div className="bt-tile-reading">
+              <b className={!etaParts ? 'is-muted' : ''}>{etaDisplayValue}</b>
+              {etaDisplayUnit && <small>{etaDisplayUnit}</small>}
+            </div>
+            <div className={`bt-eta-track${hasLiveEta ? ' is-flowing' : ''}`} aria-hidden="true">
+              <i />
+            </div>
+            <span className="bt-note" title={etaNote}>
+              {etaNote}
+            </span>
+          </div>
         </div>
 
         {/* 载荷与电磁锁止全息状态舱 */}
@@ -392,6 +537,8 @@ export function BDroneTelemetry({ drone, statusLabel, cruiseKmh, lowBatteryThres
             <div><dt>纬度</dt><dd>{drone.lat.toFixed(6)}°</dd></div>
             <div><dt>距常驻站</dt><dd>{formatDist(drone.stationDistM)}</dd></div>
             <div><dt>累计航程</dt><dd>{formatDist(drone.cumDistM)}</dd></div>
+            <div><dt>瞬时功耗</dt><dd>{power.displayVal} kW</dd></div>
+            <div><dt>预计到达</dt><dd>{hasLiveEta ? `${etaParts!.compact} (${arrivalClock})` : etaNote}</dd></div>
           </dl>
         </details>
       </div>
