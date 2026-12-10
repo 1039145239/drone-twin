@@ -184,6 +184,40 @@ export function RoleCView() {
     }
   }, [snap?.defaultDispatchMode, userPickedMode]);
 
+  // Listen for Yunyi AI Agent modal triggers
+  useEffect(() => {
+    const onOpenMatch = (e: Event) => {
+      const detail = (e as CustomEvent<{ pending?: OrderMatchPending }>).detail;
+      if (detail?.pending) {
+        setVerifiedMatch(null);
+        setPending(detail.pending);
+        setActiveTab('dispatch');
+      }
+    };
+    const onCloseMatch = () => {
+      setPending(null);
+      setVerifiedMatch(null);
+    };
+    const onOpenSplit = (e: Event) => {
+      const detail = (e as CustomEvent<{ plan?: SplitOptimizationPlan }>).detail;
+      if (detail?.plan) {
+        setSplitPreview(detail.plan);
+        setActiveTab('dispatch');
+      }
+    };
+    const onCloseSplit = () => setSplitPreview(null);
+    window.addEventListener('twin:agent-open-match', onOpenMatch);
+    window.addEventListener('twin:agent-close-match', onCloseMatch);
+    window.addEventListener('twin:agent-open-split', onOpenSplit);
+    window.addEventListener('twin:agent-close-split', onCloseSplit);
+    return () => {
+      window.removeEventListener('twin:agent-open-match', onOpenMatch);
+      window.removeEventListener('twin:agent-close-match', onCloseMatch);
+      window.removeEventListener('twin:agent-open-split', onOpenSplit);
+      window.removeEventListener('twin:agent-close-split', onCloseSplit);
+    };
+  }, []);
+
   // Gate 5-light sequential laser-ignition animation
   const [gateAnimNonce, setGateAnimNonce] = useState(0);
   useEffect(() => {

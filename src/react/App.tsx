@@ -12,6 +12,7 @@ import { RoleAView } from './components/RoleAView';
 import { RoleDView } from './components/RoleDView';
 import { DroneProfileModal } from './components/DroneProfileModal';
 import { AppDialogHost } from './components/AppDialogHost';
+import { YunyiAgentDock } from './components/YunyiAgentDock';
 
 interface BoundaryState {
   hasError: boolean;
@@ -85,6 +86,7 @@ export function App() {
       <RbacModal />
       <AuthGate />
       <AppDialogHost />
+      <YunyiAgentDock />
     </ReactErrorBoundary>
   );
 }
