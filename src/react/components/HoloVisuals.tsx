@@ -2593,6 +2593,32 @@ export function PengchengbaHoloMapCanvas({
 }
 
 /* ==================== 9. ROLE B & C · 3D VIEWPORT SCI-FI TACTICAL HUD OVERLAY ==================== */
+const COMPASS_STEP_DEG = 15;
+const COMPASS_CELL_PX = 38;
+const COMPASS_CYCLE_CELLS = 360 / COMPASS_STEP_DEG; // 24 ticks per 360°
+const COMPASS_CYCLE_PX = COMPASS_CYCLE_CELLS * COMPASS_CELL_PX; // 912px
+const CARDINAL_MAP: Record<number, string> = {
+  0: 'N',
+  45: 'NE',
+  90: 'E',
+  135: 'SE',
+  180: 'S',
+  225: 'SW',
+  270: 'W',
+  315: 'NW',
+};
+const COMPASS_TICKS = Array.from({ length: COMPASS_CYCLE_CELLS * 3 }, (_, idx) => {
+  const deg = (idx % COMPASS_CYCLE_CELLS) * COMPASS_STEP_DEG;
+  const cardinal = CARDINAL_MAP[deg];
+  return {
+    key: `${idx}-${deg}`,
+    deg,
+    label: cardinal || String(deg).padStart(3, '0'),
+    isCardinal: deg % 90 === 0,
+    isIntercardinal: Boolean(cardinal) && deg % 90 !== 0,
+  };
+});
+
 export function SciFiViewportHud({
   role,
   activeCount = 0,
@@ -2604,10 +2630,92 @@ export function SciFiViewportHud({
   alertCount?: number;
   statusText?: string;
 }) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const hdgRef = useRef<HTMLElement | null>(null);
+  const activeCountPrevRef = useRef<number>(activeCount);
+  const [statPulse, setStatPulse] = useState(false);
+
+  // 在飞架次变化时触发一次数字脉冲弹跳
+  useEffect(() => {
+    if (activeCountPrevRef.current !== activeCount) {
+      activeCountPrevRef.current = activeCount;
+      setStatPulse(true);
+      const t = window.setTimeout(() => setStatPulse(false), 520);
+      return () => window.clearTimeout(t);
+    }
+    return undefined;
+  }, [activeCount]);
+
+  // 60fps GPU 合成层驱动 360° 电子罗盘带连续平滑滑动 + 实时联动 3D 相机方位角 + 中央航向数字跳动
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const win = window as Window & { __twinCamHeadingDeg?: number };
+    const initialCam = Number.isFinite(win.__twinCamHeadingDeg) ? Number(win.__twinCamHeadingDeg) : 30;
+
+    let displayDeg = initialCam;
+    let driftDeg = 0;
+    let lastTs = performance.now();
+    let lastIntDeg = -1;
+    let lastCenterIdx = -1;
+    let rafId = 0;
+
+    const applyHeading = (degRaw: number) => {
+      const deg = ((degRaw % 360) + 360) % 360;
+      const track = trackRef.current;
+      if (track) {
+        // 中间周期起点为 COMPASS_CYCLE_PX；元素宽度 COMPASS_CELL_PX，中心偏移 + COMPASS_CELL_PX / 2
+        const centerOffsetPx = COMPASS_CYCLE_PX + (deg / COMPASS_STEP_DEG) * COMPASS_CELL_PX + COMPASS_CELL_PX / 2;
+        track.style.transform = `translate3d(${-centerOffsetPx.toFixed(2)}px, 0, 0)`;
+
+        const nearestSlot = Math.round(deg / COMPASS_STEP_DEG) % COMPASS_CYCLE_CELLS;
+        const centerDomIdx = COMPASS_CYCLE_CELLS + nearestSlot;
+        if (centerDomIdx !== lastCenterIdx) {
+          if (lastCenterIdx >= 0 && track.children[lastCenterIdx]) {
+            track.children[lastCenterIdx].classList.remove('is-center');
+          }
+          if (track.children[centerDomIdx]) {
+            track.children[centerDomIdx].classList.add('is-center');
+          }
+          lastCenterIdx = centerDomIdx;
+        }
+      }
+
+      const intDeg = Math.round(deg) % 360;
+      if (intDeg !== lastIntDeg && hdgRef.current) {
+        hdgRef.current.textContent = `${String(intDeg).padStart(3, '0')}°`;
+        lastIntDeg = intDeg;
+      }
+    };
+
+    applyHeading(displayDeg);
+    if (reduced) return undefined;
+
+    const step = (now: number) => {
+      const dt = Math.min(0.06, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      // 柔和的航天巡航扫频（3.6°/s），同时叠加真实 3D 相机旋转方位角
+      driftDeg = (driftDeg + dt * 3.6) % 360;
+      const camHeading = Number.isFinite(win.__twinCamHeadingDeg) ? Number(win.__twinCamHeadingDeg) : 30;
+      const targetDeg = (camHeading + driftDeg) % 360;
+
+      // 最短圆弧角度平滑插值，避免跨越 359° -> 0° 时跳变
+      let delta = ((targetDeg - displayDeg + 540) % 360) - 180;
+      displayDeg = (displayDeg + delta * Math.min(1, dt * 8.5) + 360) % 360;
+      applyHeading(displayDeg);
+
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [role]);
+
   if (typeof document === 'undefined') return null;
   const isB = role === 'B';
   const modeLabel = isB ? 'B 岗 · 装备作业监控沙盘' : 'C 岗 · 智能调度撮合沙盘';
-  const ticks = ['330', '345', 'N', '015', '030', '045', 'E', '075', '090'];
 
   return (
     <div className={`bc-viewport-hud role-${role.toLowerCase()}`} aria-hidden="true">
@@ -2620,8 +2728,8 @@ export function SciFiViewportHud({
           <span className="bc-hud-sep" />
           <span className="bc-hud-coord">31.472°N · 106.010°E · 彭城坝</span>
           <span className="bc-hud-sep" />
-          <span className={`bc-hud-stat ${activeCount > 0 ? 'live' : ''}`}>
-            在飞 {activeCount} 架
+          <span className={`bc-hud-stat ${activeCount > 0 ? 'live' : ''}${statPulse ? ' is-pop' : ''}`}>
+            在飞 <em>{activeCount}</em> 架
           </span>
           {statusText && (
             <>
@@ -2630,13 +2738,26 @@ export function SciFiViewportHud({
             </>
           )}
         </div>
-        <div className="bc-hud-tape">
-          {ticks.map((tk) => (
-            <span key={tk} className={tk === 'N' || tk === 'E' ? 'cardinal' : ''}>
-              {tk}
-            </span>
-          ))}
-          <i className="bc-hud-caret" />
+        <div className="bc-hud-tape-shell">
+          <span className="bc-hud-hdg-pill">
+            <em>HDG</em>
+            <b ref={hdgRef}>030°</b>
+          </span>
+          <div className="bc-hud-tape">
+            <div className="bc-hud-tape-track" ref={trackRef}>
+              {COMPASS_TICKS.map((tk) => (
+                <span
+                  key={tk.key}
+                  className={`bc-hud-tick${tk.isCardinal ? ' cardinal' : tk.isIntercardinal ? ' intercardinal' : ''}`}
+                >
+                  <i className="bc-hud-tick-marks" />
+                  <b>{tk.label}</b>
+                </span>
+              ))}
+            </div>
+            <i className="bc-hud-caret" />
+            <i className="bc-hud-center-beam" />
+          </div>
         </div>
       </div>
 

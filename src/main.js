@@ -794,6 +794,13 @@ function renderFrame() {
   controls.update();
   cam.clampAfterControlsUpdate();
   camera.updateMatrixWorld();
+  {
+    const camDx = controls.target.x - camera.position.x;
+    const camDz = controls.target.z - camera.position.z;
+    if (camDx * camDx + camDz * camDz > 1e-6) {
+      window.__twinCamHeadingDeg = (Math.atan2(camDx, -camDz) * 180 / Math.PI + 360) % 360;
+    }
+  }
   if (labels) {
     labels.update(camera, window.innerWidth, window.innerHeight);
   }
