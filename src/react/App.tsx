@@ -1,4 +1,4 @@
-import React, { Component, type ErrorInfo, type ReactNode } from 'react';
+import React, { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';
 import { useTwinSelector } from './store/twinStore';
 import { AuthGate } from './components/AuthGate';
 import { UserBar } from './components/UserBar';
@@ -70,10 +70,89 @@ function BridgeStatus() {
   );
 }
 
+const DEMO_HIDE_CLASSES = ['demo-hide-fleet', 'demo-hide-orders', 'demo-hide-ai'] as const;
+
+/**
+ * 比赛答辩专用无痕显隐快捷键（无任何界面提示或角标）：
+ * - Alt+H：一键隐藏/恢复全部三项（运力池 + 订单池 + AI 功能）
+ * - Alt+1：单独显隐 运力池（#panel-left）
+ * - Alt+2：单独显隐 订单池（C 岗 #panel-right）
+ * - Alt+3：单独显隐 AI 功能（云翼智脑悬浮光球与抽屉）
+ */
+function PresentationHotkeys() {
+  const authUser = useTwinSelector((s) => s.authUser);
+  const authGateOpen = useTwinSelector((s) => s.authGateOpen);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (!authUser || authGateOpen) {
+      document.body.classList.remove(...DEMO_HIDE_CLASSES);
+      return;
+    }
+
+    const notifyHideAi = () => {
+      window.dispatchEvent(new CustomEvent('twin:demo-hide-ai'));
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const cls = document.body.classList;
+      if (e.code === 'KeyH') {
+        e.preventDefault();
+        const allHidden = DEMO_HIDE_CLASSES.every((c) => cls.contains(c));
+        if (allHidden) {
+          cls.remove(...DEMO_HIDE_CLASSES);
+        } else {
+          cls.add(...DEMO_HIDE_CLASSES);
+          notifyHideAi();
+        }
+        return;
+      }
+
+      if (e.code === 'Digit1' || e.code === 'Numpad1') {
+        e.preventDefault();
+        cls.toggle('demo-hide-fleet');
+        return;
+      }
+
+      if (e.code === 'Digit2' || e.code === 'Numpad2') {
+        e.preventDefault();
+        cls.toggle('demo-hide-orders');
+        return;
+      }
+
+      if (e.code === 'Digit3' || e.code === 'Numpad3') {
+        e.preventDefault();
+        const nowHidden = cls.toggle('demo-hide-ai');
+        if (nowHidden) notifyHideAi();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [authUser, authGateOpen]);
+
+  return null;
+}
+
 export function App() {
   return (
     <ReactErrorBoundary>
       <BridgeStatus />
+      <PresentationHotkeys />
       <UserBar />
       <RoleCView />
       <RoleBView />

@@ -481,6 +481,24 @@
     transform: translateX(28px) scale(0.985);
   }
 
+  /* 答辩演示无痕分项显隐（Alt+H 全藏/全显，Alt+1 运力池，Alt+2 订单池） */
+  body.demo-hide-fleet #panel-left,
+  body.demo-hide-fleet .c-drone-float {
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+    transform: translateX(-28px) scale(0.985) !important;
+    transition: transform 0.32s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.24s ease, visibility 0s linear 0.32s;
+  }
+
+  body[data-role="C"].demo-hide-orders #panel-right {
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+    transform: translateX(28px) scale(0.985) !important;
+    transition: transform 0.32s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.24s ease, visibility 0s linear 0.32s;
+  }
+
   body.focus .panel-bottom {
     transform: translateY(24px) scale(0.985);
   }

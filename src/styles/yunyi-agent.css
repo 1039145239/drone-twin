@@ -11,6 +11,17 @@ body.nfz-drawing-overlay #yunyi-agent-drawer {
   display: none !important;
 }
 
+/* 答辩演示无痕隐藏 AI 功能（Alt+H / Alt+3） */
+body.demo-hide-ai #yunyi-agent-orb,
+body.demo-hide-ai #yunyi-agent-drawer {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  animation: none !important;
+  transform: scale(0.84) translateY(8px) !important;
+  transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.22s ease, visibility 0s linear 0.28s !important;
+}
+
 /* --- 右下角可拖动全息悬浮光球（B/C 岗默认避让右侧指令栏与底栏，拖动后按用户位置驻留） --- */
 .ya-orb {
   position: fixed;

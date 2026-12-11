@@ -215,6 +215,20 @@ export function YunyiAgentDock() {
   }, [authUserId, authGateOpen]);
 
   useEffect(() => {
+    const onDemoHideAi = () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      recogRef.current?.stop();
+      setSpeaking(false);
+      setListening(false);
+      setOpen(false);
+    };
+    window.addEventListener('twin:demo-hide-ai', onDemoHideAi);
+    return () => window.removeEventListener('twin:demo-hide-ai', onDemoHideAi);
+  }, []);
+
+  useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, open]);
