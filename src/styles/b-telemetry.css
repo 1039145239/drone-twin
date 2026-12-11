@@ -56,37 +56,83 @@
   animation: bt-panel-warn-pulse 2s ease-in-out infinite;
 }
 
-.b-telemetry-float {
-  --bt-right-panel-width: clamp(248px, 22vw, 310px);
-  position: absolute;
-  top: 128px;
-  right: calc(var(--bt-right-panel-width) + 24px);
-  width: clamp(292px, 22vw, 336px);
-  max-height: calc(100dvh - 252px);
-  z-index: 14;
-  animation: bt-enter 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.b-telemetry-inline {
+  width: 100%;
+  margin: 10px 0 12px;
+  padding: 10px 10px 9px;
+  overflow: hidden;
+  box-shadow:
+    inset 0 1px 0 rgba(160, 244, 255, 0.24),
+    inset 0 0 22px rgba(0, 229, 255, 0.08),
+    0 8px 20px rgba(0, 0, 0, 0.34);
 }
+.b-telemetry-inline.is-airborne {
+  box-shadow:
+    inset 0 1px 0 rgba(160, 255, 235, 0.28),
+    inset 0 0 24px rgba(0, 229, 255, 0.11),
+    0 8px 22px rgba(0, 0, 0, 0.36);
+}
+.b-telemetry-inline.is-warning {
+  box-shadow:
+    inset 0 0 22px rgba(255, 92, 114, 0.14),
+    0 8px 22px rgba(0, 0, 0, 0.4);
+}
+.b-telemetry-inline .bt-header h3 { font-size: 12px; }
+.b-telemetry-inline .bt-identity { margin-top: 7px; padding-bottom: 5px; }
+.b-telemetry-inline .bt-airframe { gap: 0 6px; }
+.b-telemetry-inline .bt-airframe strong { font-size: 22px; }
+.b-telemetry-inline .bt-airframe span { font-size: 10.5px; }
+.b-telemetry-inline .bt-state { padding: 3px 8px; font-size: 10px; }
+.b-telemetry-inline .bt-grid { gap: 6px; }
+.b-telemetry-inline .bt-gauge,
+.b-telemetry-inline .bt-tile { padding: 7px 7px 6px; }
+.b-telemetry-inline .bt-tile { min-height: 76px; }
+.b-telemetry-inline .bt-svg-dial { width: 74px; height: 70px; }
+.b-telemetry-inline .bt-dial-svg { width: 74px; height: 74px; }
+.b-telemetry-inline .bt-dial-reading b,
+.b-telemetry-inline .bt-tile-reading b { font-size: 17px; }
+.b-telemetry-inline .bt-eta .bt-tile-reading b.is-muted { font-size: 14px; }
+.b-telemetry-inline .bt-rose { width: 34px; height: 34px; }
+.b-telemetry-inline .bt-cargo { grid-template-columns: 1fr; gap: 6px; }
+.b-telemetry-inline .bt-cargo-pod { min-height: 40px; padding: 6px 8px; gap: 7px; }
+.b-telemetry-inline .bt-pod-ico-wrap { width: 26px; height: 26px; }
+.b-telemetry-inline .bt-pod-svg { width: 15px; height: 15px; }
+.b-telemetry-inline .bt-pod-copy {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'label sub'
+    'val sub';
+  align-items: center;
+  column-gap: 6px;
+}
+.b-telemetry-inline .bt-pod-copy small { grid-area: label; }
+.b-telemetry-inline .bt-pod-copy b { grid-area: val; font-size: 11px; }
+.b-telemetry-inline .bt-pod-copy .bt-pod-sub {
+  grid-area: sub;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bt-cargo-color) 12%, rgba(4, 16, 36, 0.72));
+  border: 1px solid color-mix(in srgb, var(--bt-cargo-color) 28%, transparent);
+  white-space: nowrap;
+}
+.b-telemetry-inline .bt-subsys-strip {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 5px 5px;
+}
+.b-telemetry-inline .bt-subsys-item { font-size: 9.5px; gap: 3px; }
 
 @media (max-width: 1400px) {
-  .b-telemetry-float {
-    --bt-right-panel-width: clamp(220px, 22vw, 276px);
-    width: clamp(276px, 21.5vw, 308px);
-  }
-}
-
-.b-telemetry-inline {
-  padding: 10px;
-  margin-bottom: 10px;
-}
-.b-telemetry-inline .bt-eq { display: none; }
-.b-telemetry-inline .bt-rose { width: 34px; height: 34px; }
-.b-telemetry-inline .bt-cargo { grid-template-columns: 1fr; }
-.b-telemetry-inline .bt-subsys-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-
-body.focus .b-telemetry-float,
-body.nfz-drawing-overlay .b-telemetry-float,
-body.scene-preload .b-telemetry-float {
-  display: none;
+  .b-telemetry-inline { padding: 9px 8px 8px; }
+  .b-telemetry-inline .bt-eq { display: none; }
+  .b-telemetry-inline .bt-svg-dial { width: 68px; height: 64px; }
+  .b-telemetry-inline .bt-dial-svg { width: 68px; height: 68px; }
+  .b-telemetry-inline .bt-dial-reading b,
+  .b-telemetry-inline .bt-tile-reading b { font-size: 15.5px; }
+  .b-telemetry-inline .bt-rose { width: 30px; height: 30px; }
+  .b-telemetry-inline .bt-subsys-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* 顶底双向激光扫描线 */
@@ -1060,7 +1106,6 @@ body.scene-preload .b-telemetry-float {
 
 @media (prefers-reduced-motion: reduce) {
   .b-telemetry,
-  .b-telemetry-float,
   .b-telemetry::before,
   .bt-scan-bottom,
   .bt-live-beacon::after,

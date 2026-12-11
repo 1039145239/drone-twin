@@ -1,17 +1,16 @@
 import React, { useId, useState, useSyncExternalStore } from 'react';
-import { createPortal } from 'react-dom';
 import type { DroneSnapshot } from '../../types/twin';
 
-const INLINE_QUERY = '(max-width: 1240px), (max-height: 670px)';
+const COMPACT_HEIGHT_QUERY = '(max-height: 670px)';
 
-function subscribeToLayout(onChange: () => void) {
-  const query = window.matchMedia(INLINE_QUERY);
+function subscribeToCompactHeight(onChange: () => void) {
+  const query = window.matchMedia(COMPACT_HEIGHT_QUERY);
   query.addEventListener('change', onChange);
   return () => query.removeEventListener('change', onChange);
 }
 
-function readInlineLayout() {
-  return window.matchMedia(INLINE_QUERY).matches;
+function readCompactHeight() {
+  return window.matchMedia(COMPACT_HEIGHT_QUERY).matches;
 }
 
 function clampRatio(value: number) {
@@ -240,9 +239,9 @@ function TelemetryGauge({ label, subCode, value, unit, fraction, note, tone, act
 }
 
 export function BDroneTelemetry({ drone, statusLabel, cruiseKmh, lowBatteryThreshold }: TelemetryProps) {
-  const inline = useSyncExternalStore(subscribeToLayout, readInlineLayout);
+  const compactHeight = useSyncExternalStore(subscribeToCompactHeight, readCompactHeight);
   const [expanded, setExpanded] = useState<boolean | null>(null);
-  const isExpanded = expanded ?? !inline;
+  const isExpanded = expanded ?? !compactHeight;
   const headingId = useId();
   const readingsId = useId();
   const battery = Number(drone.battery || 0);
@@ -302,9 +301,9 @@ export function BDroneTelemetry({ drone, statusLabel, cruiseKmh, lowBatteryThres
   const power = computePowerTelemetry(drone, airborne, speedMps, verticalSpeed, remainingDistM);
   const powerBarStyle = { '--bt-level': power.loadRatio } as React.CSSProperties;
 
-  const card = (
+  return (
     <section
-      className={`b-telemetry${inline ? ' b-telemetry-inline' : ' b-telemetry-float'}${airborne ? ' is-airborne' : ''}${warning ? ' is-warning' : ''}`}
+      className={`b-telemetry b-telemetry-inline${airborne ? ' is-airborne' : ''}${warning ? ' is-warning' : ''}`}
       aria-labelledby={headingId}
     >
       {/* 四角全息激光折角装饰 */}
@@ -544,6 +543,4 @@ export function BDroneTelemetry({ drone, statusLabel, cruiseKmh, lowBatteryThres
       </div>
     </section>
   );
-
-  return inline ? card : createPortal(card, document.body);
 }

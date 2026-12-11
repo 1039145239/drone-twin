@@ -697,16 +697,6 @@ export function RoleBView() {
             </div>
           )}
 
-          {active && (
-            <BDroneTelemetry
-              key={active.id}
-              drone={active}
-              statusLabel={KIND_STATUS[active.status] || active.status}
-              cruiseKmh={cruiseMpsRef.current * (snap?.timeScale || 1) * 3.6}
-              lowBatteryThreshold={fleetPolicy.lowBatteryThresholdPct}
-            />
-          )}
-
           {rightMode === 'zones' ? (
             <div className="b-global-pane">
               <div className="b-global-head">
@@ -1316,6 +1306,14 @@ export function RoleBView() {
                   </div>
                 </>
               )}
+
+              <BDroneTelemetry
+                key={active.id}
+                drone={active}
+                statusLabel={KIND_STATUS[active.status] || active.status}
+                cruiseKmh={cruiseMpsRef.current * (snap?.timeScale || 1) * 3.6}
+                lowBatteryThreshold={fleetPolicy.lowBatteryThresholdPct}
+              />
 
               {showAdvice.length > 0 && (
                 <>
