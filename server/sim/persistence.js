@@ -24,6 +24,7 @@ const {
 const { haversine, polygonMetrics, serializeZoneRow } = require('./pathfinding');
 const { readDispatchCostModel, preflightChecks, getMaxApprovedPayloadKg, tryDispatch, maybeNewOrder } = require('./dispatch_engine');
 const { step, checkOperationalTimers, detectConflicts, drainPendingRecoveries } = require('./physics_loop');
+const { computeMergeSuggestions } = require('./merge_engine');
 
 const log = logger.child({ module: 'simulation' });
 let dispatchControlWrite = Promise.resolve();
@@ -672,6 +673,7 @@ function snapshot() {
       routeWaypoints: (status === 'enroute' || status === 'returning') && Array.isArray(d.waypoints)
         ? d.waypoints.map((p) => [Number(p.lon.toFixed(7)), Number(p.lat.toFixed(7))])
         : null,
+      chainedOrderIds: Array.isArray(d.chainedOrders) ? d.chainedOrders.map((x) => x.orderId) : [],
     });
   }
   const avgElapsedMs = state.stats.matchCount > 0 ? Math.round(state.stats.totalMatchMs / state.stats.matchCount) : 1;
@@ -706,6 +708,7 @@ function snapshot() {
     };
   });
 
+  const mergePack = computeMergeSuggestions();
   return {
     ts: Date.now(),
     timeScale: state.timeScale,
@@ -713,6 +716,8 @@ function snapshot() {
     autoConfirmOrders: state.autoConfirmOrders,
     defaultDispatchMode: state.defaultDispatchMode,
     fleetPolicy: { ...state.fleetPolicy },
+    mergeProximityM: mergePack.proximityM,
+    mergeSuggestions: mergePack.suggestions,
     count: drones.length,
     moving: drones.filter((x) => x.status === 'enroute' || x.status === 'returning' || x.status === 'manual').length,
     dispatched: state.stats.dispatched,

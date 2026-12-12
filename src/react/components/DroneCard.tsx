@@ -40,6 +40,7 @@ export function DroneCard({ role }: { role: AdminRole }) {
       `${Number(d.battery).toFixed(1)}% · ${d.rangeKm ?? ((d.battery / 100) * 36).toFixed(1)} km`,
     ],
     ['电池循环 / 载重', `${d.batteryCycles ?? 80}/300 次 · ${d.maxPayloadKg} kg`],
+    ['作业半径', `${Number(d.radiusKm || 12).toFixed(1)} km（A岗同步）`],
     ['累计航程 / 飞行速度', `${d.cumDistM ?? 0} m · ${(spd * 3.6).toFixed(1)} km/h`],
     ['当前定位', `${d.locationName || '巡检空域'} (${d.airspaceZone || '全区'})`],
     [

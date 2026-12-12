@@ -66,6 +66,8 @@
       autoConfirmOrders: snap.autoConfirmOrders,
       defaultDispatchMode: snap.defaultDispatchMode,
       fleetPolicy: snap.fleetPolicy,
+      mergeProximityM: snap.mergeProximityM,
+      mergeSuggestions: snap.mergeSuggestions || [],
       orders: snap.orders || [],
       awaitingBOrders: snap.awaitingBOrders || [],
       orderStats: snap.orderStats,

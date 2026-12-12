@@ -46,6 +46,7 @@ const {
   redispatch,
   updatePendingControl,
 } = require('./dispatch_engine');
+const { dispatchNextChainedOrder } = require('./merge_engine');
 
 const LOW_BATTERY_RETURN_PCT = 35;
 const MANUAL_ARRIVE_RADIUS_M = 28;
@@ -95,6 +96,19 @@ function shouldAutoReturnForBattery(d) {
 function transitionAfterDelivery(d, destPort) {
   d.payloadLoaded = false;
   d.hatchLocked = true;
+  if (Array.isArray(d.chainedOrders) && d.chainedOrders.length > 0 && !state.weatherMeltdown.active) {
+    d.parkPort = destPort || d.parkPort || d.home;
+    d.landedAway = false;
+    d.from = null;
+    d.to = null;
+    d.toId = d.parkPort?.id || null;
+    d.stage = 'chain_handoff';
+    d.landingAlt0 = Math.max(0.5, d.alt);
+    d.landingDur = d.alt > 2 ? Math.max(2.2, d.alt * 0.14) : 0.4;
+    d.timer = d.landingDur;
+    d.phase = 'landing';
+    return;
+  }
   if (state.fleetPolicy?.manualTakeoffGate && !state.weatherMeltdown.active && destPort) {
     d.parkPort = destPort;
     d.landedAway = false;
@@ -669,6 +683,14 @@ function step(d, dt) {
               false
             );
           }
+        } else if (Array.isArray(d.chainedOrders) && d.chainedOrders.length > 0 && !state.weatherMeltdown.active && !d.faultFrozen && !d.maintenanceFrozen) {
+          d.phase = 'idle';
+          d.stage = null;
+          if (d.parkPort) {
+            d.lon = d.parkPort.lon;
+            d.lat = d.parkPort.lat;
+          }
+          void dispatchNextChainedOrder(d);
         } else if (d._awaitReturnAfterLanding) {
           delete d._awaitReturnAfterLanding;
           d.phase = 'awaiting_return';

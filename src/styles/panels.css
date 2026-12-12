@@ -2092,12 +2092,14 @@
   .pool-counts {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    font-size: 10px;
-    color: #b4cadc;
+    gap: 7px 10px;
+    font-size: 12.5px;
+    line-height: 1.35;
+    color: #cbe3f5;
   }
-  .pool-counts span { display: inline-flex; align-items: center; gap: 3px; }
-  .pool-counts i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+  .pool-counts span { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+  .pool-counts b { font-size: 13.5px; color: #ffffff; font-variant-numeric: tabular-nums; }
+  .pool-counts i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
 
   .unit-card {
     padding: 7px 8px;
@@ -2210,7 +2212,8 @@
   .c-drone-float {
     position: absolute;
     top: 136px;
-    right: calc(clamp(248px, 22vw, 310px) + 36px);
+    left: calc(clamp(248px, 22vw, 310px) + 26px);
+    right: auto;
     width: clamp(248px, 22vw, 304px);
     max-height: calc(100vh - 260px);
     overflow-y: auto;
@@ -2238,7 +2241,8 @@
   @media (max-width: 1400px) {
     .c-drone-float {
       top: 130px;
-      right: calc(clamp(220px, 22vw, 276px) + 34px);
+      left: calc(clamp(220px, 22vw, 276px) + 22px);
+      right: auto;
       width: clamp(224px, 22vw, 276px);
       max-height: calc(100vh - 242px);
       padding: 10px 12px;

@@ -54,7 +54,7 @@ export interface OverrideSequenceOpts {
 }
 
 export interface DispatchCliHandle {
-  openInteractive: (opts?: { prefill?: string; splitContext?: SplitCliContext | null }) => void;
+  openInteractive: (opts?: { prefill?: string; splitContext?: SplitCliContext | null; autoFocus?: boolean }) => void;
   openSplitInteractive: (ctx: SplitCliContext) => void;
   runMatchSequence: (opts: MatchSequenceOpts) => void;
   runOverrideSequence: (opts: OverrideSequenceOpts) => void;
@@ -85,6 +85,8 @@ interface DispatchCliProps {
   onPreviewSplit: (orderId: string, batches?: number) => Promise<SplitOptimizationPlan>;
   onConfirmSplit: (orderId: string, batches?: number) => Promise<{ sorties?: number; plan?: SplitOptimizationPlan }>;
   onOpenSplitPlan: (plan: SplitOptimizationPlan) => void;
+  onImportALedger?: () => Promise<number | void> | number | void;
+  onRunRuleBase?: () => Promise<number | void> | number | void;
 }
 
 type LogTagKind =
@@ -331,6 +333,8 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
     onPreviewSplit,
     onConfirmSplit,
     onOpenSplitPlan,
+    onImportALedger,
+    onRunRuleBase,
   },
   ref
 ) {
@@ -708,7 +712,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
 
   // --- Interactive CLI Open ---
   const openInteractive = useCallback(
-    (opts?: { prefill?: string; splitContext?: SplitCliContext | null }) => {
+    (opts?: { prefill?: string; splitContext?: SplitCliContext | null; autoFocus?: boolean }) => {
       runTokenRef.current += 1;
       skipRef.current = false;
       if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
@@ -732,17 +736,24 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
                 kind: 'kernel',
                 text: `YUNYI-KERNEL-CLI v2.9 ready · 策略: ${autoConfirm ? '自动确认+撮合' : '人工审单'} / ${
                   dispatchMode === 'confirm_b' ? '模式二·派给B岗' : '模式一·自动飞行'
-                } · 输入 help 查看全部指令，按 Tab 自动补全。`,
+                } · 调度内核就绪。`,
               },
             ]
       );
-      window.setTimeout(() => {
-        const el = inputRef.current;
-        if (el) {
-          el.focus();
-          el.setSelectionRange(nextInput.length, nextInput.length);
-        }
-      }, 50);
+      if (opts?.autoFocus) {
+        window.setTimeout(() => {
+          const el = inputRef.current;
+          if (el) {
+            el.focus();
+            el.setSelectionRange(nextInput.length, nextInput.length);
+          }
+        }, 50);
+      } else {
+        window.setTimeout(() => {
+          const activeEl = document.activeElement as HTMLElement | null;
+          if (activeEl && activeEl === inputRef.current) activeEl.blur();
+        }, 20);
+      }
     },
     [autoConfirm, dispatchMode]
   );
@@ -823,8 +834,79 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
         appendLine('DIJKSTRA', 'dijkstra', '  yunyi match --order <ID> --algo dijkstra-64 --gates 5  五约束亮灯撮合');
         appendLine('AUDIT-TX', 'audit', '  yunyi dispatch override --order <ID> --drone <Dxx>     经营特批派单（跳过第⑤项）');
         appendLine('SOLVER-4C', 'solver', '  yunyi split --order <ID> --batches <N> [--exec]        超载四约束拆单（指定拆 N 批）');
-        appendLine('KERNEL', 'kernel', '  status | orders | clear | exit                         态势/订单列表/清屏/退出');
+        appendLine('GATE-00', 'gate', '  yunyi fleet import --source a-ledger --bind-pilot      导入 A 岗设备建档与绑定');
+        appendLine('SOLVER-4C', 'solver', '  yunyi fleet rules --gates 5 --age-threshold 180        执行五道闸规则底座与五色分级');
+        appendLine('KERNEL', 'kernel', '  orders | clear | exit                                  订单列表/清屏/退出');
         setBusy(false);
+        return;
+      }
+
+      // --- Scene 5 (第 7 项): 导入 A 岗设备建档与绑定 ---
+      const subCmd = (args[1] || '').toLowerCase();
+      if (cmd === 'import' || (cmd === 'fleet' && subCmd === 'import')) {
+        setBusy(true);
+        try {
+          appendLine('KERNEL', 'kernel', 'Connecting to A-Role MySQL device ledger & pilot binding registry...');
+          await waitOrSkip(170, runId);
+          if (runId !== runTokenRef.current) return;
+          appendLine('GATE-00', 'gate', 'Syncing UOM registration, CAAC pilot license, insurance, maintenance & battery cycles...');
+          await waitOrSkip(180, runId);
+          if (runId !== runTokenRef.current) return;
+          const cnt = await onImportALedger?.();
+          if (runId !== runTokenRef.current) return;
+          appendLine(
+            'OK',
+            'ok',
+            `A-Role ledger synced${typeof cnt === 'number' ? ` (${cnt} UAV profiles)` : ''} → opening holographic selection deck.`,
+            { tone: 'ok' }
+          );
+          if (soundOnRef.current) audioRef.current?.chime(true);
+          const pauseMs = 460;
+          setDrainMs(pauseMs);
+          await waitOrSkip(pauseMs, runId);
+          if (runId !== runTokenRef.current) return;
+          closeAnimated();
+        } catch (err) {
+          if (runId !== runTokenRef.current) return;
+          appendLine('ERR', 'err', err instanceof Error ? err.message : '导入 A 岗设备建档失败', { tone: 'err' });
+          if (soundOnRef.current) audioRef.current?.chime(false);
+        } finally {
+          if (runId === runTokenRef.current) setBusy(false);
+        }
+        return;
+      }
+
+      // --- Scene 6 (第 8 项): 规则底座（五道闸 + 老年机降权 + 五色自动分级） ---
+      if (cmd === 'rules' || cmd === 'rulebase' || (cmd === 'fleet' && (subCmd === 'rules' || subCmd === 'rulebase'))) {
+        setBusy(true);
+        try {
+          appendLine('SOLVER-4C', 'solver', 'Bootstrapping 5-Gate Rule Base: radius · payload · battery · roster · dynamic-cost...');
+          await waitOrSkip(170, runId);
+          if (runId !== runTokenRef.current) return;
+          appendLine('GATE-00', 'gate', 'Evaluating battery_cycles > 180 aged-UAV derating & fault/offline isolation rules...');
+          await waitOrSkip(190, runId);
+          if (runId !== runTokenRef.current) return;
+          const cnt = await onRunRuleBase?.();
+          if (runId !== runTokenRef.current) return;
+          appendLine(
+            'OK',
+            'ok',
+            `Rule base compiled${typeof cnt === 'number' ? ` (${cnt} UAVs classified into 5 color tiers)` : ''} → streaming live capacity pool.`,
+            { tone: 'ok' }
+          );
+          if (soundOnRef.current) audioRef.current?.chime(true);
+          const pauseMs = 460;
+          setDrainMs(pauseMs);
+          await waitOrSkip(pauseMs, runId);
+          if (runId !== runTokenRef.current) return;
+          closeAnimated();
+        } catch (err) {
+          if (runId !== runTokenRef.current) return;
+          appendLine('ERR', 'err', err instanceof Error ? err.message : '规则底座计算失败', { tone: 'err' });
+          if (soundOnRef.current) audioRef.current?.chime(false);
+        } finally {
+          if (runId === runTokenRef.current) setBusy(false);
+        }
         return;
       }
 
@@ -1257,9 +1339,11 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       onCompleteMatch,
       onConfirmSplit,
       onExecuteOverride,
+      onImportALedger,
       onOpenMatchOrder,
       onOpenSplitPlan,
       onPreviewSplit,
+      onRunRuleBase,
       orders,
       overweightOrders,
       pendingOrders,
@@ -1270,23 +1354,56 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
     ]
   );
 
-  // Escape handler in capture phase so closing CLI doesn't close underlying cockpit modals
+  // Escape handler + silent 1-8 numeric hotkeys when CLI is open and input is not focused
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (busy) {
+          skipRef.current = true;
+          flushSkipWaiters();
+        } else {
+          closeAnimated();
+        }
+        return;
+      }
+      if (modeKind !== 'interactive' || busy) return;
+      if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const m = /^(?:Digit|Numpad)([1-8])$/.exec(e.code);
+      if (!m) return;
+      const slot = Number(m[1]);
+      const pId = pendingOrders[0]?.id;
+      const cmds: Record<number, string | null> = {
+        1: 'yunyi policy --confirm manual --mode b',
+        2: 'yunyi policy --confirm auto --mode auto',
+        3: 'yunyi policy --confirm manual --mode auto',
+        4: 'yunyi policy --confirm auto --mode b',
+        5: pId ? `yunyi match --order ${pId} --algo dijkstra-64 --gates 5` : null,
+        6: pId ? `yunyi dispatch override --order ${pId} --bypass gate5-margin --audit` : null,
+        7: 'yunyi fleet import --source a-ledger --bind-pilot --uom-check',
+        8: 'yunyi fleet rules --gates 5 --age-threshold 180 --color-tier 5',
+      };
+      const cmdToRun = cmds[slot];
+      if (!cmdToRun) return;
       e.preventDefault();
       e.stopPropagation();
-      if (busy) {
-        skipRef.current = true;
-        flushSkipWaiters();
-      } else {
-        closeAnimated();
-      }
+      void executeCommand(cmdToRun, { animatedType: true });
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, busy, closeAnimated, flushSkipWaiters]);
+  }, [open, busy, modeKind, pendingOrders, closeAnimated, flushSkipWaiters, executeCommand]);
 
   // Tab autocomplete & Up/Down history inside input
   function handleInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -1439,7 +1556,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           type="button"
           className={`dcli-fab${fabDragging ? ' is-dragging' : ''}`}
           style={fabStyle}
-          title="打开云翼调度内核终端（快捷键 ` 或 Ctrl+K，可自由拖动）"
+          title="打开云翼调度内核终端"
           onPointerDown={onFabPointerDown}
           onPointerMove={onFabPointerMove}
           onPointerUp={onFabPointerUp}
@@ -1454,7 +1571,6 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           </span>
           <span className="dcli-fab-label">
             <strong>调度终端</strong>
-            <small>CLI · Ctrl+K</small>
           </span>
         </button>
       )}
@@ -1650,7 +1766,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
                 disabled={busy}
                 spellCheck={false}
                 autoComplete="off"
-                placeholder="输入指令，如 mode manual b / split Oxxx 3 / help（Tab 补全）"
+                placeholder="输入指令，如 mode manual b / split Oxxx 3 / fleet import / fleet rules"
                 onChange={(e) => {
                   setInput(e.target.value);
                   if (soundOnRef.current) audioRef.current?.tick();
@@ -1665,13 +1781,6 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
               >
                 ⏎ 执行
               </button>
-            </div>
-
-            <div className="dcli-input-hint">
-              <span>
-                <kbd>Enter</kbd> 执行 · <kbd>Tab</kbd> 补全指令 · <kbd>↑/↓</kbd> 历史 · <kbd>`</kbd> / <kbd>Ctrl+K</kbd> 随时呼出
-              </span>
-              <span>支持短别名：mode manual b · mode auto fly · split Oxxx 3</span>
             </div>
 
             <div className="dcli-quick-bar">
@@ -1754,9 +1863,25 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
                 type="button"
                 className="dcli-quick-chip"
                 disabled={busy}
-                onClick={() => void executeCommand('yunyi status')}
+                onClick={() =>
+                  void executeCommand('yunyi fleet import --source a-ledger --bind-pilot --uom-check', {
+                    animatedType: true,
+                  })
+                }
               >
-                <em>状态</em> status
+                <em>建池</em> 导入A岗设备建档与绑定
+              </button>
+              <button
+                type="button"
+                className="dcli-quick-chip tone-purple"
+                disabled={busy}
+                onClick={() =>
+                  void executeCommand('yunyi fleet rules --gates 5 --age-threshold 180 --color-tier 5', {
+                    animatedType: true,
+                  })
+                }
+              >
+                <em>底座</em> 规则底座
               </button>
             </div>
           </div>

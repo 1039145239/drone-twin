@@ -125,6 +125,7 @@ export interface DroneSnapshot {
   legFrom: [number, number] | null;
   legTo: [number, number] | null;
   routeWaypoints: [number, number][] | null;
+  chainedOrderIds?: string[];
 }
 
 export interface OrderItem {
@@ -830,6 +831,61 @@ export interface BConflictNotice {
   ts: number;
 }
 
+export interface MergeSuggestionCheck {
+  ok: boolean;
+  label: string;
+  detail: string;
+}
+
+export interface MergeSuggestionOrderBrief {
+  id: string;
+  fromPort: string;
+  toPort: string;
+  fromName: string;
+  toName: string;
+  weightKg: number;
+  serviceType: string;
+  serviceLabel: string;
+  cargoName: string;
+  status: string;
+}
+
+export interface MergeSuggestionItem {
+  pairKey: string;
+  mergeType: 'pre_work_piggyback' | 'return_backhaul' | 'scatter_consolidation';
+  sceneTitle: string;
+  sceneBadge: string;
+  droneId: string;
+  droneModel: string;
+  droneStatus: string;
+  primaryOrder: MergeSuggestionOrderBrief | null;
+  secondaryOrder: MergeSuggestionOrderBrief;
+  corridor: {
+    detourPct: number;
+    incrementalDistM: number;
+    incrementalKm: number;
+    totalKm: number;
+    minAnchorDistM: number;
+    proximityThresholdM: number;
+    sameDirection: boolean;
+    note: string;
+  };
+  metrics: {
+    deltaMargin: number;
+    secondaryRevenue: number;
+    incrementalCost: number;
+    batteryReservePct: number;
+    currentBatteryPct: number;
+    needBatteryPct: number;
+    combinedWeightKg: number;
+    maxPayloadKg: number;
+    loadFactorPct: number;
+  };
+  checks: Record<string, MergeSuggestionCheck>;
+  canMerge: boolean;
+  rejectReason: string | null;
+}
+
 export interface TwinSnapshot {
   ts: number;
   timeScale: number;
@@ -837,6 +893,8 @@ export interface TwinSnapshot {
   autoConfirmOrders?: boolean;
   defaultDispatchMode?: 'auto' | 'confirm_b' | string;
   fleetPolicy?: FleetPolicy;
+  mergeProximityM?: number;
+  mergeSuggestions?: MergeSuggestionItem[];
   count: number;
   moving: number;
   dispatched: number;

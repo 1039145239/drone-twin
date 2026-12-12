@@ -472,12 +472,12 @@
     transition: transform 0.32s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.26s ease, visibility 0s linear 0.32s;
   }
 
-  body.focus .panel-left {
+  body.focus .panel-left,
+  body.focus .c-drone-float {
     transform: translateX(-28px) scale(0.985);
   }
 
-  body.focus .panel-right,
-  body.focus .c-drone-float {
+  body.focus .panel-right {
     transform: translateX(28px) scale(0.985);
   }
 

@@ -1,6 +1,12 @@
 const { query } = require('../db');
 const sim = require('../sim');
 const { pendingDispatchStage } = require('../sim/state');
+const {
+  computeMergeSuggestions,
+  ignoreMergeSuggestion,
+  setMergeProximity,
+  executeMergedDispatch,
+} = require('../sim/merge_engine');
 const { normalizeBooking } = require('../dispatch_policy');
 const { readReport, invalidateReports } = require('../lib/report_cache');
 const { parseOrderExtra } = require('../order_fulfillment');
@@ -183,6 +189,13 @@ const getRoutes = {
     });
     return { ok: true, profit };
   },
+
+  '/api/orders/merge-suggestions': async ({ proximityM }) => {
+    const res = proximityM != null ? setMergeProximity(proximityM) : computeMergeSuggestions();
+    return { ok: true, ...res };
+  },
+
+  '/api/c/import-ledger': async () => ({ ok: true, devices: sim.getLedger() }),
 
   '/api/a/model-costs': async () => {
     const map = await loadModelCostMap(query);
@@ -418,6 +431,22 @@ const postRoutes = {
     });
     return r;
   },
+
+  '/api/orders/merge-dispatch': async ({ primaryOrderId, secondaryOrderId, droneId, mergeType, mode }) => {
+    const r = await executeMergedDispatch({ primaryOrderId, secondaryOrderId, droneId, mergeType, mode });
+    await writeAuditLog({
+      query,
+      actor: 'C岗调度',
+      actionType: 'order_merge_dispatch',
+      targetId: secondaryOrderId,
+      summary: `C岗确认智能合单（${mergeType}）：${primaryOrderId ? `${primaryOrderId} + ` : ''}${secondaryOrderId} 派给 ${droneId}`,
+    });
+    return r;
+  },
+
+  '/api/orders/merge-ignore': async ({ pairKey }) => ignoreMergeSuggestion(pairKey),
+
+  '/api/orders/merge-config': async ({ proximityM }) => ({ ok: true, ...setMergeProximity(proximityM) }),
 
   // 还原基线参数（把示例值写回去），并记录一次
   '/api/cost/reset': async () => {

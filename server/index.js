@@ -73,8 +73,9 @@ function track(handler) {
 }
 
 async function authorize(request, permissions, route) {
-  await enforceAdminRoutePerm(query, request.raw, permissions, route);
+  const adminSession = await enforceAdminRoutePerm(query, request.raw, permissions, route);
   if (MINIAPP_SESSION_ROUTES.has(route)) return (await requireAuthUser(query, request.raw)).user;
+  return adminSession?.user ?? null;
 }
 
 function registerRoutes(app) {

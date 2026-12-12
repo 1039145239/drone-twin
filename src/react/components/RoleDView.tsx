@@ -211,14 +211,26 @@ export function RoleDView() {
     role: p.role,
   }));
   const mapFlights = (snap?.drones || [])
-    .filter((d) => d.status !== 'idle')
+    .filter((d) =>
+      ['takeoff', 'enroute', 'returning', 'hovering', 'landing', 'manual', 'loading', 'awaiting_takeoff', 'awaiting_b'].includes(
+        d.status
+      )
+    )
     .map((d) => ({
       id: d.id,
       fromId: d.fromId || undefined,
       toId: d.toId || undefined,
       lon: d.lon,
       lat: d.lat,
+      heading: d.heading,
       status: d.status,
+      stage: d.stage,
+      orderId: d.orderId,
+      detourActive: d.detourActive,
+      battery: d.battery,
+      legFrom: d.legFrom,
+      legTo: d.legTo,
+      routeWaypoints: d.routeWaypoints,
     }));
 
   const hourlyBins = (() => {

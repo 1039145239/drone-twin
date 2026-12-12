@@ -3,6 +3,7 @@ const sim = require('../sim');
 const { getFullAnalytics, getOperationalMonitor, getDroneHealthProfile } = require('../analytics');
 const { writeAuditLog } = require('../d_service');
 const { maskPhone } = require('../miniapp_users');
+const { AppError } = require('../lib/errors');
 const { logger } = require('../lib/logger');
 
 const log = logger.child({ module: 'simulation-api' });
@@ -217,8 +218,8 @@ function createSimOpsRoutes({ getStreamStats }) {
 
     '/api/b/confirm': async ({ orderId, actor, taskId }, _req, _res, user) => {
       const requested = actor === 'C' ? 'C' : 'B';
-      const roles = Array.isArray(user?.roles) ? user.roles : [];
-      if (!user?.isSuper && !roles.includes(requested)) {
+      const perms = Array.isArray(user?.permissions) ? user.permissions : [];
+      if (!user?.isSuper && !perms.includes(requested)) {
         throw new AppError(`当前账号无权以 ${requested} 岗身份执行放行`, 403);
       }
       return sim.confirmByB(orderId, requested, taskId);

@@ -7,8 +7,11 @@ import { DroneCard } from './DroneCard';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
 import { SciFiViewportHud } from './HoloVisuals';
 import { DispatchCliTerminal, type DispatchCliHandle } from './DispatchCliTerminal';
+import { CImportLedgerModal } from './CImportLedgerModal';
+import { CMergeSuggestDeck } from './CMergeSuggestDeck';
+import { cPoolStore, useCPoolState } from '../store/cPoolStage';
 import { MATCH_FAILED_PREFIX } from '../../../shared/dispatch_stages.mjs';
-import type { OrderItem, OrderMatchPending, SplitOptimizationPlan } from '../../types/twin';
+import type { LedgerDevice, MergeSuggestionItem, OrderItem, OrderMatchPending, SplitOptimizationPlan } from '../../types/twin';
 
 const GATE_DEFS: Array<[string, string]> = [
   ['radius', '① 作业半径'],
@@ -157,6 +160,9 @@ export function RoleCView() {
   const [splitPreview, setSplitPreview] = useState<SplitOptimizationPlan | null>(null);
   const [splitLoadingId, setSplitLoadingId] = useState<string | null>(null);
   const [splitConfirming, setSplitConfirming] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importDevices, setImportDevices] = useState<LedgerDevice[]>([]);
+  const cPool = useCPoolState();
   const cliRef = useRef<DispatchCliHandle | null>(null);
 
   const leftEl = typeof document !== 'undefined' ? document.getElementById('react-panel-left') : null;
@@ -729,7 +735,14 @@ export function RoleCView() {
           />,
           document.body
         )}
-      {createPortal(<FleetPool />, leftEl)}
+      {createPortal(
+        <FleetPool
+          stagedForC
+          onTriggerImport={() => cliRef.current?.openInteractive()}
+          onTriggerRuleBase={() => cliRef.current?.openInteractive()}
+        />,
+        leftEl
+      )}
       {consoleEl && hasSelectedDrone && createPortal(
         <div className="c-drone-float">
           <DroneCard role="C" />
@@ -854,6 +867,54 @@ export function RoleCView() {
                   </div>
                 );
               })}
+
+              <CMergeSuggestDeck
+                suggestions={snap?.mergeSuggestions || []}
+                proximityM={snap?.mergeProximityM ?? 500}
+                dispatchMode={cDispatchMode}
+                onMergeDispatch={async (item: MergeSuggestionItem) => {
+                  try {
+                    const res = await fetch('/api/orders/merge-dispatch', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        primaryOrderId: item.primaryOrder?.id || null,
+                        secondaryOrderId: item.secondaryOrder.id,
+                        droneId: item.droneId,
+                        mergeType: item.mergeType,
+                        mode: cDispatchMode,
+                      }),
+                    });
+                    const data = (await res.json()) as { ok?: boolean; error?: string; drone?: string; chainedOrderId?: string | null };
+                    if (!res.ok || !data.ok) throw new Error(data.error || '合单派发失败');
+                    setCDispatchNotice(
+                      `✓ ${item.sceneBadge}已派发给 ${data.drone || item.droneId}${data.chainedOrderId ? `（一机两单串飞：${item.primaryOrder?.id || ''} + ${item.secondaryOrder.id}）` : `（${item.secondaryOrder.id}）`}`
+                    );
+                    await refreshOrdersAndSnap();
+                  } catch (err) {
+                    await showAlert(err instanceof Error ? err.message : '合并派单失败', {
+                      title: '智能合单受限',
+                      tone: 'warn',
+                    });
+                  }
+                }}
+                onIgnore={async (pairKey: string) => {
+                  await fetch('/api/orders/merge-ignore', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ pairKey }),
+                  });
+                  await refreshOrdersAndSnap();
+                }}
+                onChangeProximity={async (nextM: number) => {
+                  await fetch('/api/orders/merge-config', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ proximityM: nextM }),
+                  });
+                  await refreshOrdersAndSnap();
+                }}
+              />
 
               <div className="c-section-head">
                 <h3 className="panel-title" style={{ margin: 0 }}>订单池</h3>
@@ -2092,6 +2153,39 @@ export function RoleCView() {
         onOpenSplitPlan={(plan) => {
           setSplitPreview(plan);
           setActiveTab('dispatch');
+        }}
+        onImportALedger={async () => {
+          const res = await fetch('/api/c/import-ledger', { cache: 'no-store' });
+          const data = (await res.json()) as { ok?: boolean; devices?: LedgerDevice[]; error?: string };
+          if (!res.ok || !Array.isArray(data.devices)) {
+            throw new Error(data.error || '拉取 A 岗设备建档失败');
+          }
+          setImportDevices(data.devices);
+          setImportModalOpen(true);
+          return data.devices.length;
+        }}
+        onRunRuleBase={async () => {
+          const cur = cPoolStore.getState();
+          if (cur.importedIds.length === 0) {
+            throw new Error('请先执行「导入 A 岗设备建档与绑定」并置入运力池，再运行规则底座');
+          }
+          const approvedInPool = (snap?.drones || []).filter(
+            (d) => (!d.reviewStatus || d.reviewStatus === 'approved') && cur.importedIds.includes(d.id)
+          );
+          const count = approvedInPool.length || cur.importedIds.length;
+          cPoolStore.startRuleBaseReveal(count);
+          return count;
+        }}
+      />
+      <CImportLedgerModal
+        open={importModalOpen}
+        devices={importDevices}
+        alreadyImportedIds={cPool.importedIds}
+        onClose={() => setImportModalOpen(false)}
+        onConfirmImport={(ids) => {
+          cPoolStore.placeImportedDrones(ids);
+          setImportModalOpen(false);
+          setCDispatchNotice(`✓ 已置入 ${ids.length} 架 A 岗建档无人机，请点击运力池「规则底座」完成五道闸五色分级`);
         }}
       />
     </>

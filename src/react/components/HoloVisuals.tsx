@@ -1769,7 +1769,15 @@ export interface MapActiveFlight {
   toId?: string;
   lon?: number;
   lat?: number;
+  heading?: number;
   status?: string;
+  stage?: string | null;
+  orderId?: string | null;
+  detourActive?: boolean;
+  battery?: number;
+  legFrom?: [number, number] | null;
+  legTo?: [number, number] | null;
+  routeWaypoints?: [number, number][] | null;
   progress?: number;
 }
 
@@ -1936,23 +1944,6 @@ export function PengchengbaHoloMapCanvas({
     const maxLat = Math.max(...allBoundaryLats) + 0.0016;
     const spanMetricX = (maxLon - minLon) * cosLat;
     const spanMetricY = (maxLat - minLat) * yTilt;
-
-    // Backbone network pairs grounded in real Pengchengba hub topology (P04/P05 hubs -> surrounding villages)
-    const backbonePairs: Array<[string, string, string, number]> = [
-      ['P04', 'P05', '#00e5ff', 0.34],
-      ['P04', 'P03', '#34d399', 0.42],
-      ['P04', 'P06', '#38bdf8', 0.36],
-      ['P04', 'P01', '#fbbf24', 0.28],
-      ['P05', 'P01', '#00e5ff', 0.32],
-      ['P05', 'P02', '#a855f7', 0.30],
-      ['P05', 'P07', '#38bdf8', 0.35],
-      ['P05', 'P08', '#a855f7', 0.29],
-      ['P05', 'P09', '#34d399', 0.27],
-      ['P01', 'P02', '#00ffc8', 0.44],
-      ['P06', 'P07', '#fbbf24', 0.38],
-      ['P08', 'P09', '#38bdf8', 0.36],
-      ['P08', 'P10', '#c084fc', 0.33],
-    ];
 
     const startTs = performance.now();
 
@@ -2330,115 +2321,203 @@ export function PengchengbaHoloMapCanvas({
       });
       const hubById = new Map(projected.map((p) => [p.id, p]));
 
-      // 5. Animated Parabolic Comet Flight Arcs along Real Village Corridors
-      const drawArc = (
-        ax: number,
-        ay: number,
-        bx: number,
-        by: number,
-        color: string,
-        progress: number,
-        boost = false
-      ) => {
-        const mx = (ax + bx) / 2;
-        const dist = Math.hypot(bx - ax, by - ay);
-        const my = (ay + by) / 2 - Math.min(58, Math.max(20, dist * 0.3));
-
-        ctx.beginPath();
-        ctx.moveTo(ax, ay);
-        ctx.quadraticCurveTo(mx, my, bx, by);
-        ctx.strokeStyle = boost ? `${color}aa` : `${color}3a`;
-        ctx.lineWidth = boost ? 1.9 : 1.1;
-        ctx.stroke();
-
-        const tailLen = 0.26;
-        const steps = 16;
-        for (let s = 0; s < steps; s++) {
-          const p0 = progress - (s / steps) * tailLen;
-          const p1 = progress - ((s + 1) / steps) * tailLen;
-          if (p0 < 0 || p1 > 1) continue;
-          const u0 = Math.max(0, Math.min(1, p0));
-          const u1 = Math.max(0, Math.min(1, p1));
-          const qx = (u: number) => (1 - u) * (1 - u) * ax + 2 * (1 - u) * u * mx + u * u * bx;
-          const qy = (u: number) => (1 - u) * (1 - u) * ay + 2 * (1 - u) * u * my + u * u * by;
-          const alpha = (1 - s / steps) * (boost ? 1 : 0.92);
-          ctx.beginPath();
-          ctx.moveTo(qx(u0), qy(u0));
-          ctx.lineTo(qx(u1), qy(u1));
-          ctx.strokeStyle = color;
-          ctx.globalAlpha = alpha;
-          ctx.lineWidth = (1 - s / steps) * (boost ? 3.4 : 2.4);
-          ctx.stroke();
-        }
-        ctx.globalAlpha = 1;
-
-        if (progress >= 0 && progress <= 1) {
-          const u = progress;
-          const hx = (1 - u) * (1 - u) * ax + 2 * (1 - u) * u * mx + u * u * bx;
-          const hy = (1 - u) * (1 - u) * ay + 2 * (1 - u) * u * my + u * u * by;
-          ctx.save();
-          ctx.fillStyle = '#ffffff';
-          ctx.shadowColor = color;
-          ctx.shadowBlur = 14;
-          ctx.beginPath();
-          ctx.arc(hx, hy, boost ? 3.6 : 2.6, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
+      // 5. Real Live Flight Paths & GPS Telemetry Positions from Role B / C Active Drones
+      const liveFlights = (flightsRef.current || []).filter((f) =>
+        ['takeoff', 'enroute', 'returning', 'hovering', 'landing', 'manual', 'loading', 'awaiting_takeoff', 'awaiting_b'].includes(
+          String(f.status || '')
+        )
+      );
+      const activeHubIds = new Set<string>();
+      const flightStatusText = (st?: string, stage?: string | null) => {
+        if (st === 'manual') return 'B岗手控';
+        if (st === 'returning') return '返航中';
+        if (st === 'takeoff') return '起飞中';
+        if (st === 'landing') return '降落中';
+        if (st === 'hovering') return '悬停作业';
+        if (st === 'awaiting_b') return '待B确认';
+        if (st === 'awaiting_takeoff' || st === 'loading') return '装货待飞';
+        return stage === 'to_pickup' ? '前往取货' : '在飞配送';
       };
 
-      backbonePairs.forEach(([fromId, toId, col, spd], idx) => {
-        const a = hubById.get(fromId);
-        const b = hubById.get(toId);
-        if (!a || !b) return;
-        const p = (t * spd + idx * 0.21) % 1.25;
-        drawArc(a.x, a.y, b.x, b.y, col, p);
-      });
+      const drawLivePolyline = (pts: Array<[number, number]>, color: string, dashed = false) => {
+        if (pts.length < 2) return;
+        ctx.save();
+        // 底层柔和霓虹光晕
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+        ctx.strokeStyle = `${color}44`;
+        ctx.lineWidth = 4.6;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
 
-      // Overlay live active flights + live GPS drone blips
-      (flightsRef.current || []).forEach((f, idx) => {
-        const a = f.fromId ? hubById.get(f.fromId) : undefined;
-        const b = f.toId ? hubById.get(f.toId) : undefined;
-        if (a && b) {
-          drawArc(a.x, a.y, b.x, b.y, '#00ffc8', f.progress ?? ((t * 0.5 + idx * 0.2) % 1), true);
+        // 主航迹线
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.9;
+        if (dashed) {
+          ctx.setLineDash([6, 4]);
+          ctx.lineDashOffset = -t * 22;
         }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 沿真实折线流动的能量脉冲光点
+        let totalLen = 0;
+        const segLens: number[] = [];
+        for (let i = 0; i < pts.length - 1; i++) {
+          const sl = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+          segLens.push(sl);
+          totalLen += sl;
+        }
+        if (totalLen > 12) {
+          const travel = ((t * 0.48) % 1) * totalLen;
+          let acc = 0;
+          for (let i = 0; i < segLens.length; i++) {
+            if (acc + segLens[i] >= travel || i === segLens.length - 1) {
+              const frac = segLens[i] > 0 ? Math.max(0, Math.min(1, (travel - acc) / segLens[i])) : 0;
+              const px = pts[i][0] + (pts[i + 1][0] - pts[i][0]) * frac;
+              const py = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * frac;
+              ctx.fillStyle = '#ffffff';
+              ctx.shadowColor = color;
+              ctx.shadowBlur = 12;
+              ctx.beginPath();
+              ctx.arc(px, py, 2.8, 0, Math.PI * 2);
+              ctx.fill();
+              break;
+            }
+            acc += segLens[i];
+          }
+        }
+        ctx.restore();
+      };
+
+      liveFlights.forEach((f) => {
+        if (f.fromId) activeHubIds.add(f.fromId);
+        if (f.toId) activeHubIds.add(f.toId);
+        const color =
+          f.status === 'manual'
+            ? '#c084fc'
+            : f.status === 'returning'
+              ? '#fbbf24'
+              : f.detourActive
+                ? '#fb923c'
+                : f.status === 'awaiting_b' || f.status === 'awaiting_takeoff' || f.status === 'loading'
+                  ? '#38bdf8'
+                  : '#00ffc8';
+
+        // 优先严格使用后端实际推送的 routeWaypoints（含禁飞区绕飞拐点）；其次使用 legFrom->legTo 或真实起终点站点
+        const polyPts: Array<[number, number]> = [];
+        if (Array.isArray(f.routeWaypoints) && f.routeWaypoints.length >= 2) {
+          for (const wp of f.routeWaypoints) {
+            const wLon = Number(wp[0]);
+            const wLat = Number(wp[1]);
+            if (Number.isFinite(wLat) && Number.isFinite(wLon) && wLat > 20 && wLon > 90) {
+              polyPts.push(geoToPx(wLat, wLon));
+            }
+          }
+        } else if (
+          Array.isArray(f.legFrom) &&
+          Array.isArray(f.legTo) &&
+          Number.isFinite(Number(f.legFrom[1])) &&
+          Number.isFinite(Number(f.legTo[1]))
+        ) {
+          polyPts.push(geoToPx(Number(f.legFrom[1]), Number(f.legFrom[0])));
+          polyPts.push(geoToPx(Number(f.legTo[1]), Number(f.legTo[0])));
+        } else {
+          const a = f.fromId ? hubById.get(f.fromId) : undefined;
+          const b = f.toId ? hubById.get(f.toId) : undefined;
+          if (a && b && a.id !== b.id) {
+            polyPts.push([a.x, a.y], [b.x, b.y]);
+          }
+        }
+
+        const isPendingGround = ['awaiting_b', 'awaiting_takeoff', 'loading'].includes(String(f.status || ''));
+        if (polyPts.length >= 2) {
+          drawLivePolyline(polyPts, color, isPendingGround || f.status === 'returning');
+        }
+
         const dLat = Number(f.lat);
         const dLon = Number(f.lon);
         if (Number.isFinite(dLat) && Number.isFinite(dLon) && dLat > 20 && dLon > 90) {
           const [dx, dy] = geoToPx(dLat, dLon);
+          const ping = (t * 1.15) % 1;
           ctx.save();
-          ctx.fillStyle = '#00ffc8';
-          ctx.shadowColor = '#00ffc8';
-          ctx.shadowBlur = 10;
+          // 动态 GPS 雷达定位扩散波纹
+          ctx.strokeStyle = color;
+          ctx.globalAlpha = (1 - ping) * 0.85;
+          ctx.lineWidth = 1.4;
           ctx.beginPath();
-          ctx.arc(dx, dy, 3.8, 0, Math.PI * 2);
+          ctx.arc(dx, dy, 5 + ping * 14, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+
+          // 按真实航向角绘制航空三角形无人机标
+          const rad = ((Number(f.heading || 0) - 90) * Math.PI) / 180;
+          ctx.translate(dx, dy);
+          ctx.rotate(rad);
+          ctx.fillStyle = color;
+          ctx.shadowColor = color;
+          ctx.shadowBlur = 12;
+          ctx.beginPath();
+          ctx.moveTo(7, 0);
+          ctx.lineTo(-5, -4.4);
+          ctx.lineTo(-2.4, 0);
+          ctx.lineTo(-5, 4.4);
+          ctx.closePath();
           ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(0, 0, 1.7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // 机号 + 实时执行态胶囊标签
+          const tagText = `${f.id} · ${flightStatusText(f.status, f.stage)}`;
+          ctx.save();
+          ctx.font = '700 9.5px ui-monospace, Consolas, "PingFang SC", sans-serif';
+          const tw = ctx.measureText(tagText).width + 10;
+          const tx = Math.max(6, Math.min(w - tw - 6, dx + 9));
+          const ty = Math.max(8, Math.min(h - 20, dy - 16));
+          ctx.fillStyle = 'rgba(4, 18, 42, 0.88)';
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(tx, ty, tw, 15, 3);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#e8fbff';
+          ctx.textAlign = 'left';
+          ctx.fillText(tagText, tx + 5, ty + 10.5);
           ctx.restore();
         }
       });
 
-      // Auto-cycling spotlight hub (rotates smoothly every 2.8s!)
-      const spotIdx = Math.floor(t / 2.8) % Math.max(1, projected.length);
-      const spotHub = projected[spotIdx];
+      // Focus hub/flight: prioritize active executing drone instead of fake cycling
+      const activeFocusFlight = liveFlights.length > 0 ? liveFlights[Math.floor(t / 3.5) % liveFlights.length] : null;
+      const spotIdx = activeFocusFlight?.toId
+        ? projected.findIndex((p) => p.id === activeFocusFlight.toId)
+        : -1;
 
-      // 6. Pulsing Village Hub Beacons + Light Pillars + Non-Overlapping Smart Labels
+      // 6. Real Village Hub Beacons + Non-Overlapping Smart Labels (highlight hubs used by real flights)
       projected.forEach((p, idx) => {
-        const isSpot = idx === spotIdx;
+        const isSpot = idx === spotIdx || activeHubIds.has(p.id);
         const pulse = (t * 0.78 + idx * 0.23) % 1;
         const ringColor = isSpot
           ? `rgba(95, 255, 224, ${(1 - pulse) * 0.95})`
           : p.major
-            ? `rgba(251, 191, 36, ${(1 - pulse) * 0.82})`
+            ? `rgba(251, 191, 36, ${(1 - pulse) * 0.65})`
             : p.standby
-              ? `rgba(192, 132, 252, ${(1 - pulse) * 0.65})`
-              : `rgba(0, 229, 255, ${(1 - pulse) * 0.65})`;
+              ? `rgba(192, 132, 252, ${(1 - pulse) * 0.5})`
+              : `rgba(0, 229, 255, ${(1 - pulse) * 0.45})`;
         ctx.strokeStyle = ringColor;
-        ctx.lineWidth = isSpot ? 1.8 : 1.25;
+        ctx.lineWidth = isSpot ? 1.8 : 1.1;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 3.5 + pulse * (isSpot ? 20 : p.major ? 16 : 11), 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 3.2 + pulse * (isSpot ? 18 : p.major ? 12 : 8), 0, Math.PI * 2);
         ctx.stroke();
 
-        // Tactical lock reticle on spotlight hub
+        // Tactical lock reticle only on hubs involved in live flights
         if (isSpot) {
           ctx.save();
           ctx.strokeStyle = 'rgba(95, 255, 224, 0.85)';
@@ -2450,12 +2529,12 @@ export function PengchengbaHoloMapCanvas({
         }
 
         if (p.major || isSpot) {
-          const beamH = p.major ? 28 : 22;
+          const beamH = isSpot ? 26 : 18;
           const pg = ctx.createLinearGradient(p.x, p.y, p.x, p.y - beamH);
-          pg.addColorStop(0, p.major ? 'rgba(251, 191, 36, 0.9)' : 'rgba(95, 255, 224, 0.85)');
+          pg.addColorStop(0, isSpot ? 'rgba(95, 255, 224, 0.9)' : 'rgba(251, 191, 36, 0.75)');
           pg.addColorStop(1, 'rgba(0, 229, 255, 0)');
           ctx.strokeStyle = pg;
-          ctx.lineWidth = p.major ? 2.4 : 1.8;
+          ctx.lineWidth = isSpot ? 2.2 : 1.6;
           ctx.beginPath();
           ctx.moveTo(p.x, p.y);
           ctx.lineTo(p.x, p.y - beamH);
@@ -2465,9 +2544,9 @@ export function PengchengbaHoloMapCanvas({
         ctx.save();
         ctx.fillStyle = isSpot ? '#ffffff' : p.major ? '#fde047' : p.standby ? '#d8b4fe' : '#7ef9ff';
         ctx.shadowColor = isSpot ? '#00ffc8' : p.major ? '#f59e0b' : p.standby ? '#a855f7' : '#00e5ff';
-        ctx.shadowBlur = isSpot ? 14 : 9;
+        ctx.shadowBlur = isSpot ? 14 : 7;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, isSpot ? 4.4 : p.major ? 4.0 : 3.0, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, isSpot ? 4.2 : p.major ? 3.5 : 2.6, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
@@ -2480,33 +2559,45 @@ export function PengchengbaHoloMapCanvas({
         ctx.fillText(p.name, lx, ly);
       });
 
-      // 6b. Auto-Cycling Floating Glass Telemetry HUD Callout for Spotlight Hub (top-right corner of map)
-      if (spotHub) {
+      // 6b. Real-Time Active Flight Telemetry Callout (top-right corner of map)
+      {
         ctx.save();
-        const cardW = 148;
+        const cardW = 166;
         const cardH = 42;
         const cxCard = w - cardW - 10;
         const cyCard = 10;
-        ctx.fillStyle = 'rgba(4, 18, 44, 0.84)';
-        ctx.strokeStyle = 'rgba(0, 229, 255, 0.45)';
+        ctx.fillStyle = 'rgba(4, 18, 44, 0.86)';
+        ctx.strokeStyle = activeFocusFlight ? 'rgba(0, 255, 200, 0.58)' : 'rgba(0, 229, 255, 0.36)';
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.roundRect(cxCard, cyCard, cardW, cardH, 5);
         ctx.fill();
         ctx.stroke();
 
-        // Glowing top edge bar
-        ctx.fillStyle = '#00ffc8';
-        ctx.fillRect(cxCard + 8, cyCard, 28, 1.8);
+        ctx.fillStyle = activeFocusFlight ? '#00ffc8' : '#38bdf8';
+        ctx.fillRect(cxCard + 8, cyCard, 32, 1.8);
 
         ctx.textAlign = 'left';
-        ctx.font = '700 10.5px "Segoe UI", "PingFang SC", sans-serif';
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText(`${spotHub.id} · ${spotHub.name}`, cxCard + 9, cyCard + 16);
+        if (activeFocusFlight) {
+          const fromName = activeFocusFlight.fromId ? hubById.get(activeFocusFlight.fromId)?.name || activeFocusFlight.fromId : '当前位置';
+          const toName = activeFocusFlight.toId ? hubById.get(activeFocusFlight.toId)?.name || activeFocusFlight.toId : '航线空域';
+          ctx.font = '700 10px "Segoe UI", "PingFang SC", sans-serif';
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(`${activeFocusFlight.id} · ${fromName}→${toName}`.slice(0, 18), cxCard + 9, cyCard + 16);
 
-        ctx.font = '500 9px ui-monospace, Consolas, monospace';
-        ctx.fillStyle = '#7ef9ff';
-        ctx.fillText(`${spotHub.lat.toFixed(4)}°N  ${spotHub.lon.toFixed(4)}°E`, cxCard + 9, cyCard + 32);
+          const fLat = Number(activeFocusFlight.lat || refLat);
+          const fLon = Number(activeFocusFlight.lon || 106.01);
+          ctx.font = '500 9px ui-monospace, Consolas, monospace';
+          ctx.fillStyle = '#7ef9ff';
+          ctx.fillText(`${fLat.toFixed(4)}°N ${fLon.toFixed(4)}°E`, cxCard + 9, cyCard + 32);
+        } else {
+          ctx.font = '700 10px "Segoe UI", "PingFang SC", sans-serif';
+          ctx.fillStyle = '#cdeaff';
+          ctx.fillText('实时航迹监测 · 待命中', cxCard + 9, cyCard + 16);
+          ctx.font = '500 9px ui-monospace, Consolas, monospace';
+          ctx.fillStyle = '#79b8e6';
+          ctx.fillText('B/C岗起飞后自动亮出实线', cxCard + 9, cyCard + 32);
+        }
         ctx.restore();
       }
 

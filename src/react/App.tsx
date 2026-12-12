@@ -1,5 +1,6 @@
 import React, { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';
 import { useTwinSelector } from './store/twinStore';
+import { cPoolStore } from './store/cPoolStage';
 import { AuthGate } from './components/AuthGate';
 import { UserBar } from './components/UserBar';
 import { PasswordModal } from './components/PasswordModal';
@@ -136,6 +137,12 @@ function PresentationHotkeys() {
         e.preventDefault();
         const nowHidden = cls.toggle('demo-hide-ai');
         if (nowHidden) notifyHideAi();
+        return;
+      }
+
+      if (e.code === 'KeyR') {
+        e.preventDefault();
+        cPoolStore.resetToEmpty();
       }
     };
 

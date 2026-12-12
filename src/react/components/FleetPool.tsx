@@ -1,5 +1,6 @@
 import React from 'react';
 import { twinStore, useTwinSelector } from '../store/twinStore';
+import { useCPoolState } from '../store/cPoolStage';
 import type { DroneSnapshot } from '../../types/twin';
 
 const KIND_STATUS: Record<string, string> = {
@@ -45,15 +46,267 @@ function classifyPoolBucket(d: DroneSnapshot): BucketKey {
 
 const EMPTY_DRONES: DroneSnapshot[] = [];
 
-export function FleetPool({ onPick }: { onPick?: (id: string) => void }) {
+interface FleetPoolProps {
+  onPick?: (id: string) => void;
+  stagedForC?: boolean;
+  onTriggerImport?: () => void;
+  onTriggerRuleBase?: () => void;
+}
+
+export function FleetPool({
+  onPick,
+  stagedForC = false,
+  onTriggerImport,
+  onTriggerRuleBase,
+}: FleetPoolProps) {
   const rawList = useTwinSelector((s) => s.snapshot?.drones) ?? EMPTY_DRONES;
   const isMeltdown = useTwinSelector((s) => Boolean(s.snapshot?.weatherMeltdown?.active));
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
+  const cPool = useCPoolState();
   const handlePick = onPick ?? ((id: string) => twinStore.pickDrone(id));
 
-  const list = rawList.filter((d) => !d.reviewStatus || d.reviewStatus === 'approved');
-  const pendingReviewCnt = rawList.length - list.length;
+  const approvedList = rawList.filter((d) => !d.reviewStatus || d.reviewStatus === 'approved');
+  const pendingReviewCnt = rawList.length - approvedList.length;
 
+  // C 岗三层动态建池视图（空池 -> 导入建档基础档案 -> 规则底座五色动态成型）
+  if (stagedForC) {
+    const importedSet = new Set(cPool.importedIds);
+    const importedDrones = approvedList.filter((d) => importedSet.has(d.id));
+    const newlyApprovedCount = approvedList.filter((d) => !importedSet.has(d.id)).length;
+    const showImportBtn = cPool.stage === 'empty' || newlyApprovedCount > 0;
+
+    if (cPool.stage === 'empty') {
+      return (
+        <>
+          <h3 className="panel-title">
+            运力池 · 待建池导入{pendingReviewCnt > 0 ? ` (${pendingReviewCnt}待审)` : ''}
+          </h3>
+          <div className="c-pool-stage-card">
+            <div className="c-pool-stage-icon" aria-hidden="true">
+              <span className="dv-pulse-orb cyan" />
+              <b>STEP 01 · 运力档案源</b>
+            </div>
+            <p className="c-pool-stage-desc">
+              当前运力池尚未加载 A 岗建档机队。点击下方按钮调用内核终端导入 A 岗设备建档与飞手绑定档案。
+            </p>
+            <button
+              type="button"
+              className="ctrl small go c-pool-stage-btn"
+              id="c-pool-import-btn"
+              onClick={onTriggerImport}
+            >
+              ⬇ 导入 A 岗设备建档与绑定
+            </button>
+          </div>
+        </>
+      );
+    }
+
+    if (cPool.stage === 'raw') {
+      return (
+        <>
+          <h3 className="panel-title">
+            运力池 · 已置入 {importedDrones.length} 架基础档案
+          </h3>
+          <div className="c-pool-stage-actions">
+            {showImportBtn && (
+              <button
+                type="button"
+                className="ctrl small c-pool-stage-btn"
+                id="c-pool-import-btn"
+                onClick={onTriggerImport}
+              >
+                ⬇ 导入 A 岗新入网设备 (+{newlyApprovedCount})
+              </button>
+            )}
+            <button
+              type="button"
+              className="ctrl small go c-pool-rulebase-btn"
+              id="c-pool-rulebase-btn"
+              onClick={onTriggerRuleBase}
+            >
+              ⚡ 规则底座 · 五道闸分级算力
+            </button>
+            <div className="c-pool-raw-hint">
+              已置入 {importedDrones.length} 架基础档案，点击「规则底座」按半径/载荷/电量/档期/成本五道闸与老年机阈值自动分色归类
+            </div>
+          </div>
+
+          {importedDrones.map((d) => (
+            <div
+              key={d.id}
+              className={`unit-card c-unit-raw${selectedDroneId === d.id ? ' picked' : ''}`}
+              onClick={() => handlePick(d.id)}
+            >
+              <div className="unit-top">
+                <i
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: '50%',
+                    background: '#64748b',
+                    flexShrink: 0,
+                  }}
+                />
+                <b style={{ fontSize: 12, color: '#eaf6ff' }}>
+                  {d.id} · {(d.model || 'T100S').replace('DJI ', '')}
+                </b>
+                <span className="badge info">待规则计算</span>
+              </div>
+              <div className="unit-sub">
+                <span>载重 <b>{d.maxPayloadKg || 50}kg</b> · 半径 <b>{Number(d.radiusKm || 12).toFixed(1)}km</b></span>
+                <span>循环 <b>{d.batteryCycles ?? 0}/300</b></span>
+              </div>
+              <div className="unit-sub">
+                <span>📍 {d.homeName || d.locationName || '机巢'}</span>
+                <span>{d.uomRegistered !== false && d.pilotCertified !== false ? '双证齐全' : '缺证待补'}</span>
+              </div>
+            </div>
+          ))}
+        </>
+      );
+    }
+
+    // stage === 'classified'：按规则底座动态逐项呈现五色运力池与大字号统计
+    const visibleList = cPool.revealing
+      ? importedDrones.slice(0, Math.min(importedDrones.length, cPool.revealCount))
+      : importedDrones;
+
+    const buckets: Record<BucketKey, number> = { green: 0, blue: 0, gray: 0, yellow: 0, red: 0 };
+    for (const d of visibleList) buckets[isMeltdown ? 'red' : classifyPoolBucket(d)]++;
+    const total = Math.max(1, visibleList.length);
+
+    return (
+      <>
+        <h3 className="panel-title">
+          运力池 · 当前接入 {visibleList.length} 架{pendingReviewCnt > 0 ? ` (${pendingReviewCnt}待审)` : ''}
+        </h3>
+
+        {showImportBtn && (
+          <button
+            type="button"
+            className="ctrl small c-pool-stage-btn"
+            id="c-pool-import-btn"
+            style={{ marginBottom: 8 }}
+            onClick={onTriggerImport}
+          >
+            ⬇ 导入 A 岗设备建档与绑定 (+{newlyApprovedCount}新机)
+          </button>
+        )}
+
+        <div className={`pool-summary${cPool.revealing ? ' is-computing' : ''}`}>
+          <div className="pool-bar">
+            {PALETTE.map(([k, color]) =>
+              buckets[k] ? (
+                <i
+                  key={k}
+                  style={{
+                    width: `${((buckets[k] / total) * 100).toFixed(1)}%`,
+                    background: color,
+                    display: 'block',
+                    height: '100%',
+                    transition: 'width 260ms cubic-bezier(0.22, 1, 0.36, 1)',
+                  }}
+                />
+              ) : null
+            )}
+          </div>
+          <div className="pool-counts">
+            {PALETTE.map(([k, color, label]) => (
+              <span key={k}>
+                <i style={{ background: color }} />
+                {label} <b>{buckets[k]}</b>
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {visibleList.map((d) => {
+          const bucket: BucketKey = isMeltdown ? 'red' : classifyPoolBucket(d);
+          const isLocked = d.manual || d.status === 'manual';
+          const dotColor =
+            bucket === 'green'
+              ? '#2be08a'
+              : bucket === 'blue'
+                ? '#28d7ff'
+                : bucket === 'yellow'
+                  ? '#ffb020'
+                  : bucket === 'red'
+                    ? '#ff4d5e'
+                    : '#7a8699';
+          const rangeKm = d.rangeKm ?? ((d.battery / 100) * 36).toFixed(1);
+
+          return (
+            <div
+              key={`${cPool.ruleRunSeq}-${d.id}`}
+              className={
+                'unit-card c-unit-reveal' +
+                (selectedDroneId === d.id ? ' picked' : '') +
+                (bucket === 'blue' ? ' is-active-flight' : '') +
+                (bucket === 'red' ? ' is-alert-unit' : '') +
+                (isMeltdown ? ' meltdown-locked' : '') +
+                (d.isAged && !isLocked && !isMeltdown ? ' aged-row' : '') +
+                (isLocked ? ' locked-row' : '')
+              }
+              onClick={() => handlePick(d.id)}
+            >
+              <div className="unit-top">
+                <i
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: '50%',
+                    background: dotColor,
+                    boxShadow: `0 0 8px ${dotColor}`,
+                    flexShrink: 0,
+                  }}
+                />
+                <b style={{ fontSize: 11.5, color: '#eaf6ff' }}>
+                  {d.id} · {(d.model || 'T100S').replace('DJI ', '')}
+                </b>
+                {isMeltdown ? (
+                  <span className="badge bad">
+                    {d.status === 'returning' ? '🔴 熔断返航·就近降落' : '🔒 气象熔断·红锁'}
+                  </span>
+                ) : isLocked ? (
+                  <span className="badge warn">🔒 B岗驾驶中·锁定</span>
+                ) : (
+                  <span className={`badge ${bucket === 'red' ? 'bad' : bucket === 'blue' ? 'info' : d.isAged ? 'warn' : 'ok'}`}>
+                    {KIND_STATUS[d.status] || d.status}
+                  </span>
+                )}
+              </div>
+              {d.isAged && (
+                <div className="unit-sub" style={{ marginTop: 3 }}>
+                  <span className="badge warn" style={{ fontSize: 10, padding: '1px 6px' }}>
+                    ⚠ 老年机 · 远距离降权
+                  </span>
+                  <span style={{ color: '#ffd27a', fontSize: 10.5 }}>
+                    电池循环 <b>{d.batteryCycles}/300</b>（&gt;60%）
+                  </span>
+                </div>
+              )}
+              <div className="unit-sub">
+                <span>
+                  载重 <b>{d.maxPayloadKg || 50}kg</b> · 半径 <b>{Number(d.radiusKm || 12).toFixed(1)}km</b>
+                </span>
+                <span>
+                  电量 <b>{Math.round(d.battery)}%</b> · 续航 <b>{rangeKm}km</b>
+                </span>
+              </div>
+              <div className="unit-sub">
+                <span>📍 {d.locationName || d.homeName || '机巢'}</span>
+                <span>🗓 {d.weeklySlots || '全周'}</span>
+              </div>
+            </div>
+          );
+        })}
+      </>
+    );
+  }
+
+  // B 岗常规全量运力池视图（不受 C 岗三层演示态影响）
+  const list = approvedList;
   const buckets: Record<BucketKey, number> = { green: 0, blue: 0, gray: 0, yellow: 0, red: 0 };
   for (const d of list) buckets[isMeltdown ? 'red' : classifyPoolBucket(d)]++;
   const total = Math.max(1, list.length);

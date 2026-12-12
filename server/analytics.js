@@ -635,7 +635,7 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
       { key: 'depreciation', label: '设备折旧', value: baseModel.depreciation, color: '#25d0ff' },
       { key: 'battery', label: '电池损耗', value: baseModel.annualBattery, color: '#ffb020' },
       { key: 'insurance', label: '保险分摊', value: baseModel.insuranceYear, color: '#2be08a' },
-      { key: 'flight', label: '飞手运维', value: baseModel.pilotYear, color: '#9b7bff' },
+      { key: 'flight', label: '维修成本', value: baseModel.pilotYear, color: '#9b7bff' },
     ],
     fixedTotal: baseModel.fixedTotal,
     perTripBattery: baseModel.perTripBattery,

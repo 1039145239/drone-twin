@@ -1508,7 +1508,7 @@ export function RoleAView() {
                           ['battery_cycles', '电池循环(次)', 1, 1, 300],
                           ['annual_trips', '年作业架次', 1, 1, 42],
                           ['insurance_year', '保险(元/年)', 0, 0.01, 1200],
-                          ['pilot_year', '飞手(元/年)', 0, 0.01, 20000],
+                          ['pilot_year', '维修成本(元/年)', 0, 0.01, 20000],
                           ['revenue_trip', '单次收入(元)', 0, 0.01, 260],
                           ['amort_years', '折旧(年)', 1, 1, 5, 127],
                           ['battery_count', '电池(块)', 1, 1, 4, 127],
@@ -1765,7 +1765,7 @@ export function RoleAView() {
                     ['battery_price', '电池单价(元)', 0, 50],
                     ['battery_cycles', '电池循环(次)', 1, 1],
                     ['insurance_year', '保险分摊(元/年)', 0, 50],
-                    ['pilot_year', '飞手运维(元/年)', 0, 100],
+                    ['pilot_year', '维修成本(元/年)', 0, 100],
                     ['amort_years', '折旧年限(年)', 1, 1],
                     ['battery_count', '配套电池(块)', 1, 1],
                   ] as Array<[keyof ModelCostItem, string, number, number]>
