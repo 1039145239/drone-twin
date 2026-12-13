@@ -5,7 +5,7 @@ import type { DroneSnapshot, PortItem } from '../../types/twin';
 
 const KIND_STATUS: Record<string, string> = {
   idle: '待机可接单',
-  awaiting_b: '待B确认',
+  awaiting_b: '待D确认',
   loading: '装货备飞',
   takeoff: '起飞爬升',
   enroute: '航线巡航',
@@ -13,7 +13,7 @@ const KIND_STATUS: Record<string, string> = {
   returning: '自动返航',
   landing: '进场降落',
   charging: '充电中',
-  manual: 'B岗驾驶中',
+  manual: 'D岗驾驶中',
   standby: '备降离线',
   fault: '维修/故障',
 };
@@ -185,9 +185,9 @@ export function ConsoleBottomBar({ slotEl }: { slotEl: HTMLElement | null }) {
   const dockShellRef = useRef<HTMLDivElement | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
 
-  const bTargetId = role === 'B' ? (selectedDroneId || bManualDroneId) : null;
+  const bTargetId = role === 'D' ? (selectedDroneId || bManualDroneId) : null;
   const activeBDrone = bTargetId ? (snap?.drones || []).find((d) => d.id === bTargetId) || null : null;
-  const hideBottomInB = role === 'B' && !activeBDrone;
+  const hideBottomInB = role === 'D' && !activeBDrone;
 
   useEffect(() => {
     const panel = slotEl?.closest('#panel-bottom') as HTMLElement | null;
@@ -235,9 +235,9 @@ export function ConsoleBottomBar({ slotEl }: { slotEl: HTMLElement | null }) {
     feedbackTimerRef.current = window.setTimeout(() => setDockFeedback(null), 3200);
   }
 
-  if (!slotEl || (role !== 'C' && role !== 'B')) return null;
+  if (!slotEl || (role !== 'C' && role !== 'D')) return null;
 
-  if (role === 'B') {
+  if (role === 'D') {
     if (!activeBDrone) return null;
     const active = activeBDrone;
     const tone = statusTone(active);

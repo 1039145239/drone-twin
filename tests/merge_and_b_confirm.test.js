@@ -33,7 +33,7 @@ async function login(username, password) {
   return `dt_admin_sid=${match[1]}`;
 }
 
-describe('B岗确认接单修复 & C岗顺路合并/散单拼满载 & 导入建档', () => {
+describe('D岗确认接单修复 & C岗顺路合并/散单拼满载 & 导入建档', () => {
   const createdCookies = [];
 
   after(async () => {
@@ -42,9 +42,9 @@ describe('B岗确认接单修复 & C岗顺路合并/散单拼满载 & 导入建�
     }
   });
 
-  it('B岗确认接单 /api/b/confirm 正常放行且跨角色冒充返回403而非500', async () => {
+  it('D岗确认接单 /api/b/confirm 正常放行且跨角色冒充返回403而非500', async () => {
     const adminCookie = await login('admin', 'admin123');
-    const bCookie = await login('role_b', 'demo123');
+    const bCookie = await login('role_d', 'demo123');
     const cCookie = await login('role_c', 'demo123');
     createdCookies.push(adminCookie, bCookie, cCookie);
 
@@ -82,7 +82,7 @@ describe('B岗确认接单修复 & C岗顺路合并/散单拼满载 & 导入建�
     const bo = (snap.data.awaitingBOrders || []).find((x) => x.id === oid);
     assert.ok(bo, 'order should appear in awaitingBOrders');
 
-    // role_b 冒充 actor=C 应返回 403，而不是 500
+    // role_d 冒充 actor=C 应返回 403，而不是 500
     const forged = await apiFetch('/api/b/confirm', {
       method: 'POST',
       headers: { Cookie: bCookie },
@@ -90,7 +90,7 @@ describe('B岗确认接单修复 & C岗顺路合并/散单拼满载 & 导入建�
     });
     assert.equal(forged.status, 403);
 
-    // role_b 正常确认接单应返回 200
+    // role_d 正常确认接单应返回 200
     const okConfirm = await apiFetch('/api/b/confirm', {
       method: 'POST',
       headers: { Cookie: bCookie },
@@ -102,7 +102,7 @@ describe('B岗确认接单修复 & C岗顺路合并/散单拼满载 & 导入建�
   });
 
   it('C岗导入A岗建档接口 /api/c/import-ledger 与智能合单/散单拼满载识别及执行正常', async () => {
-    const bCookie = await login('role_b', 'demo123');
+    const bCookie = await login('role_d', 'demo123');
     const cCookie = await login('role_c', 'demo123');
     createdCookies.push(bCookie, cCookie);
 
@@ -159,14 +159,15 @@ describe('B岗确认接单修复 & C岗顺路合并/散单拼满载 & 导入建�
     );
     assert.ok(piggy, 'expected pre_work_piggyback or scatter_consolidation suggestion');
 
-    // 验证四道校验明细结构完整
-    assert.ok(Object.keys(piggy.checks || {}).length === 4);
+    // 验证五道校验明细结构完整
+    assert.ok(Object.keys(piggy.checks || {}).length === 5);
 
     if (piggy.canMerge) {
       const exec = await apiFetch('/api/orders/merge-dispatch', {
         method: 'POST',
         headers: { Cookie: cCookie },
         body: {
+          pairKey:piggy.pairKey,
           primaryOrderId: piggy.primaryOrder?.id || null,
           secondaryOrderId: piggy.secondaryOrder.id,
           droneId: piggy.droneId,

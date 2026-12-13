@@ -1,0 +1,825 @@
+import { DigitalFlipCounter, HoloWaveChart, HoloRingGauges } from './HoloVisuals';
+import React, { useEffect, useState } from 'react';
+import { useTwinSelector } from '../store/twinStore';
+import type { PortItem } from '../../types/twin';
+import { showAlert } from '../utils/dialog';
+import { planBatch, waves, channels } from '../../../shared/operations.mjs';
+
+const rules = ['手机号一致', '地块相同', '30 分钟内'];
+const stamp = (v: string) =>
+  new Date(v).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Shanghai',
+  });
+const initial = () => ({
+  seed: Date.now(),
+  day: new Date(Date.now() + 28800000).toISOString().slice(0, 10),
+  hour: 18,
+  threshold: 10,
+  cap: 50,
+  sourceCap: 50,
+  groups: [] as number[][],
+  split: [] as number[],
+  count: 0,
+  running: false,
+  rules: [] as string[],
+  logs: 0,
+  planned: [] as number[],
+  generated: false,
+  written: false,
+  enabled: false,
+  sent: false,
+});
+type State = ReturnType<typeof initial>;
+type Batch = ReturnType<typeof planBatch>;
+const key = 'ops-demo-v2';
+function readState(ports: PortItem[]): State {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (!stored) return initial();
+    const value: State = { ...initial(), ...stored };
+    if (
+      ![value.cap, value.sourceCap].every((v) => Number.isFinite(v) && v >= 5 && v <= 1000) ||
+      ![value.seed, value.count, value.logs, value.hour, value.threshold].every(Number.isSafeInteger) ||
+      value.count < 0 ||
+      value.count > 34 ||
+      value.logs < 0 ||
+      value.logs > 5 ||
+      !Array.isArray(value.planned) ||
+      !Array.isArray(value.rules) ||
+      !value.rules.every((rule) => rules.includes(rule)) ||
+      new Set(value.rules).size !== value.rules.length ||
+      !Array.isArray(value.groups) ||
+      !value.groups.every(Array.isArray) ||
+      !Array.isArray(value.split)
+    )
+      return initial();
+    // 重新验证缓存里的时间、拆单与合单，避免失效的浏览器草稿导致整页渲染中断。
+    planBatch(value, ports);
+    return value;
+  } catch {
+    return initial();
+  }
+}
+function toggle<T>(arr: T[], v: T) {
+  return arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
+}
+
+function BoxTitle({ children, tools }: { children: React.ReactNode; tools?: React.ReactNode }) {
+  return (
+    <div className="dv-box-head">
+      <h3 className="dv-box-title">{children}</h3>
+      {tools || <span className="dv-box-hatch" />}
+    </div>
+  );
+}
+function Empty({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="ops-empty">
+      <svg
+        width="44"
+        height="40"
+        viewBox="0 0 44 40"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M6 25 22 34 38 25 M6 19 22 28 38 19" opacity=".56" />
+        <path d="m6 13 16-9 16 9-16 9z" fill="currentColor" fillOpacity=".1" />
+        <path d="M16 13h12m-6-3v6" />
+      </svg>
+      {children}
+    </div>
+  );
+}
+interface OperationsProps {
+  stage: 'intake' | 'waves';
+  notify: (text: string, failed?: boolean) => void;
+}
+export function Operations(props: OperationsProps) {
+  const ports = useTwinSelector((s) => s.ports);
+  if (ports.length < 3) return <p>正在同步起降点…</p>;
+  return <OperationsBatch {...props} ports={ports} />;
+}
+function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { ports: PortItem[] }) {
+  const drones = useTwinSelector((s) => s.snapshot?.drones);
+  const [s, set] = useState(() => readState(ports));
+  const [checked, select] = useState<number[]>([]);
+
+  const [busy, wait] = useState(false);
+  const [crop, filterCrop] = useState('');
+  const [tier, filterTier] = useState('');
+  const update = (patch: Partial<State>) => set((prev) => ({ ...prev, ...patch }));
+  const models = [
+    ...new Map(
+      (drones || []).filter((d) => d.reviewStatus === 'approved').map((d) => [d.maxPayloadKg, d.model]),
+    ).entries(),
+  ];
+  const { rows, orders, logs, flights } = planBatch(s, ports);
+  const ready = s.logs >= logs.length && s.logs > 0;
+  const complete = ready && orders.every((o) => flights.some((f) => f.ids.includes(o.id)));
+  const chosen = orders.filter(
+    (o) => (!crop || o.crop === crop) && (!tier || (o.wave === 2 ? '次日达' : '当日达') === tier),
+  );
+  const first = orders[0];
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(s));
+    } catch {
+      // 浏览器禁用会话存储时仍可完成当前批次。
+    }
+    if (s.running && s.count < 34) {
+      const timer = setTimeout(() => update({ count: s.count + 1, running: s.count < 33 }), 165);
+      return () => clearTimeout(timer);
+    }
+    if (s.logs && s.logs < logs.length) {
+      const timer = setTimeout(() => update({ logs: s.logs + 1 }), 380);
+      return () => clearTimeout(timer);
+    }
+  }, [s, logs.length]);
+  useEffect(() => {
+    if (models.length && !models.some(([cap]) => cap === s.cap) && !s.count) update({ cap: models[0][0] });
+  }, [models.length]);
+  async function send(action: 'prepare' | 'write' | 'transfer' | 'late', patch: Partial<State> = {}) {
+    if (busy) return;
+    const config = { ...s, ...patch };
+    wait(true);
+    try {
+      const res = await fetch('/api/operations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, config }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw Error(data.error || data.message || '保存失败，请重试');
+      if (action === 'prepare') {
+        update(patch);
+        select([]);
+      }
+      msg(data.summary);
+      if (action === 'write') update({ written: true });
+      if (action === 'transfer') update({ sent: true });
+      if (action === 'late') update({ enabled: true });
+    } catch (e) {
+      msg(e instanceof Error ? e.message : '操作失败，请重试', true);
+    } finally {
+      wait(false);
+    }
+  }
+  function processGroup(split: boolean) {
+    const patch = split ? { split: [...s.split, ...checked] } : { groups: [...s.groups, checked] };
+    try {
+      planBatch({ ...s, ...patch }, ports);
+      void send('prepare', { ...patch, planned: [] });
+    } catch (e) {
+      msg(e instanceof Error ? e.message : '操作失败，请重试', true);
+    }
+  }
+  if (!first) return <p>正在同步起降点…</p>;
+  const visible = rows.slice(0, s.count);
+  const groups = waves.map((_, i) => orders.filter((o) => o.wave === i && s.planned?.includes(o.n)));
+  const late = (id: string) => s.enabled && id === first.id;
+  const actual = (o: typeof first) =>
+    !s.enabled
+      ? '—'
+      : stamp(new Date(Date.parse(o.promise_time) + (late(o.id) ? s.threshold + 5 : -8) * 60000).toISOString());
+
+  const intake = stage === 'intake';
+  const counts = channels.map((v) => visible.filter((o) => o.channel === v).length);
+  const recorded = logs.slice(0, s.logs);
+  const returns = recorded.filter((l) => l.bad).length;
+  const validCount = ready ? orders.length : 0;
+  const splitCount = flights.filter((f) => s.split.includes(f.n)).length;
+  const currentFlights = ready ? flights.length : 0;
+  const waveCount = groups.filter((g) => g.length).length;
+  const batch = String(s.seed).slice(-6);
+  const reset = (
+    <button
+      type="button"
+      className="dv-glow-btn ghost"
+      disabled={busy}
+      onClick={() => {
+        set({ ...initial(), cap: s.cap, sourceCap: s.cap });
+        select([]);
+        filterCrop('');
+        filterTier('');
+        msg('已开启新批次，历史交接保留');
+      }}
+    >
+      新批次
+    </button>
+  );
+  const transfer = (
+    <button
+      className="dv-glow-btn"
+      disabled={busy || !s.generated || !s.written || s.sent}
+      onClick={() => send('transfer')}
+    >
+      {s.sent ? '已传输至 C 岗' : '一键传输到 C 岗订单池'}
+    </button>
+  );
+  const urgent = orders.filter((o) => late(o.id)).length;
+  let cumulativeLate = 0;
+  const lateRates = orders.map((order, i) => {
+    if (late(order.id)) cumulativeLate++;
+    return Math.round((cumulativeLate * 1000) / (i + 1)) / 10;
+  });
+  const totals = intake
+    ? ([
+        ['订单池', s.count, '单', 'cyan', '四个渠道 · 共 34 单'],
+        ['重复并单', recorded.length - returns, '单', 'amber', '同手机号、同地块、30 分钟内'],
+        ['异常打回', returns, '单', 'bad', '重量缺失或用途违规'],
+        ['有效订单', validCount, '单', 'green', ready ? '可执行 ' + currentFlights + ' 架次' : '等待清洗完成'],
+      ] as const)
+    : ([
+        ['有效订单', validCount, '单', 'cyan', '接入批次 · ' + batch],
+        [
+          '预计架次',
+          currentFlights,
+          '架次',
+          'violet',
+          '已拆 ' + s.split.length + ' 单 · 已合 ' + s.groups.length + ' 组',
+        ],
+        ['已生成波次', waveCount, '批', 'green', '已分配 ' + s.planned.length + ' / ' + validCount + ' 单'],
+        [
+          '时效承诺',
+          s.written ? orders.length : 0,
+          '条',
+          urgent ? 'bad' : 'amber',
+          s.enabled
+            ? '准时 ' + (orders.length - urgent) + ' 单 · 超时 ' + urgent + ' 单'
+            : s.written
+              ? '等待启用监控'
+              : '等待写入承诺时间',
+        ],
+      ] as const);
+  return (
+    <div className="ops dv-judge-shell">
+      <div className="dv-flip-grid dv-judge-flips">
+        {totals.map(([label, value, unit, tone, sub]) => (
+          <DigitalFlipCounter
+            key={label}
+            instant
+            label={label}
+            value={value}
+            unit={unit}
+            tone={tone}
+            sub={sub}
+            minDigits={2}
+          />
+        ))}
+      </div>
+      {intake ? (
+        <div className="dv-judge-split ops-columns">
+          <section className="dv-box ops-pane">
+            <BoxTitle
+              tools={
+                <div className="ops-tools">
+                  <span className="dv-box-meta">演示批次 · {batch}</span>
+                  {reset}
+                </div>
+              }
+            >
+              多源接入
+            </BoxTitle>
+            <div className="ops-channels">
+              {channels.map((v, i) => (
+                <div className="ops-source" key={v}>
+                  <span>{v}</span>
+                  <strong>
+                    {counts[i]} <small>单</small>
+                  </strong>
+                  <div className="dv-rank-track">
+                    <i style={{ width: (100 * counts[i]) / rows.filter((o) => o.channel === v).length + '%' }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="ops-tools ops-receive">
+              <button
+                className="dv-glow-btn"
+                disabled={busy || !models.length || s.running || s.count === 34}
+                onClick={() => update({ running: true, sourceCap: s.cap })}
+              >
+                {s.running ? '正在接收…' : s.count === 34 ? '接收完成' : '开始接收订单'}
+              </button>
+              <div className="dv-rank-track">
+                <i style={{ width: (100 * s.count) / 34 + '%' }} />
+              </div>
+              <b>{s.count} / 34 单</b>
+            </div>
+            <div className="ops-scroll">
+              <table className="wb-table wb-table-compact">
+                <thead>
+                  <tr>
+                    {['订单号', '渠道', '重量 kg', '目的地', '时效档'].map((x) => (
+                      <th key={x}>{x}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible
+                    .slice()
+                    .reverse()
+                    .map((o) => (
+                      <tr key={o.n}>
+                        <td>{o.id}</td>
+                        <td>{o.channel}</td>
+                        <td>{o.kg ?? <span className="badge bad">缺失</span>}</td>
+                        <td>{o.dest}</td>
+                        <td>{o.wave === 2 ? '次日达' : '当日达'}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+
+              {!s.count && <Empty>点击「开始接收订单」查看实时订单</Empty>}
+            </div>
+          </section>
+          <div className="dv-judge-col">
+            <section className="dv-box ops-clean">
+              <BoxTitle
+                tools={
+                  <button
+                    className="dv-glow-btn"
+                    disabled={busy || s.rules.length !== 3 || s.count !== 34 || !!s.logs}
+                    onClick={() => {
+                      void send('prepare', { logs: 1 });
+                    }}
+                  >
+                    {ready ? '清洗完成' : s.logs ? '正在清洗…' : '运行清洗'}
+                  </button>
+                }
+              >
+                验真去重
+              </BoxTitle>
+              <div className="ops-tools ops-rules">
+                <span>判重规则</span>
+                {rules.map((r) => (
+                  <button
+                    key={r}
+                    draggable
+                    disabled={busy || !!s.logs}
+                    aria-pressed={s.rules.includes(r)}
+                    className={'dv-subtab' + (s.rules.includes(r) ? ' on' : '')}
+                    onDragStart={(e) => e.dataTransfer.setData('text/plain', r)}
+                    onClick={() => update({ rules: toggle(s.rules, r) })}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+              {!s.logs && (
+                <div
+                  className="ops-drop"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const r = e.dataTransfer.getData('text/plain');
+                    if (!busy && rules.includes(r) && !s.rules.includes(r)) update({ rules: [...s.rules, r] });
+                  }}
+                >
+                  <span>判重条件</span>
+                  {s.rules.join(' ＋ ') || '拖入或点选上方三项规则'}
+                  <b>{s.rules.length} / 3</b>
+                </div>
+              )}
+
+              <details className="ops-log" open>
+                <summary>
+                  清洗日志 <span>{s.logs} 条</span>
+                </summary>
+                <div className="ops-log-list">
+                  {!s.logs && (
+                    <small>
+                      {s.count < 34
+                        ? '接收完 34 单并选齐规则后即可运行清洗'
+                        : s.rules.length === 3
+                          ? '点击「运行清洗」查看结果'
+                          : '请先选齐三项规则'}
+                    </small>
+                  )}
+                  {recorded.map((l) => (
+                    <div key={l.text} className={l.bad ? 'red' : 'gold'}>
+                      <i />
+                      {l.text}
+                    </div>
+                  ))}
+                </div>
+              </details>
+            </section>
+            <section className="dv-box ops-pane">
+              <BoxTitle
+                tools={
+                  <span className="dv-box-meta">
+                    已拆 {s.split.length} 单 / {splitCount} 架次　已合 {s.groups.length} 组
+                  </span>
+                }
+              >
+                拆单合单
+              </BoxTitle>
+              <div className="ops-tools">
+                机型载荷
+                <select
+                  aria-label="机型载荷"
+                  disabled={!!s.split.length || !!s.groups.length || s.generated || s.running || busy}
+                  value={s.cap}
+                  onChange={(e) =>
+                    update({
+                      cap: +e.target.value,
+                      sourceCap: s.count ? s.sourceCap : +e.target.value,
+                      planned: [],
+                    })
+                  }
+                >
+                  {models.map(([v, m]) => (
+                    <option key={v} value={v}>
+                      {m} · {v} kg
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="dv-glow-btn"
+                  disabled={
+                    !ready ||
+                    busy ||
+                    s.sent ||
+                    s.generated ||
+                    !checked.length ||
+                    checked.some((n) => rows[n - 1].kg <= s.cap)
+                  }
+                  onClick={() => processGroup(true)}
+                >
+                  拆分
+                </button>
+                <button
+                  className="dv-glow-btn"
+                  disabled={!ready || busy || s.sent || s.generated || checked.length < 2}
+                  onClick={() => processGroup(false)}
+                >
+                  合并
+                </button>
+                <span className="ops-selection">已选 {checked.length} 单</span>
+              </div>
+              <div className="ops-scroll">
+                {ready && (
+                  <table className="wb-table wb-table-compact">
+                    <thead>
+                      <tr>
+                        <th>选择订单</th>
+                        <th>地块</th>
+                        <th>时效</th>
+                        <th>重量</th>
+                        <th>架次 / 状态</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...orders]
+                        .sort((a, b) => Number(b.kg > s.cap) - Number(a.kg > s.cap))
+                        .map((o) => {
+                          const ff = flights.filter((f) => f.ids.includes(o.id));
+                          const done = s.split.includes(o.n) || s.groups.some((g) => g.includes(o.n));
+                          return (
+                            <tr key={o.n}>
+                              <td>
+                                <label>
+                                  <input
+                                    aria-label={o.id}
+                                    type="checkbox"
+                                    disabled={busy || done || s.generated}
+                                    checked={checked.includes(o.n)}
+                                    onChange={() => select(toggle(checked, o.n))}
+                                  />
+                                  {o.id}
+                                </label>
+                              </td>
+                              <td>{o.plot}</td>
+                              <td>{o.wave === 2 ? '次日' : '当日'}</td>
+                              <td>{o.kg} kg</td>
+                              <td className={!ff.length ? 'gold' : done ? 'green' : ''}>
+                                {done
+                                  ? ff.map((f) => f.task.slice(-2) + '号 ' + f.kg + 'kg').join(' + ')
+                                  : !ff.length
+                                    ? '超重待拆'
+                                    : orders.some((p) => p.n !== o.n && p.plot === o.plot && o.wave === p.wave)
+                                      ? '可合并'
+                                      : '可执行'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                )}
+
+                {!ready && <Empty>清洗后的有效订单将在这里显示</Empty>}
+              </div>
+            </section>
+          </div>
+        </div>
+      ) : (
+        <div className="dv-judge-split ops-columns ops-waves">
+          <section className="dv-box ops-pane">
+            <BoxTitle tools={reset}>分仓波次</BoxTitle>
+            <div className="ops-tools">
+              <select aria-label="分仓规则" value={crop} onChange={(e) => filterCrop(e.target.value)}>
+                <option value="">全部分仓规则</option>
+                <option value="柑橘">柑橘产地直发</option>
+                <option value="蜂蜜">蜂蜜分仓调拨</option>
+              </select>
+              <select aria-label="时效档" value={tier} onChange={(e) => filterTier(e.target.value)}>
+                <option value="">全部时效档</option>
+                <option>当日达</option>
+                <option>次日达</option>
+              </select>
+              已选 {ready ? chosen.length : 0} 单
+              <button
+                disabled={busy || !complete || s.sent || !chosen.some((order) => !s.planned.includes(order.n))}
+                className="dv-glow-btn"
+                onClick={() => {
+                  const planned = [...new Set([...(s.planned || []), ...chosen.map((o) => o.n)])];
+                  update({ planned, generated: planned.length === orders.length });
+                  msg(
+                    planned.length === orders.length
+                      ? '全部波次已生成'
+                      : '已分配 ' + planned.length + ' 单，请继续选择剩余订单',
+                  );
+                }}
+              >
+                {s.generated ? '波次已生成' : '生成波次'}
+              </button>
+            </div>
+            {!complete && <p className="gold">请先完成订单接入、清洗及超重订单拆分。</p>}
+            <div className="wave-cards">
+              {waves.map((v, i) => (
+                <article key={v}>
+                  <h4>
+                    {v}
+                    <b>{groups[i].length} 单</b>
+                  </h4>
+                  <div className="ops-wave-scroll">
+                    {!groups[i].length && <small>暂无订单</small>}
+                    {groups[i].map((o) => (
+                      <div key={o.n}>
+                        <strong>{o.id}</strong>
+                        <span>{o.dest}</span>
+                        <small>
+                          {i === 0 ? o.crop + ' · 当日达' : i === 1 ? '中心仓 · 当日达' : '次日 ' + s.hour + ':00'}
+                        </small>
+                      </div>
+                    ))}
+                  </div>
+                </article>
+              ))}
+            </div>
+            <div className="ops-wave-total">
+              {waves.map((v, i) => (
+                <span key={v}>
+                  {v} <b>{groups[i].length}</b>
+                </span>
+              ))}
+              <strong>合计 {s.planned.length} 单</strong>
+            </div>
+            <div className="ops-wave-track">
+              {groups.map((g, i) => (
+                <i key={i} style={{ width: (100 * g.length) / orders.length + '%' }} />
+              ))}
+            </div>
+            <table className="wb-table wb-table-compact">
+              <thead>
+                <tr>
+                  <th>波次类型</th>
+                  <th>订单数</th>
+                  <th>预计架次</th>
+                  <th>状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                {waves.map((v, i) => (
+                  <tr key={i}>
+                    <td>{v}</td>
+                    <td>{groups[i].length}</td>
+                    <td>{flights.filter((f) => f.wave === i && s.planned?.includes(f.n)).length}</td>
+                    <td>
+                      <span className={'badge ' + (!groups[i].length ? 'info' : s.sent ? 'ok' : 'warn')}>
+                        {!groups[i].length ? '待生成' : s.sent ? '已交接' : '待交接'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+          <div className="dv-judge-col">
+            <section className="dv-box ops-pane">
+              <BoxTitle tools={transfer}>时效承诺</BoxTitle>
+              <div className="ops-tools">
+                <select
+                  aria-label="承诺时间模板"
+                  disabled={busy || s.sent || s.enabled}
+                  value={s.hour}
+                  onChange={(e) => update({ hour: +e.target.value, written: false })}
+                >
+                  {Array.from({ length: 24 }, (_, i) => (
+                    <option key={i} value={i}>
+                      当日 {i} 点前送达
+                    </option>
+                  ))}
+                </select>
+                超时阈值
+                <input
+                  aria-label="超时阈值"
+                  type="number"
+                  min="0"
+                  max="1440"
+                  disabled={busy || s.enabled}
+                  value={s.threshold}
+                  onChange={(e) => update({ threshold: Math.max(0, Math.min(1440, Math.floor(+e.target.value))) })}
+                />{' '}
+                分钟
+                <button
+                  className="dv-glow-btn ok"
+                  disabled={!s.generated || s.sent || s.written || busy}
+                  onClick={() => send('write')}
+                >
+                  写入
+                </button>
+                <button
+                  className="dv-glow-btn"
+                  disabled={!s.written || s.enabled || busy}
+                  onClick={() => send('late')}
+                >
+                  启用
+                </button>
+              </div>
+              <aside className={s.enabled ? 'alarm' : ''}>
+                <b>
+                  {s.enabled
+                    ? '超时告警 · ' +
+                      first.id +
+                      ' ' +
+                      first.dest +
+                      ' · 超时 ' +
+                      (s.threshold + 5) +
+                      ' 分钟 · 分拣延误'
+                    : '超时告警 · 暂无告警'}
+                </b>
+                <button
+                  className="dv-glow-btn ghost"
+                  disabled={busy}
+                  onClick={() => document.querySelector<HTMLButtonElement>('.role-tab[data-role="C"]')?.click()}
+                >
+                  查看调度看板
+                </button>
+              </aside>
+
+              <div className="ops-scroll promise-table">
+                <table className="wb-table wb-table-compact">
+                  <thead>
+                    <tr>
+                      {['订单编号', '农产品', '收件地区', '承诺送达', '实际送达', '超时状态', '操作'].map((v) => (
+                        <th key={v}>{v}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {s.written &&
+                      orders.map((o) => (
+                        <tr key={o.id}>
+                          <td>{o.id}</td>
+                          <td>{o.crop}</td>
+                          <td>{o.dest}</td>
+                          <td>{stamp(o.promise_time)}</td>
+                          <td>{actual(o)}</td>
+                          <td className={late(o.id) ? 'red' : s.enabled ? 'green' : ''}>
+                            {late(o.id) ? '超时' : s.enabled ? '准时' : '待监控'}
+                          </td>
+                          <td>
+                            <button
+                              className="ops-detail"
+                              onClick={() =>
+                                showAlert(
+                                  [
+                                    o.plot,
+                                    waves[o.wave],
+                                    o.kg + ' kg',
+                                    '承诺 ' + stamp(o.promise_time),
+                                    '演示送达 ' + actual(o),
+                                    ...flights.filter((f) => f.ids.includes(o.id)).map((f) => f.task),
+                                  ].join('\n'),
+                                  { title: o.id },
+                                )
+                              }
+                            >
+                              详情
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+                {!s.written && <Empty>生成全部波次后，写入承诺送达时间</Empty>}
+              </div>
+
+              <small className="ops-foot">实际送达时间为模拟数据，告警记录可在「经营日报与审计」查看。</small>
+            </section>
+            <div className="ops-charts">
+              <section className="dv-box ops-pane">
+                <BoxTitle tools={<span className="dv-box-meta">按订单序号累计</span>}>时效趋势</BoxTitle>
+                {s.enabled ? (
+                  <HoloWaveChart
+                    labels={orders.map((_, i) => String(i + 1))}
+                    unit="%"
+                    series={[
+                      { name: '承诺达成率', color: '#39f6c1', values: lateRates.map((r) => +(100 - r).toFixed(1)) },
+                      { name: '超时率', color: '#ff778b', values: lateRates },
+                    ]}
+                  />
+                ) : (
+                  <Empty>启用监控后显示时效趋势</Empty>
+                )}
+              </section>
+              <section className="dv-box ops-pane ops-ring">
+                <BoxTitle>告警分布</BoxTitle>
+                <HoloRingGauges
+                  items={[
+                    {
+                      label: urgent ? '分拣延误 · 100%' : '暂无告警',
+                      pct: urgent ? 100 : 0,
+                      valueText: urgent + ' 单',
+                      color: urgent ? '#ff6588' : '#39eaff',
+                      color2: urgent ? '#ed9631' : '#298cca',
+                    },
+                  ]}
+                />
+              </section>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function OpsQueue({ dispatch = false }: { dispatch?: boolean }) {
+  const [data, set] = useState<{ batch: Batch | null; alarm?: string; draft?: string }>();
+  useEffect(() => {
+    let alive = true;
+    async function load() {
+      try {
+        const res = await fetch('/api/operations', { cache: 'no-store' });
+        if (res.ok) {
+          const v = await res.json();
+          if (alive) set(v);
+        }
+      } catch {}
+    }
+    void load();
+    const t = setInterval(load, 5000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
+  if (!data) return null;
+  const { batch, alarm } = data;
+  if (!dispatch && data.draft) return <span title={data.draft}>{data.draft}</span>;
+  if (!batch && !alarm) return null;
+  return (
+    <div className="ops-queue">
+      {alarm && <div className="red">{alarm}</div>}
+      {batch && (
+        <details open={dispatch}>
+          <summary>
+            运营交接 · {batch.orders.length} 单 / {batch.flights.length} 架次 / 3 波次 / {batch.orders.length} 承诺
+          </summary>
+          {waves.map((v, i) => (
+            <details key={v}>
+              <summary>
+                {v}　{batch.orders.filter((o) => o.wave === i).length} 单
+              </summary>
+              {batch.orders
+                .filter((o) => o.wave === i)
+                .map((o) => (
+                  <p key={o.id}>
+                    {o.id} · {o.dest} · {o.kg} kg　承诺 {stamp(o.promise_time)}
+                    <br />
+                    {batch.flights
+                      .filter((f) => f.ids.includes(o.id))
+                      .map((f) => f.task + ' ' + f.kg + 'kg')
+                      .join(' / ')}
+                  </p>
+                ))}
+            </details>
+          ))}
+        </details>
+      )}
+    </div>
+  );
+}

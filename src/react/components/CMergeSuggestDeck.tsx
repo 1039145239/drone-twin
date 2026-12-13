@@ -1,8 +1,13 @@
+import { showAlert } from '../utils/dialog';
 import React, { useState } from 'react';
-import type { MergeSuggestionItem } from '../../types/twin';
+import type { MergeSuggestionItem, MergeSuggestionOrderBrief } from '../../types/twin';
 
 interface CMergeSuggestDeckProps {
+  verifiedPair: string;
+  onCheck: (item: MergeSuggestionItem) => void;
+  item: MergeSuggestionItem | undefined;
   suggestions: MergeSuggestionItem[];
+  onSelect: (key: string) => void;
   proximityM: number;
   dispatchMode: 'auto' | 'confirm_b';
   onMergeDispatch: (item: MergeSuggestionItem) => Promise<void>;
@@ -12,8 +17,45 @@ interface CMergeSuggestDeckProps {
 
 const PROXIMITY_OPTIONS = [300, 500, 800, 1200];
 
+function OrderLine({ order, primary = false }: { order: MergeSuggestionOrderBrief; primary?: boolean }) {
+  const label = primary ? '原单' : '拼单';
+  const route = order.fromName + ' → ' + order.toName;
+  return (
+    <button
+      type="button"
+      className={'c-merge-ord-line' + (order.id.length > 12 ? ' long-id' : '')}
+      aria-label={label + ' ' + order.id + '，查看订单详情'}
+      onClick={() =>
+        void showAlert(
+          [
+            order.cargoName,
+            order.serviceLabel + ' · ' + order.weightKg + ' kg',
+            route,
+            order.status === 'pending' ? '待派单' : order.status,
+          ].join('\n'),
+          { title: label + ' · ' + order.id },
+        )
+      }
+    >
+      <span className={'c-merge-kind' + (primary ? ' original' : '')}>{label}</span>
+      <b>{order.id}</b>
+      <span className="c-merge-weight" title={order.serviceLabel}>
+        <span>{order.serviceLabel} · </span>
+        <strong>{order.weightKg} kg</strong>
+      </span>
+      <span className="c-merge-route">
+        {order.fromName} <i aria-hidden="true">→</i> {order.toName}
+      </span>
+    </button>
+  );
+}
+
 export function CMergeSuggestDeck({
+  verifiedPair,
+  onCheck,
   suggestions,
+  item,
+  onSelect,
   proximityM,
   dispatchMode,
   onMergeDispatch,
@@ -21,190 +63,180 @@ export function CMergeSuggestDeck({
   onChangeProximity,
 }: CMergeSuggestDeckProps) {
   const [expanded, setExpanded] = useState(true);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [proxBusy, setProxBusy] = useState(false);
+  const [busy, setBusy] = useState<'' | 'dispatch' | 'ignore' | 'config'>('');
+  if (!item) return null;
 
-  if (!suggestions.length) return null;
-
-  const readyCount = suggestions.filter((s) => s.canMerge).length;
+  const index = suggestions.indexOf(item);
+  const change = (step: number) =>
+    onSelect(suggestions[(index + step + suggestions.length) % suggestions.length].pairKey);
+  const verified = verifiedPair === item.pairKey + (item.canMerge ? ':ok' : ':blocked');
+  const ok = verified && item.canMerge;
+  const scatter = item.mergeType === 'scatter_consolidation';
+  const checks = Object.values(item.checks);
+  const failed = checks.filter((check) => !check.ok).length;
+  const { metrics } = item;
+  const run = async (name: typeof busy, fn: () => Promise<void>) => {
+    setBusy(name);
+    try {
+      await fn();
+    } catch (e) {
+      await showAlert(e instanceof Error ? e.message : '请稍后重试', { title: '更新拼载建议失败', tone: 'warn' });
+    } finally {
+      setBusy('');
+    }
+  };
+  const options = PROXIMITY_OPTIONS.includes(proximityM)
+    ? PROXIMITY_OPTIONS
+    : [...PROXIMITY_OPTIONS, proximityM].sort((a, b) => a - b);
 
   return (
-    <div className="c-merge-deck" id="c-merge-suggest-deck">
+    <section className="c-merge-deck" id="c-merge-suggest-deck" aria-label="拼载建议">
       <div className="c-merge-head">
-        <div className="c-merge-title-wrap">
-          <span className={`dv-pulse-orb ${readyCount > 0 ? 'cyan' : 'amber'}`} />
-          <b>可合并 / 拼满载建议</b>
-          <span className={`badge ${readyCount > 0 ? 'ok' : 'warn'}`}>
-            {readyCount > 0 ? `${readyCount} 项推荐` : `${suggestions.length} 项待校验`}
-          </span>
-        </div>
-        <div className="c-merge-head-actions">
-          <select
-            className="c-merge-prox-select"
-            aria-label="就近识别阈值"
-            title="可调就近判定阈值"
-            disabled={proxBusy}
-            value={PROXIMITY_OPTIONS.includes(proximityM) ? proximityM : 500}
-            onChange={async (e) => {
-              const val = Number(e.target.value);
-              setProxBusy(true);
-              try {
-                await onChangeProximity(val);
-              } finally {
-                setProxBusy(false);
-              }
-            }}
-          >
-            {PROXIMITY_OPTIONS.map((m) => (
-              <option key={m} value={m}>
-                就近 ≤{m}m
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="cmd tiny"
-            onClick={() => setExpanded((v) => !v)}
-          >
-            {expanded ? '收起' : '展开'}
-          </button>
-        </div>
+        <strong>
+          <span className="dv-pulse-orb cyan" />
+          拼载建议
+        </strong>
+        <span className="c-merge-pager">
+          {expanded && suggestions.length > 1 && (
+            <button type="button" disabled={!!busy} aria-label="上一组建议" onClick={() => change(-1)}>
+              ‹
+            </button>
+          )}
+          <b aria-live="polite">{expanded ? index + 1 + ' / ' + suggestions.length : suggestions.length + ' 组'}</b>
+          {expanded && suggestions.length > 1 && (
+            <button type="button" disabled={!!busy} aria-label="下一组建议" onClick={() => change(1)}>
+              ›
+            </button>
+          )}
+        </span>
+        <button
+          className="c-merge-toggle"
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? '收起' : '展开'}
+        </button>
       </div>
-
       {expanded && (
-        <div className="c-merge-list">
-          {suggestions.slice(0, 3).map((item) => {
-            const busy = busyKey === item.pairKey;
-            const isScatter = item.mergeType === 'scatter_consolidation';
-            const isBackhaul = item.mergeType === 'return_backhaul';
-            const checkList = Object.values(item.checks || {});
-
-            return (
-              <div
-                key={item.pairKey}
-                className={`c-merge-card${item.canMerge ? ' is-ready' : ' is-blocked'} type-${item.mergeType}`}
+        <article
+          key={item.pairKey}
+          className={'c-merge-card' + (!verified ? '' : ok ? ' is-ready' : ' is-blocked')}
+        >
+          <div className="c-merge-card-top">
+            <span className="badge info">{item.sceneBadge}</span>
+            <b className="c-merge-drone">
+              {item.droneId} · {item.droneModel.replace(/^DJI\s+/i, '')}
+            </b>
+            <select
+              className="c-merge-prox-select"
+              aria-label="就近识别阈值"
+              title="就近识别阈值"
+              value={proximityM}
+              disabled={!!busy}
+              onChange={(e) => {
+                const m = +e.target.value;
+                void run('config', () => onChangeProximity(m));
+              }}
+            >
+              {options.map((m) => (
+                <option key={m} value={m}>
+                  ≤ {m} m
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="c-merge-orders">
+            {item.primaryOrder ? (
+              <OrderLine primary order={item.primaryOrder} />
+            ) : (
+              <div className="c-merge-backhaul">{item.droneId} · 空载返航途中</div>
+            )}
+            {[item.secondaryOrder, ...(item.additionalOrders || [])].map((order) => (
+              <OrderLine key={order.id} order={order} />
+            ))}
+          </div>
+          <div className="c-merge-kpis">
+            <span>
+              增量里程<b>+{item.corridor.incrementalKm} km</b>
+            </span>
+            <span>
+              增量毛利
+              <b className={metrics.deltaMargin >= 0 ? 'ok' : 'bad'}>
+                {metrics.deltaMargin < 0 ? '−' : '+'}¥{Math.abs(metrics.deltaMargin).toFixed(0)}
+              </b>
+            </span>
+            <span>
+              剩余电量<b className={metrics.batteryReservePct >= 20 ? '' : 'bad'}>{metrics.batteryReservePct}%</b>
+            </span>
+            {scatter && (
+              <span title={metrics.combinedWeightKg + ' / ' + metrics.maxPayloadKg + ' kg'}>
+                满载率
+                <b className={metrics.combinedWeightKg > metrics.maxPayloadKg ? 'bad' : ''}>
+                  {metrics.loadFactorPct}%
+                </b>
+              </span>
+            )}
+          </div>
+          <div className="c-merge-check-head">
+            <b>拼载校验</b>
+            <span role="status">
+              {!verified
+                ? '待校验 · 终端回车确认'
+                : ok
+                  ? '全部通过'
+                  : failed
+                    ? failed + ' 项未通过'
+                    : '航线不满足拼载条件'}
+            </span>
+          </div>
+          <div className="c-merge-checks">
+            {checks.map((ck) => (
+              <span
+                key={ck.label}
+                className={'c-merge-ck ' + (!verified ? 'pending' : ck.ok ? 'ok' : 'bad')}
+                title={verified ? ck.detail : ck.label}
               >
-                <div className="c-merge-card-top">
-                  <span className={`badge ${isScatter ? 'info' : isBackhaul ? 'warn' : 'ok'}`}>
-                    {item.sceneBadge}
-                  </span>
-                  <span className="c-merge-drone">
-                    {item.droneId} · {item.droneModel.replace(/^DJI\s+/i, '')}
-                  </span>
-                  <span className={`c-merge-verdict ${item.canMerge ? 'ok' : 'bad'}`}>
-                    {item.canMerge ? '四道全过 ✓' : '不建议硬拼'}
-                  </span>
-                </div>
-
-                <div className="c-merge-orders">
-                  {item.primaryOrder ? (
-                    <div className="c-merge-ord-line">
-                      <em>原单</em>
-                      <b>{item.primaryOrder.id}</b>
-                      <span>
-                        {item.primaryOrder.fromName} → {item.primaryOrder.toName} ({item.primaryOrder.serviceLabel}·{item.primaryOrder.weightKg}kg)
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="c-merge-ord-line">
-                      <em>返航</em>
-                      <b>{item.droneId}</b>
-                      <span>空载回巢途中 · 消灭空返</span>
-                    </div>
-                  )}
-                  <div className="c-merge-ord-line">
-                    <em>{isScatter ? '拼单' : '顺路'}</em>
-                    <b>{item.secondaryOrder.id}</b>
-                    <span>
-                      {item.secondaryOrder.fromName} → {item.secondaryOrder.toName} ({item.secondaryOrder.serviceLabel}·{item.secondaryOrder.weightKg}kg)
-                    </span>
-                  </div>
-                </div>
-
-                <div className="c-merge-kpis">
-                  <span>
-                    增量里程 <b>+{item.corridor.incrementalKm}km</b>
-                  </span>
-                  <span>
-                    增量毛利 <b className={item.metrics.deltaMargin >= 0 ? 'ok' : 'bad'}>
-                      {item.metrics.deltaMargin >= 0 ? '+' : ''}¥{item.metrics.deltaMargin.toFixed(0)}
-                    </b>
-                  </span>
-                  <span>
-                    电量余量 <b className={item.metrics.batteryReservePct >= 20 ? 'ok' : 'bad'}>
-                      {item.metrics.batteryReservePct}%
-                    </b>
-                  </span>
-                  {isScatter && (
-                    <span>
-                      满载率 <b>{item.metrics.loadFactorPct}%</b>
-                    </span>
-                  )}
-                </div>
-
-                <div className="c-merge-checks">
-                  {checkList.map((ck) => (
-                    <span
-                      key={ck.label}
-                      className={`c-merge-ck ${ck.ok ? 'ok' : 'bad'}`}
-                      title={ck.detail}
-                    >
-                      {ck.ok ? '✓' : '✗'} {ck.label}
-                    </span>
-                  ))}
-                </div>
-
-                <div className="c-merge-note">
-                  {item.canMerge
-                    ? `${item.corridor.note}（默认建议，需 C 岗确认）`
-                    : `未通过原因：${item.rejectReason || '四道校验未全过'}（留池等单 / 单独派飞）`}
-                </div>
-
-                <div className="c-merge-actions">
-                  {item.canMerge ? (
-                    <button
-                      type="button"
-                      className="ctrl small go"
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusyKey(item.pairKey);
-                        try {
-                          await onMergeDispatch(item);
-                        } finally {
-                          setBusyKey(null);
-                        }
-                      }}
-                    >
-                      {busy
-                        ? '合单派发中…'
-                        : isScatter
-                          ? `✓ 拼满载一起飞 (${dispatchMode === 'confirm_b' ? '派B确认' : '自动飞'})`
-                          : `✓ 合并派单 (${dispatchMode === 'confirm_b' ? '派B确认' : '自动飞'})`}
-                    </button>
-                  ) : (
-                    <span className="c-merge-no-force">校验未过 · 禁止硬拼</span>
-                  )}
-                  <button
-                    type="button"
-                    className="cmd tiny"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusyKey(item.pairKey);
-                      try {
-                        await onIgnore(item.pairKey);
-                      } finally {
-                        setBusyKey(null);
-                      }
-                    }}
-                  >
-                    忽略
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+                <i aria-hidden="true">{!verified ? '○' : ck.ok ? '✓' : '×'}</i>
+                {ck.label}
+              </span>
+            ))}
+          </div>
+          {verified && (
+            <p className="c-merge-note">
+              {ok ? item.corridor.note : item.rejectReason || item.corridor.note || '未通过校验，暂不能派单'}
+            </p>
+          )}
+          <div className="c-merge-actions">
+            <button
+              type="button"
+              className={'dv-glow-btn' + (ok ? ' ok' : '')}
+              disabled={!!busy}
+              onClick={() => (ok ? void run('dispatch', () => onMergeDispatch(item)) : onCheck(item))}
+            >
+              {busy === 'dispatch'
+                ? '派单中…'
+                : ok
+                  ? dispatchMode === 'confirm_b'
+                    ? '确认派给 D 岗'
+                    : '确认拼单派发'
+                  : verified
+                    ? '重新校验'
+                    : scatter
+                      ? '拼满载一起飞（并校验）'
+                      : '合并派单（并校验）'}
+            </button>
+            <button
+              type="button"
+              className="dv-glow-btn ghost"
+              disabled={!!busy}
+              onClick={() => void run('ignore', () => onIgnore(item.pairKey))}
+            >
+              忽略
+            </button>
+          </div>
+        </article>
       )}
-    </div>
+    </section>
   );
 }

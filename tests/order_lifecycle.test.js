@@ -250,8 +250,8 @@ describe('Order Pricing, Dispatch Scoring & Settlement Lifecycle', () => {
     assert.deepEqual(audit, [{ actor: 'C岗调度', operatorId: 'ADM-ROLE-C' }]);
   });
 
-  it('settles a delivered order via D-role /api/settle and updates billing state consistently', async () => {
-    const dCookie = await loginAdmin('role_d', 'demo123');
+  it('settles a delivered order via B-role /api/settle and updates billing state consistently', async () => {
+    const dCookie = await loginAdmin('role_b', 'demo123');
     adminCookies.push(dCookie);
 
     const orderId = 'OTEST' + randomUUID().replaceAll('-', '').slice(0, 12);

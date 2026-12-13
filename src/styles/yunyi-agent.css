@@ -51,14 +51,14 @@ body.demo-hide-ai #yunyi-agent-drawer {
   animation: ya-orb-float 3.8s ease-in-out infinite;
 }
 
-body[data-role="B"] .ya-orb,
+body[data-role="D"] .ya-orb,
 body[data-role="C"] .ya-orb {
   right: calc(clamp(248px, 22vw, 310px) + 28px);
   bottom: 112px;
 }
 
 @media (max-width: 1400px) {
-  body[data-role="B"] .ya-orb,
+  body[data-role="D"] .ya-orb,
   body[data-role="C"] .ya-orb {
     right: calc(clamp(220px, 22vw, 276px) + 22px);
     bottom: 112px;

@@ -312,7 +312,7 @@
   }
 
   body[data-role="A"] .coord,
-  body[data-role="D"] .coord,
+  body[data-role="B"] .coord,
   body.focus .coord {
     opacity: 0 !important;
     pointer-events: none !important;

@@ -94,6 +94,20 @@ function shouldAutoReturnForBattery(d) {
  * - 电量低于阈值（且开启自动返航）、开启完单归巢或处于气象熔断时，自动返航回常驻母巢充电。
  */
 function transitionAfterDelivery(d, destPort) {
+  const stop = d.loadedStops?.shift();
+  if (stop) {
+    const next = state.orders.find(o=>o.id===stop.orderId);
+    const target = state.ports.get(next.to_port);
+    const previous = d.taskId;
+    Object.assign(d,{taskId:stop.taskId, persistedTaskId:stop.taskId, orderId:next.id, fromId:destPort.id,
+      toId:target.id, payloadLoaded:true, hatchLocked:true, stage:'to_dest', phase:'enroute'});
+    next.status='in_flight';
+    setupLeg(d, {lon:d.lon,lat:d.lat}, target, 20);
+    query("UPDATE task t JOIN drone d ON d.id=t.drone_id SET t.status='done',d.current_task_id=? WHERE t.id=? AND d.current_task_id=?", [stop.taskId,previous,previous]).catch(reportStateWriteFailure);
+    query("UPDATE delivery_order SET status='in_flight' WHERE id=? AND status='assigned'",[next.id]).catch(reportStateWriteFailure);
+    return;
+  }
+  d.mergeIds = [];
   d.payloadLoaded = false;
   d.hatchLocked = true;
   if (Array.isArray(d.chainedOrders) && d.chainedOrders.length > 0 && !state.weatherMeltdown.active) {
@@ -124,8 +138,8 @@ function transitionAfterDelivery(d, destPort) {
     pushAlert(
       'info',
       'AWAITING_RETURN_CMD',
-      `${d.id} 已送达卸货 · 待 B 岗下达返航指令`,
-      `已降落于「${destPort.name}」完成卸货，请 B 岗确认现场安全后下达返航或就地待命指令`,
+      `${d.id} 已送达卸货 · 待 D 岗下达返航指令`,
+      `已降落于「${destPort.name}」完成卸货，请 D 岗确认现场安全后下达返航或就地待命指令`,
       d.id,
       d.orderId || null,
       false
@@ -192,7 +206,7 @@ async function recordDelivery(d, order) {
       pushAlert(
         'info',
         'MANUAL_DELIVERY_DONE',
-        `B岗手动送达已回单：${d.id}`,
+        `D岗手动送达已回单：${d.id}`,
         `订单 ${order.id} 已送达「${destPort?.name || order.to_port}」并完成回单，已自动交还控制权${d.phase === 'returning' ? '并低电返航充电' : '，就地待命接单'}。`,
         d.id,
         order.id,
@@ -201,7 +215,7 @@ async function recordDelivery(d, order) {
     }
     logEvent('landing', 1, d.id, { phase: 'delivered', orderId: order.id, manual: wasManual }, taskId);
     if (updated.affectedRows) {
-      if (state.droneYearSorties instanceof Map) {
+      if (!d.loadedStops?.length && state.droneYearSorties instanceof Map) {
         state.droneYearSorties.set(d.id, Number(state.droneYearSorties.get(d.id) || 0) + 1);
       }
       void invalidateReports();
@@ -233,7 +247,35 @@ function beginTakeoff(d) {
   d.paused = false;
 }
 
+function markLoadedStopsInFlight(d) {
+  const stops = d.loadedStops || [];
+  if (!stops.length) return;
+  const ids = stops.map(stop => stop.orderId);
+  for (const member of state.orders) {
+    if (ids.includes(member.id) && member.status === 'assigned') member.status = 'in_flight';
+  }
+  query("UPDATE delivery_order SET status='in_flight' WHERE status='assigned' AND id IN (" +
+    ids.map(() => '?').join(',') + ")", ids).catch(reportStateWriteFailure);
+}
+
+// Interrupted multi-stop flights release the remaining orders for manual review.
+function releaseRemainingStops(d){
+  const stops=d.loadedStops||[];
+  d.mergeIds=[];
+  d.extraPickups=[];
+  d.loadedStops=[];
+  for(const stop of stops){
+    const member=state.orders.find(o=>o.id===stop.orderId);
+    if(member&&['assigned','in_flight'].includes(member.status)){
+      Object.assign(member,{status:'pending',hold:true,assignedDrone:null,reason:'拼载中断，待复核'});
+      query("UPDATE delivery_order SET status='pending',dispatch_hold=1 WHERE id=? AND status IN ('assigned','in_flight')",[member.id]).catch(reportStateWriteFailure);
+    }
+    query("UPDATE task SET status='aborted' WHERE id=? AND status='assigned'",[stop.taskId]).catch(reportStateWriteFailure);
+  }
+}
+
 function step(d, dt) {
+  if(d.mergeIds?.length&&(!d.orderId||['idle','landing','returning','fault','landed'].includes(d.phase)))releaseRemainingStops(d);
   const ts = state.timeScale || 1;
   const scaled = dt * ts;
 
@@ -301,7 +343,7 @@ function step(d, dt) {
         d.alt = 0;
       }
 
-      // B 岗手动操控订单履约闭环：飞抵取货点低空自动装货，飞抵送达点低空自动签收回单并交还控制权
+      // D 岗手动操控订单履约闭环：飞抵取货点低空自动装货，飞抵送达点低空自动签收回单并交还控制权
       if (d.orderId) {
         const activeOrder = state.orders.find((o) => o.id === d.orderId);
         if (activeOrder && (activeOrder.status === 'assigned' || activeOrder.status === 'in_flight')) {
@@ -323,7 +365,7 @@ function step(d, dt) {
               pushAlert(
                 'info',
                 'MANUAL_PICKUP_DONE',
-                `B岗手动取货完成：${d.id}`,
+                `D岗手动取货完成：${d.id}`,
                 `已抵达「${pickup.name}」并完成装货，请继续飞往「${dest.name}」送达。`,
                 d.id,
                 activeOrder.id,
@@ -392,8 +434,8 @@ function step(d, dt) {
           pushAlert(
             'info',
             'AWAITING_TAKEOFF_CMD',
-            `${d.id} ${toPickup ? '准备前往取货点' : '装货就绪'} · 待 B 岗起飞放行`,
-            `订单 ${d.orderId || '当前任务'} 已就位，请 B 岗${toPickup ? '确认起飞条件' : '核验装货'}后下达起飞指令`,
+            `${d.id} ${toPickup ? '准备前往取货点' : '装货就绪'} · 待 D 岗起飞放行`,
+            `订单 ${d.orderId || '当前任务'} 已就位，请 D 岗${toPickup ? '确认起飞条件' : '核验装货'}后下达起飞指令`,
             d.id,
             d.orderId || null,
             false
@@ -443,8 +485,13 @@ function step(d, dt) {
         d.fromId = plan.fromId;
         d.toId = plan.toId;
         d.payloadLoaded = plan.payloadLoaded;
-        setupLeg(d, plan.from, plan.to, plan.mode === 'to_pickup' ? 17 : 20);
+        if (plan.mode==='to_dest' && d.extraPickups?.length) {
+          d.toId=d.extraPickups.shift();
+          d.stage='merge_pickup';
+          setupLeg(d,plan.from,state.ports.get(d.toId),17);
+        } else setupLeg(d, plan.from, plan.to, plan.mode === 'to_pickup' ? 17 : 20);
         d.phase = 'enroute';
+        if (d.payloadLoaded && d.stage === 'to_dest') markLoadedStopsInFlight(d);
         if (plan.order && plan.order.status !== 'in_flight') {
           plan.order.status = 'in_flight';
           query("UPDATE delivery_order SET status='in_flight' WHERE id=? AND status='assigned'", [plan.order.id]).catch(reportStateWriteFailure);
@@ -534,7 +581,7 @@ function step(d, dt) {
       d.offRoute = !!autoHitZone;
       d.nfzZone = autoHitZone ? { id: autoHitZone.id, name: autoHitZone.name } : null;
 
-      // 低电量自动返航：开启时留不够回程电量自动返航并弃单；关闭时仅告警由 B 岗人工决策
+      // 低电量自动返航：开启时留不够回程电量自动返航并弃单；关闭时仅告警由 D 岗人工决策
       if (d.phase === 'enroute') {
         const home = d.home;
         const distHome = haversine(d.lat, d.lon, home.lat, home.lon);
@@ -583,7 +630,7 @@ function step(d, dt) {
               'warn',
               'LOW_BATTERY_MANUAL',
               `${d.id} 低电量预警（自动返航已关）`,
-              `当前电量 ${d.battery.toFixed(1)}% 低于回程安全需求 ${need.toFixed(1)}%，请 B 岗人工决定继续完单或下发返航`,
+              `当前电量 ${d.battery.toFixed(1)}% 低于回程安全需求 ${need.toFixed(1)}%，请 D 岗人工决定继续完单或下发返航`,
               d.id,
               d.orderId || null
             );
@@ -594,7 +641,13 @@ function step(d, dt) {
       }
 
       if (d.prog >= 1) {
-        if (d.phase === 'enroute' && d.stage === 'to_pickup') {
+        if (d.phase==='enroute' && d.stage==='merge_pickup') {
+          d.fromId=d.toId;
+          d.toId=state.orders.find(o=>o.id===d.orderId).to_port;
+          d.stage='to_dest';
+          markLoadedStopsInFlight(d);
+          setupLeg(d,{lon:d.lon,lat:d.lat},state.ports.get(d.toId),20);
+        } else if (d.phase === 'enroute' && d.stage === 'to_pickup') {
           // 抵达起运点柔和降高装货，准备飞往终点
           d.parkPort = state.ports.get(d.toId) || d.parkPort;
           d.phase = 'loading';
@@ -676,7 +729,7 @@ function step(d, dt) {
             pushAlert(
               'warn',
               'FAULT_RTB_LANDED',
-              `${d.id} 已就近迫降落地 · 请 B 岗断电冷却并导出日志`,
+              `${d.id} 已就近迫降落地 · 请 D 岗断电冷却并导出日志`,
               `已安全降落于「${inc.nearestPortName}」，请依次执行断电冷却、导出飞行日志并确认检修冻结`,
               d.id,
               inc.orderId || null,
@@ -775,7 +828,7 @@ function checkOperationalTimers(now) {
       const activeOrderIds = new Set(
         [...state.drones.values()]
           .filter((d) => d.orderId && busyPhases.has(d.phase))
-          .map((d) => d.orderId)
+          .flatMap(d=>[d.orderId,...(d.loadedStops||[]).map(stop=>stop.orderId)])
       );
       for (const o of state.orders) {
         if (activeOrderIds.has(o.id)) {
@@ -935,7 +988,7 @@ function detectConflicts() {
     if (Date.now() - last > 30000) {
       conflictSeen.set(key, Date.now());
       logEvent('conflict', 3, c.a, { other: c.b, dist: c.dist });
-      // 自动同步空域冲突提醒至 B 岗告警横幅（防重复刷屏）
+      // 自动同步空域冲突提醒至 D 岗告警横幅（防重复刷屏）
       if (!state.bConflictNotices.some((n) => n.key === key && Date.now() - n.ts < 30000)) {
         state.bConflictNotices.unshift({
           id: 'CNF-' + String(Date.now()).slice(-6),
@@ -979,7 +1032,7 @@ function pushConflictToB(aId, bId) {
     'critical',
     'CONFLICT_PUSH_B',
     `C 岗推送空域冲突告警：${aId} ↔ ${bId}`,
-    `水平间隔 ${dist}m · 高度差 ${dv}m，请 B 岗立即介入降高分离或接管避让`,
+    `水平间隔 ${dist}m · 高度差 ${dv}m，请 D 岗立即介入降高分离或接管避让`,
     aId,
     a?.orderId || b?.orderId || null
   );
@@ -1069,11 +1122,11 @@ async function droneCommand(droneId, cmd, opts = {}) {
   if (d._assigning && cmd !== 'estop') throw new AppError('机体正在接受调度', 409);
   if (d.phase === 'awaiting_b') {
     if (cmd === 'land') return { ok: true, note: '已在地面' };
-    if (cmd !== 'return' && cmd !== 'estop') throw dispatchConflict('请先完成 B 岗安检');
+    if (cmd !== 'return' && cmd !== 'estop') throw dispatchConflict('请先完成 D 岗安检');
   }
 
   if ((d.manual || d.phase === 'manual') && opts.source === 'C' && cmd !== 'estop') {
-    throw new AppError(`互斥锁保护：${d.id} 正由 B岗驾驶中·锁定，平台无权抢控`, 409);
+    throw new AppError(`互斥锁保护：${d.id} 正由 D岗驾驶中·锁定，平台无权抢控`, 409);
   }
 
   const clearManualState = () => {
@@ -1359,7 +1412,7 @@ async function droneCommand(droneId, cmd, opts = {}) {
   throw new AppError('未知指令: ' + cmd, 400);
 }
 
-// ---- 故障补派 6 步协同闭环：触发电池温压报警 -> C 岗异常冻结通知 B -> B 岗就近返航/断电冷却/导出日志/检修冻结退单 -> C 岗重新五约束补派 ----
+// ---- 故障补派 6 步协同闭环：触发电池温压报警 -> C 岗异常冻结通知 B -> D 岗就近返航/断电冷却/导出日志/检修冻结退单 -> C 岗重新五约束补派 ----
 function findNearestAnyPort(lat, lon) {
   let best = null;
   let bestDist = Infinity;
@@ -1434,7 +1487,7 @@ async function injectFault(droneId) {
   if (state.faultIncidents.length > 10) state.faultIncidents.pop();
 
   const title = `🔋 ${d.id} 离港电池温压异常报警`;
-  const detail = `电芯温度 ${batteryTempC}°C · 压差 ${cellDeltaV}V 超限！已悬停暂停航线，请 C 岗立即标记异常待处置并冻结该机、通知 B 岗就近返航`;
+  const detail = `电芯温度 ${batteryTempC}°C · 压差 ${cellDeltaV}V 超限！已悬停暂停航线，请 C 岗立即标记异常待处置并冻结该机、通知 D 岗就近返航`;
   logEvent('drone_fault', 3, d.id, { title, detail, orderId, batteryTempC, cellDeltaV, incidentId: incident.id });
   pushAlert('critical', 'BATTERY_TEMP_FAULT', title, detail, d.id, orderId, false);
   return { ok: true, faultDrone: d.id, orphanedOrder: orderId || null, incident };
@@ -1454,7 +1507,7 @@ async function handleFaultCAction(incidentId) {
     if (o) {
       o.status = 'fault_pending';
       o.hold = true;
-      o.reason = '电池温压异常 · 待 B 岗返航核查后补派';
+      o.reason = '电池温压异常 · 待 D 岗返航核查后补派';
       await query("UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('assigned','in_flight')", [o.id]).catch(reportStateWriteFailure);
     }
   }
@@ -1463,8 +1516,8 @@ async function handleFaultCAction(incidentId) {
   pushAlert(
     'critical',
     'FAULT_NOTIFY_B',
-    `C 岗已冻结 ${inc.droneId} · 通知 B 岗就近返航`,
-    `订单 ${inc.orderId || '无关联单'} 已置为「异常待处置」，请 B 岗核对电池(${inc.batteryTempC}°C / 压差 ${inc.cellDeltaV}V)并执行就近降点「${inc.nearestPortName}」返航`,
+    `C 岗已冻结 ${inc.droneId} · 通知 D 岗就近返航`,
+    `订单 ${inc.orderId || '无关联单'} 已置为「异常待处置」，请 D 岗核对电池(${inc.batteryTempC}°C / 压差 ${inc.cellDeltaV}V)并执行就近降点「${inc.nearestPortName}」返航`,
     inc.droneId,
     inc.orderId || null
   );
@@ -1493,7 +1546,7 @@ async function handleFaultBAction(incidentId, action) {
     pushAlert(
       'warn',
       'FAULT_B_RTB',
-      `B 岗已执行 ${inc.droneId} 就近返航`,
+      `D 岗已执行 ${inc.droneId} 就近返航`,
       `正缓速返回「${targetPort.name}」，落地后请执行断电冷却与日志导出`,
       inc.droneId,
       inc.orderId || null
@@ -1524,7 +1577,7 @@ async function handleFaultBAction(incidentId, action) {
       `剩余电量: ${inc.batteryPct}%`,
       `就近迫降点: ${inc.nearestPortId} ${inc.nearestPortName}`,
       `C 岗处置: 订单标记异常待处置 · 冻结新单派发`,
-      `B 岗处置: 核对动力链路 · 就近返航落地 · 断电冷却完成`,
+      `D 岗处置: 核对动力链路 · 就近返航落地 · 断电冷却完成`,
       `诊断建议: 确认电芯内阻与温控异常，建议置为「检修冻结」并更换电池包`,
     ];
     const logContent = lines.join('\r\n');
@@ -1621,7 +1674,8 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
   let recalled = 0;
   const writes = [];
   for (const d of state.drones.values()) {
-    if (!['enroute', 'takeoff', 'loading', 'awaiting_b', 'awaiting_takeoff', 'manual', 'hovering'].includes(d.phase)) continue;
+    if(d.loadedStops?.length)releaseRemainingStops(d);
+        if (!['enroute', 'takeoff', 'loading', 'awaiting_b', 'awaiting_takeoff', 'manual', 'hovering'].includes(d.phase)) continue;
     const { taskId } = d;
     d.orderId = null;
     d.taskId = null;

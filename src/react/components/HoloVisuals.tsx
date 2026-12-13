@@ -132,6 +132,7 @@ export function DigitalFlipCounter({
   prefix = '',
   unit = '',
   decimals = 0,
+  instant = false,
   minDigits = 4,
   tone = 'cyan',
   sub,
@@ -141,6 +142,7 @@ export function DigitalFlipCounter({
   prefix?: string;
   unit?: string;
   decimals?: number;
+  instant?: boolean;
   minDigits?: number;
   tone?: 'cyan' | 'green' | 'amber' | 'violet' | 'bad';
   sub?: string;
@@ -150,6 +152,7 @@ export function DigitalFlipCounter({
 
   useEffect(() => {
     const target = Number.isFinite(value) ? value : 0;
+    if (instant) return;
     const from = prevRef.current;
     const start = performance.now();
     const duration = 850;
@@ -168,10 +171,11 @@ export function DigitalFlipCounter({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [value]);
+  }, [value, instant]);
 
-  const isNeg = display < -0.0001;
-  const absVal = Math.abs(display);
+  const current = instant && Number.isFinite(value) ? value : display;
+  const isNeg = current < -0.0001;
+  const absVal = Math.abs(current);
   const fixedStr = decimals > 0 ? absVal.toFixed(decimals) : String(Math.round(absVal));
   const [intPart, decPart] = fixedStr.split('.');
   const paddedInt = intPart.padStart(minDigits, '0');
@@ -271,10 +275,11 @@ export function HoloWaveChart({
   const ch = Math.max(40, h - padT - padB);
 
   const allVals = series.flatMap((s) => s.values);
-  const maxVal = Math.max(10, ...allVals) * 1.14;
+  const percentage = unit === '%' && allVals.every(v => v >= 0 && v <= 100);
+  const maxVal = percentage ? 100 : Math.max(10, ...allVals) * 1.14;
   const sortedVals = [...allVals].filter((v) => v > 0).sort((a, b) => a - b);
   const medianVal = sortedVals.length ? sortedVals[Math.floor(sortedVals.length / 2)] : maxVal;
-  const usePower = medianVal > 0 && maxVal / medianVal > 4.5;
+  const usePower = !percentage && medianVal > 0 && maxVal / medianVal > 4.5;
 
   const xFor = (i: number) => padL + (i / Math.max(1, count - 1)) * cw;
   const norm = (v: number) => {
@@ -349,7 +354,7 @@ export function HoloWaveChart({
           </defs>
 
           {/* Horizontal dashed cyber grid */}
-          {[0, 0.33, 0.66, 1].map((t, idx) => {
+          {(percentage ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.33, 0.66, 1]).map((t, idx) => {
             const y = padT + t * ch;
             const rawRatio = 1 - t;
             const v = Math.round((usePower ? Math.pow(rawRatio, 1 / 0.58) : rawRatio) * maxVal);
@@ -1753,7 +1758,7 @@ export function HoloDroneCanvas({
 }
 
 /* ============================================================================
- * 10. PengchengbaHoloMapCanvas — D岗中央主视觉：彭城坝真实地理边界(3.655km²) + GPS精确站点 + 流光飞线
+ * 10. PengchengbaHoloMapCanvas — B岗中央主视觉：彭城坝真实地理边界(3.655km²) + GPS精确站点 + 流光飞线
  * ========================================================================== */
 export interface MapHubPoint {
   id: string;
@@ -2329,12 +2334,12 @@ export function PengchengbaHoloMapCanvas({
       );
       const activeHubIds = new Set<string>();
       const flightStatusText = (st?: string, stage?: string | null) => {
-        if (st === 'manual') return 'B岗手控';
+        if (st === 'manual') return 'D岗手控';
         if (st === 'returning') return '返航中';
         if (st === 'takeoff') return '起飞中';
         if (st === 'landing') return '降落中';
         if (st === 'hovering') return '悬停作业';
-        if (st === 'awaiting_b') return '待B确认';
+        if (st === 'awaiting_b') return '待D确认';
         if (st === 'awaiting_takeoff' || st === 'loading') return '装货待飞';
         return stage === 'to_pickup' ? '前往取货' : '在飞配送';
       };
@@ -2716,7 +2721,7 @@ export function SciFiViewportHud({
   alertCount = 0,
   statusText,
 }: {
-  role: 'B' | 'C';
+  role: 'D' | 'C';
   activeCount?: number;
   alertCount?: number;
   statusText?: string;
@@ -2805,8 +2810,8 @@ export function SciFiViewportHud({
   }, [role]);
 
   if (typeof document === 'undefined') return null;
-  const isB = role === 'B';
-  const modeLabel = isB ? 'B 岗 · 装备作业监控沙盘' : 'C 岗 · 智能调度撮合沙盘';
+  const isB = role === 'D';
+  const modeLabel = isB ? 'D 岗 · 装备作业监控沙盘' : 'C 岗 · 智能调度撮合沙盘';
 
   return (
     <div className={`bc-viewport-hud role-${role.toLowerCase()}`} aria-hidden="true">

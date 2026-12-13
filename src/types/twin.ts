@@ -125,6 +125,7 @@ export interface DroneSnapshot {
   legFrom: [number, number] | null;
   legTo: [number, number] | null;
   routeWaypoints: [number, number][] | null;
+  mergeIds?: string[];
   chainedOrderIds?: string[];
 }
 
@@ -253,6 +254,7 @@ export interface LedgerDevice {
 }
 
 export interface FarmerRecord {
+  canCredit?:boolean; creditLimit?:number; purposeBlock?:string;
   id: string;
   name: string;
   maskedPhone: string;
@@ -851,6 +853,7 @@ export interface MergeSuggestionOrderBrief {
 }
 
 export interface MergeSuggestionItem {
+  additionalOrders?: MergeSuggestionOrderBrief[];
   pairKey: string;
   mergeType: 'pre_work_piggyback' | 'return_backhaul' | 'scatter_consolidation';
   sceneTitle: string;

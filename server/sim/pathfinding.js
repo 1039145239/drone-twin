@@ -242,7 +242,7 @@ async function manageZone(action, payload = {}, opts = {}) {
         custom: true,
       };
       if (persist) await upsertZoneRow(z);
-      pushAlert('warn', 'GEOFENCE_ADD', `D岗新增自定义禁飞区 ${z.name}`, `任意多边形 · ${polygon.length} 个顶点 · 约 ${(m.areaSqM / 10000).toFixed(2)} 万㎡`);
+      pushAlert('warn', 'GEOFENCE_ADD', `B岗新增自定义禁飞区 ${z.name}`, `任意多边形 · ${polygon.length} 个顶点 · 约 ${(m.areaSqM / 10000).toFixed(2)} 万㎡`);
     } else {
       const lon = Number(payload.lon);
       const lat = Number(payload.lat);
@@ -260,7 +260,7 @@ async function manageZone(action, payload = {}, opts = {}) {
         custom: true,
       };
       if (persist) await upsertZoneRow(z);
-      pushAlert('warn', 'GEOFENCE_ADD', `D岗新增临时禁飞区 ${z.name}`, `经纬 ${z.lon.toFixed(4)}, ${z.lat.toFixed(4)} · 半径 ${z.radiusM}m`);
+      pushAlert('warn', 'GEOFENCE_ADD', `B岗新增临时禁飞区 ${z.name}`, `经纬 ${z.lon.toFixed(4)}, ${z.lat.toFixed(4)} · 半径 ${z.radiusM}m`);
     }
     state.noflyZones.push(z);
     state.nfzVersion = (state.nfzVersion || 0) + 1;
@@ -284,7 +284,7 @@ async function manageZone(action, payload = {}, opts = {}) {
     z.name = name;
     z.radiusM = nextRadiusM;
     state.nfzVersion = (state.nfzVersion || 0) + 1;
-    pushAlert('info', 'GEOFENCE_UPDATE', `D岗更新管控空域 ${z.id}`, `${oldName} → ${z.name}${z.shape === 'polygon' ? '' : `（半径 ${z.radiusM}m）`}`);
+    pushAlert('info', 'GEOFENCE_UPDATE', `B岗更新管控空域 ${z.id}`, `${oldName} → ${z.name}${z.shape === 'polygon' ? '' : `（半径 ${z.radiusM}m）`}`);
     return { ok: true, zone: z, zones: state.noflyZones };
   }
   if (action === 'remove') {
@@ -293,7 +293,7 @@ async function manageZone(action, payload = {}, opts = {}) {
     if (persist) await query("DELETE FROM zone WHERE id=? AND kind='no_fly'", [payload.id]);
     state.noflyZones = state.noflyZones.filter((x) => x.id !== payload.id);
     state.nfzVersion = (state.nfzVersion || 0) + 1;
-    pushAlert('info', 'GEOFENCE_REMOVE', `D岗移除管控空域 ${target.name}`, `${target.id} 已从空域管控清单删除`);
+    pushAlert('info', 'GEOFENCE_REMOVE', `B岗移除管控空域 ${target.name}`, `${target.id} 已从空域管控清单删除`);
     return { ok: true, removed: target, zones: state.noflyZones };
   }
   throw Object.assign(new Error('未知空域操作'), { statusCode: 400 });

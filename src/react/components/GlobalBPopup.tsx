@@ -119,7 +119,7 @@ export function GlobalBPopup() {
     return <div className="b-global-popup" id="b-global-popup" />;
   }
 
-  const inB = role === 'B';
+  const inB = role === 'D';
 
   function getBoard(key: string): BoardState {
     return boards[key] ?? createInitialBoard();
@@ -230,9 +230,9 @@ export function GlobalBPopup() {
     <div className="b-global-popup open" id="b-global-popup">
       {!inB ? (
         <div className="b-global-card b-global-notice">
-          <b>{list.length} 个架次待 B 岗出库七项核验</b>
+          <b>{list.length} 个架次待 D 岗出库七项核验</b>
           <button type="button" className="cmd tiny" onClick={() => openBReceipt(list[0].droneId)}>
-            前往 B 岗
+            前往 D 岗
           </button>
         </div>
       ) : (
@@ -242,7 +242,7 @@ export function GlobalBPopup() {
           const board = getBoard(key);
           const checkedCount = board.checked.filter(Boolean).length;
           const allChecked = checkedCount === OUTBOUND_CHECKS.length;
-          const srcLabel = bo.source === 'miniapp' ? '小程序' : bo.source === 'd_live' ? 'D岗直播' : '调度指派';
+          const srcLabel = bo.source === 'miniapp' ? '小程序' : bo.source === 'd_live' ? 'B岗直播' : '调度指派';
           const routeKmTxt = bo.routeDistM
             ? (bo.routeDistM >= 1000 ? `${(bo.routeDistM / 1000).toFixed(2)} km` : `${bo.routeDistM} m`)
             : '0 m';

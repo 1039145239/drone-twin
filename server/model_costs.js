@@ -146,7 +146,7 @@ async function loadYearSortiesByDrone(read, today = dayKey(new Date())) {
   const yearStart = new Date(`${year}-01-01T00:00:00+08:00`);
   const nextYearStart = new Date(`${Number(year) + 1}-01-01T00:00:00+08:00`);
   const rows = await read(
-    `SELECT t.drone_id, COUNT(*) AS sorties
+    `SELECT t.drone_id, COUNT(DISTINCT COALESCE(o.extra->>'$.mergedFlightId',t.id)) AS sorties
      FROM delivery_order o
      JOIN task t ON t.id = (
        SELECT completed.id FROM task completed

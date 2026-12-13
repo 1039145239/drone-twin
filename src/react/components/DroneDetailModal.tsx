@@ -3,7 +3,7 @@ import { twinStore, useTwinSelector } from '../store/twinStore';
 
 const KIND_STATUS: Record<string, string> = {
   idle: '待机可接单',
-  awaiting_b: '待B确认',
+  awaiting_b: '待D确认',
   loading: '装货备飞',
   takeoff: '起飞爬升',
   enroute: '航线巡航',
@@ -11,7 +11,7 @@ const KIND_STATUS: Record<string, string> = {
   returning: '自动返航',
   landing: '进场降落',
   charging: '充电中',
-  manual: 'B岗驾驶中',
+  manual: 'D岗驾驶中',
   standby: '备降离线',
   fault: '维修/故障',
 };
@@ -49,7 +49,7 @@ export function DroneDetailModal() {
 
   const statusBadgeClass = d.manual || d.isAged ? 'warn' : d.status === 'fault' ? 'bad' : 'ok';
   const statusBadgeText = d.manual
-    ? '🔒 B岗驾驶中·锁定'
+    ? '🔒 D岗驾驶中·锁定'
     : d.isAged
       ? '⚠ 老年机 · 远距离降权'
       : KIND_STATUS[d.status] || d.status;
@@ -69,7 +69,7 @@ export function DroneDetailModal() {
               {d.id} · {d.model} · 融合档案与任务规划
             </h3>
             <div className="muted small" style={{ marginTop: 3 }}>
-              数据同源 A 岗台账 + C 岗实时规划 + B 岗飞控状态
+              数据同源 A 岗台账 + C 岗实时规划 + D 岗飞控状态
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -149,7 +149,7 @@ export function DroneDetailModal() {
                 <div className="kv">
                   <span className="k">关联订单 / 模式</span>
                   <b className="v">
-                    {pm.orderId} · {pm.dispatchMode === 'confirm_b' ? 'B岗确认飞行' : '指令自动飞行'}
+                    {pm.orderId} · {pm.dispatchMode === 'confirm_b' ? 'D岗确认飞行' : '指令自动飞行'}
                   </b>
                 </div>
                 <div className="kv">

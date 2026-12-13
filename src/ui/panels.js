@@ -18,9 +18,9 @@ export function mountPanels(root, authUser = null) {
 
   const ROLE_TITLES = {
     A: 'A 岗 · 物流与经营数据分析台',
-    B: 'B 岗 · 飞手作业与地面指挥操控台',
+    D: 'D 岗 · 飞手作业与地面指挥操控台',
     C: 'C 岗 · 智能调度撮合中心',
-    D: 'D 岗 · 平台运营总控台',
+    B: 'B 岗 · 平台运营总控台',
   };
 
   function syncRoleGlider(role) {
@@ -51,7 +51,7 @@ export function mountPanels(root, authUser = null) {
     document.title = ROLE_TITLES[role] || '低空物流调度孪生';
 
     if (bottom) {
-      bottom.style.display = role === 'A' || role === 'D' ? 'none' : 'flex';
+      bottom.style.display = role === 'A' || role === 'B' ? 'none' : 'flex';
     }
 
     if (location.pathname === '/' || location.pathname === '/index.html') {
@@ -106,7 +106,7 @@ export function mountPanels(root, authUser = null) {
 
   window.addEventListener('twin:open-b-receipt', (e) => {
     const droneId = e?.detail?.droneId;
-    if (curRole !== 'B') setRole('B');
+    if (curRole !== 'D') setRole('D');
     if (droneId && twinStore.getState().selectedDroneId !== droneId) {
       twinStore.pickDrone(droneId);
     }

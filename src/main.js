@@ -754,7 +754,7 @@ function renderFrame() {
     const renderTs = Date.now() + clockOffset - 150;
     const placed = fleet.update(renderTs, terrain.project, terrain.sampleHeight, camera.position);
     const { role, bManualDroneId, selectedDroneId } = twinStore.getState();
-    const manualDrone = role === 'B' ? selectManualFlightDrone(placed, bManualDroneId, selectedDroneId) : null;
+    const manualDrone = role === 'D' ? selectManualFlightDrone(placed, bManualDroneId, selectedDroneId) : null;
     twinStore.setBManualRouteBlocked(manualFlightRoutes.update(manualDrone, clock.elapsedTime));
     network.routeGroup.visible = !manualDrone;
     fleet.routeGroup.visible = false;

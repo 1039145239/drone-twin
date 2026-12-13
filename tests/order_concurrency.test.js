@@ -690,3 +690,53 @@ test('compliance gate blocks non-agri cargo and uncertified/unregistered drones 
   sim.state.orders.push(illegalOrder);
   await assert.rejects(sim.previewSplitOrder(illegalOrder.id, 2), { statusCode: 409, message: /用途不合规/ });
 });
+
+test('拼载先复核档期，三单只装载一次并逐站签收，不被脱管恢复重派',async t=>{
+  const {computeMergeSuggestions,executeMergedDispatch}=require('../server/sim/merge_engine')
+  const {drainDatabase}=require('../server/db')
+  const {order,droneId}=await dispatchFixture(t)
+  const d=sim.state.drones.get(droneId)
+  const profile=sim.state.profiles.get(droneId)
+  const policy=sim.state.fleetPolicy.manualTakeoffGate
+  sim.state.fleetPolicy.manualTakeoffGate=false
+  t.after(()=>{sim.state.fleetPolicy.manualTakeoffGate=policy})
+  for(let i=0;i<3;i++){
+    const o=i?await insertOrder(t,{extra:{serviceType:'lift',cargoName:'农产品'}}):order
+    if(i)sim.state.orders.push(o)
+    o.to_port='P0'+(5+i)
+    sim.state.ports.set(o.to_port,{id:o.to_port,name:o.to_port,lat:31.466+i*0.001,lon:106.012})
+    o.weight_kg=10
+    await query('UPDATE delivery_order SET to_port=?,weight_kg=10 WHERE id=?',[o.to_port,o.id])
+  }
+  const pick=()=>computeMergeSuggestions().suggestions.find(s=>s.additionalOrders.length)
+  const s=pick()
+  assert(s?.canMerge)
+  const args={pairKey:s.pairKey,primaryOrderId:s.primaryOrder.id,secondaryOrderId:s.secondaryOrder.id,droneId,mergeType:s.mergeType,mode:'auto'}
+  const slot=profile.weeklySlots
+  profile.weeklySlots='停用'
+  assert.equal(computeMergeSuggestions().suggestions[0].checks.schedule.ok,false)
+  await assert.rejects(executeMergedDispatch(args))
+  assert(sim.state.orders.every(o=>o.status==='pending'))
+  profile.weeklySlots=slot
+  await executeMergedDispatch(args)
+  assert.equal(d.loadedStops.length,2)
+  const seen=new Set()
+  const start=Date.now()
+  for(let i=0;i<4000;i++){
+    step(d,.25)
+    if(d._recordingArrival) await drainDatabase()
+    if(i%24===0)checkOperationalTimers(start+i*250)
+    if(d.phase==='enroute'){
+      assert.equal(d.stage,'to_dest')
+      assert(d.payloadLoaded)
+      seen.add(d.toId)
+    }
+    if(d.phase==='idle')break
+  }
+  await drainDatabase()
+  assert.equal(seen.size,3)
+  assert(sim.state.orders.every(o=>o.status==='delivered'))
+  const counts=await require('../server/model_costs').loadYearSortiesByDrone(query)
+  assert.equal(counts.get(droneId),1)
+  assert.equal((await query("SELECT id FROM task WHERE drone_id=? AND status='done'",[droneId])).length,3)
+})

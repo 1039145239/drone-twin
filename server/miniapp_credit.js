@@ -233,7 +233,7 @@ async function syncFarmerCreditState(query, user) {
       level: 'bad',
       code: 'CREDIT_REVOKED',
       title: '先用后付授信资格已取消',
-      detail: revokedReason || '因长期拖欠账款，平台已取消先用后付授信，请联系 D 岗处理',
+      detail: revokedReason || '因长期拖欠账款，平台已取消先用后付授信，请联系 B 岗处理',
     });
   }
 

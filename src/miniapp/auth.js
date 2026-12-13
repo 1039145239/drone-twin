@@ -38,7 +38,7 @@ export function renderMineProfile() {
   metaEl.textContent = `${u.maskedPhone} · ${u.villageName}`;
   const certMap = {
     approved: ['✓ 已实名认证', 'ok', '已认证（可挂账） ›'],
-    pending: ['⏳ 实名审核中', 'pending', 'A/D 岗审核中 ›'],
+    pending: ['⏳ 实名审核中', 'pending', 'A/B 岗审核中 ›'],
     rejected: ['✗ 认证被驳回', 'rejected', '被驳回 · 重新申报 ›'],
     unverified: ['去实名认证', '', '未认证 · 去申报 ›'],
   };
@@ -477,8 +477,8 @@ export function openCertModal() {
   requireLogin(() => {
     const u = state.user;
     const stText = {
-      approved: '✓ 已通过 A/D 岗实名审核（支持先干活后挂账）',
-      pending: '⏳ 已提交，等待后台大屏 A/D 岗人工审核中',
+      approved: '✓ 已通过 A/B 岗实名审核（支持先干活后挂账）',
+      pending: '⏳ 已提交，等待后台大屏 A/B 岗人工审核中',
       rejected: '✗ 审核被驳回：' + (u.certRejectReason || '信息核验未通过'),
       unverified: '未实名认证 · 认证通过后可开启挂账下单',
     }[u.certStatus] || '未认证';
@@ -502,7 +502,7 @@ export function openCertModal() {
             <div class="form-row"><label>18 位身份证号 *</label><input class="form-input" id="certIdCard" maxlength="18" placeholder="请输入 18 位身份证号（脱敏保存）" /></div>
             <div class="form-row"><label>所属村社 *</label><input class="form-input" id="certVillage" value="${escHtml(u.villageName)}" placeholder="请输入所属村社/合作社" /></div>
             <div id="certErr" style="font-size:12px;color:#b91c1c;margin-top:6px;display:none"></div>
-            <button type="button" class="submit-btn" style="width:100%;margin-top:10px" id="certSubmitBtn">提交给后台 A/D 岗审核</button>
+            <button type="button" class="submit-btn" style="width:100%;margin-top:10px" id="certSubmitBtn">提交给后台 A/B 岗审核</button>
           </div>
         `}
       `
@@ -540,7 +540,7 @@ export function openCertModal() {
           body: JSON.stringify({ realName, idCard, villageName }),
         });
         setSession(state.token, r.user);
-        toast('已提交实名认证，等待后台 A/D 岗审核');
+        toast('已提交实名认证，等待后台 A/B 岗审核');
         $('#modalSheet').classList.remove('open');
       } catch (e) {
         showErr(e.message || '提交失败');

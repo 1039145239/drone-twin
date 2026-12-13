@@ -54,6 +54,19 @@ export function CImportLedgerModal({
     return () => window.clearInterval(timer);
   }, [open, devices]);
 
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('keydown', escape);
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll:true});
+    };
+  }, [open]);
+
   if (!open || typeof document === 'undefined') return null;
 
   const approvedIds = devices
@@ -77,7 +90,7 @@ export function CImportLedgerModal({
 
   return createPortal(
     <div
-      className="c-match-modal-backdrop open"
+      className="wb-modal c-match-modal-backdrop open"
       id="c-import-ledger-modal"
       role="dialog"
       aria-modal="true"
@@ -86,7 +99,7 @@ export function CImportLedgerModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="c-match-modal-box c-import-modal-box">
+      <div className="wb-box c-match-modal-box c-import-modal-box">
         <div className="c-match-modal-head">
           <div style={{ minWidth: 0 }}>
             <div className="c-import-eyebrow">

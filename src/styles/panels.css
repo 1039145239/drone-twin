@@ -539,8 +539,8 @@
     white-space: nowrap;
   }
 
-  /* B 岗悬浮飞行控制坞（未选中无人机时自动隐藏）与 C 岗悬浮指标坞 */
-  body[data-role="B"] #panel-bottom,
+  /* D 岗悬浮飞行控制坞（未选中无人机时自动隐藏）与 C 岗悬浮指标坞 */
+  body[data-role="D"] #panel-bottom,
   body[data-role="C"] #panel-bottom {
     height: auto;
     bottom: 18px;
@@ -688,7 +688,7 @@
     .c-kpi-sep { display: none; }
   }
 
-  body[data-role="B"] #panel-bottom.b-dock-hidden {
+  body[data-role="D"] #panel-bottom.b-dock-hidden {
     opacity: 0 !important;
     visibility: hidden !important;
     pointer-events: none !important;
@@ -2008,7 +2008,7 @@
     font-weight: 700;
   }
 
-  /* B 岗虚拟双摇杆 */
+  /* D 岗虚拟双摇杆 */
   .joy-wrap {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -2664,7 +2664,7 @@
     line-height: 1.4;
   }
 
-  /* A 岗 / D 岗宽屏 2D 工作台 */
+  /* A 岗 / B 岗宽屏 2D 工作台 */
   .board-a,
   .board-d {
     position: absolute;
@@ -2685,26 +2685,26 @@
     overflow-y: auto;
   }
   body[data-role="A"] .board-a { display: flex; }
-  body[data-role="D"] .board-d { display: flex; }
+  body[data-role="B"] .board-d { display: flex; }
   body[data-role="A"] #panel-left,
   body[data-role="A"] #panel-right,
   body[data-role="A"] #panel-bottom,
-  body[data-role="D"] #panel-left,
-  body[data-role="D"] #panel-right,
-  body[data-role="D"] #panel-bottom { display: none !important; }
+  body[data-role="B"] #panel-left,
+  body[data-role="B"] #panel-right,
+  body[data-role="B"] #panel-bottom { display: none !important; }
   body[data-role="A"] #panorama-btn,
   body[data-role="A"] #focus-btn,
-  body[data-role="D"] #panorama-btn,
-  body[data-role="D"] #focus-btn { display: none !important; }
+  body[data-role="B"] #panorama-btn,
+  body[data-role="B"] #focus-btn { display: none !important; }
   body[data-role="A"] .quick-dock,
   body[data-role="A"] .quick-dock .drawer-btn,
-  body[data-role="D"] .quick-dock,
-  body[data-role="D"] .quick-dock .drawer-btn {
+  body[data-role="B"] .quick-dock,
+  body[data-role="B"] .quick-dock .drawer-btn {
     z-index: 8;
     pointer-events: none;
   }
 
-  /* D 岗三屏专有样式（D1 1/6 小窗 / D2 费用条 / D3 漏斗与底栏） */
+  /* B 岗三屏专有样式（D1 1/6 小窗 / D2 费用条 / D3 漏斗与底栏） */
   .d-kpis4 { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 10px; }
   .d-kpis3 { display: grid; grid-template-columns: repeat(3, minmax(140px, 1fr)); gap: 10px; }
   @media (max-width: 1120px) { .d-kpis4 { grid-template-columns: repeat(2, 1fr); } }
@@ -3393,7 +3393,7 @@
     cursor: pointer;
   }
 
-  /* ---------- B 岗全局机队控制面板（未选单机态 · 科技感紧凑布局） ---------- */
+  /* ---------- D 岗全局机队控制面板（未选单机态 · 科技感紧凑布局） ---------- */
   .b-global-pane {
     display: flex;
     flex-direction: column;

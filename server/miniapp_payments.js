@@ -14,7 +14,7 @@ async function lockMiniappOrder(tx, orderId) {
   const members = await getOrderGroup(tx, orderId, { lock: true });
   const main = members.find((member) => Number(member.extra.splitIdx) === 1) ?? members[0];
   if (!main) throw paymentError('订单不存在', 404);
-  if (main.extra.source !== 'miniapp') throw paymentError('该订单请由 D 岗回单结算');
+  if (main.extra.source !== 'miniapp') throw paymentError('该订单请由 B 岗回单结算');
   return { main, members, progress: summarizeFulfillment(members) };
 }
 

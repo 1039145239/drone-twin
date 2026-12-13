@@ -589,7 +589,7 @@ const postRoutes = {
   '/api/miniapp/order': async (body, req, res, user) => {
     if (user.cert_status !== 'approved') {
       const reason = user.cert_status === 'pending'
-        ? '您的实名认证正在 A/D 岗审核中，审核通过后方可下单'
+        ? '您的实名认证正在 A/B 岗审核中，审核通过后方可下单'
         : user.cert_status === 'rejected'
         ? '您的实名认证未通过，请重新提交审核后再下单'
         : '请先在「我的 → 实名与挂账认证」完成实名认证并通过审核后再下单';

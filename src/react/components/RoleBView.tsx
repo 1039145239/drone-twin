@@ -13,7 +13,7 @@ type ExtendedZone = NoFlyZone & { areaSqM?: number };
 
 const KIND_STATUS: Record<string, string> = {
   idle: '待机可接单',
-  awaiting_b: '待B确认',
+  awaiting_b: '待D确认',
   awaiting_takeoff: '装货待起飞',
   awaiting_return: '卸货待返航',
   loading: '装货备飞',
@@ -23,7 +23,7 @@ const KIND_STATUS: Record<string, string> = {
   returning: '自动返航',
   landing: '缓降接地',
   charging: '充电中',
-  manual: 'B岗驾驶中',
+  manual: 'D岗驾驶中',
   standby: '备降离线',
   fault: '检修冻结/故障',
 };
@@ -86,7 +86,7 @@ export function RoleBView() {
   const bottomEl = typeof document !== 'undefined' ? document.getElementById('react-panel-bottom') : null;
 
   useEffect(() => {
-    if (role !== 'B') return;
+    if (role !== 'D') return;
     let cancelled = false;
     fetch('/api/b/maint-advice', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { advice: [] }))
@@ -307,7 +307,7 @@ export function RoleBView() {
         flashGlobalNotice(
           true,
           patch.manualTakeoffGate
-            ? '已开启人工装卸放行：起飞与返航均需 B 岗下达指令'
+            ? '已开启人工装卸放行：起飞与返航均需 D 岗下达指令'
             : '已切换自动放行：装卸完毕自动起飞与返航'
         );
       }
@@ -441,9 +441,9 @@ export function RoleBView() {
     }
   }
 
-  const active = role === 'B' ? getActiveBDrone(snap, selectedDroneId, manualId) : null;
+  const active = role === 'D' ? getActiveBDrone(snap, selectedDroneId, manualId) : null;
 
-  if (role !== 'B' || !leftEl || !rightEl) return null;
+  if (role !== 'D' || !leftEl || !rightEl) return null;
 
   const isFault = Boolean(active?.status === 'fault' || active?.offRoute);
   const allDrones = (snap?.drones || []).filter((d) => !d.reviewStatus || d.reviewStatus === 'approved');
@@ -489,7 +489,7 @@ export function RoleBView() {
       {typeof document !== 'undefined' &&
         createPortal(
           <SciFiViewportHud
-            role="B"
+            role="D"
             activeCount={flyingCount}
             alertCount={alertDroneCount + activeFaultsForB.length}
             statusText={
@@ -711,13 +711,13 @@ export function RoleBView() {
                   type="button"
                   className="cmd tiny warn"
                   id="d-zone-add"
-                  onClick={() => window.dispatchEvent(new CustomEvent('twin:nfz-place', { detail: { on: true, returnRole: 'B' } }))}
+                  onClick={() => window.dispatchEvent(new CustomEvent('twin:nfz-place', { detail: { on: true, returnRole: 'D' } }))}
                 >
                   + 手绘禁飞区
                 </button>
               </div>
               <div className="muted small" style={{ marginBottom: 6, lineHeight: 1.45 }}>
-                点击「+ 手绘禁飞区」可在左侧三维地图框选任意多边形；启停、改名或删除均实时写入 MySQL 并同步 C 岗五道闸与 B 岗自动绕飞。
+                点击「+ 手绘禁飞区」可在左侧三维地图框选任意多边形；启停、改名或删除均实时写入 MySQL 并同步 C 岗五道闸与 D 岗自动绕飞。
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 7, overflowY: 'auto', flex: 1 }}>
                 {zones.length ? (
@@ -933,7 +933,7 @@ export function RoleBView() {
                   <b>装卸人工放行（起飞 / 返航）</b>
                   <span>
                     {fleetPolicy.manualTakeoffGate !== false
-                      ? '接单装货与送达卸货后均需 B 岗下达指令'
+                      ? '接单装货与送达卸货后均需 D 岗下达指令'
                       : '已关闭：装卸完成后自动起飞与返航'}
                   </span>
                 </div>

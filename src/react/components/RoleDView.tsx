@@ -1,3 +1,4 @@
+import { Operations, OpsQueue } from './Operations';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
@@ -21,7 +22,7 @@ import type {
   NoFlyZone,
 } from '../../types/twin';
 
-type RoleDTab = 'd1' | 'd2' | 'd3' | 'farmers';
+type RoleDTab = 'd1' | 'd2' | 'd3' | 'farmers' | 'intake' | 'waves';
 type ExtendedZone = NoFlyZone & { areaSqM?: number };
 
 interface ExportPreview {
@@ -68,7 +69,9 @@ export function RoleDView() {
   const noticeTimerRef = useRef<number | null>(null);
   const boardEl = typeof document !== 'undefined' ? document.getElementById('react-board-d') : null;
 
-  function showNotice(msg: string) {
+  const [noticeFailed, setNoticeFailed] = useState(false);
+  function showNotice(msg: string, failed = false) {
+    setNoticeFailed(failed);
     setNoticeMsg(msg);
     if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = window.setTimeout(() => setNoticeMsg(''), 2800);
@@ -84,7 +87,7 @@ export function RoleDView() {
   }
 
   async function loadTabData(targetTab: RoleDTab, overrideD2Filter = d2Filter): Promise<boolean> {
-    const url = {
+    const url = {intake:'',waves:'',
       d1: '/api/d/d1-overview',
       d2: `/api/d/d2-workbench?filter=${encodeURIComponent(overrideD2Filter)}`,
       d3: '/api/d/d3-reconcile',
@@ -120,7 +123,7 @@ export function RoleDView() {
   }
 
   useEffect(() => {
-    if (role !== 'D' || tab !== 'd1' || centerStageMode !== 'scene3d') return;
+    if (role !== 'B' || tab !== 'd1' || centerStageMode !== 'scene3d') return;
     let lastMirrorAt = -Infinity;
     window.__d3dMirrorCb = (webglCanvas) => {
       const mini = miniCanvasRef.current;
@@ -148,7 +151,7 @@ export function RoleDView() {
   }, [role, tab, centerStageMode]);
 
   useEffect(() => {
-    if (role !== 'D') return;
+    if (role !== 'B') return;
     void loadDashboardData(tab);
     const id = window.setInterval(() => {
       if (document.visibilityState === 'visible' && !settling) void loadDashboardData(tab);
@@ -172,7 +175,7 @@ export function RoleDView() {
       const r = (await fetch('/api/d/settle-batch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderIds: selectedOrderIds, actor: 'D岗财务' }),
+        body: JSON.stringify({ orderIds: selectedOrderIds, actor: 'B岗财务' }),
       }).then((x) => x.json())) as { error?: string; batchId?: string; count?: number; totalAmount?: number };
       if (r.error) throw new Error(r.error);
       setSelectedOrderIds([]);
@@ -186,7 +189,7 @@ export function RoleDView() {
     }
   }
 
-  if (role !== 'D' || !boardEl) return null;
+  if (role !== 'B' || !boardEl) return null;
 
   const zones = (snap?.noflyZones || []) as ExtendedZone[];
   const pendingCount = d1?.level1?.pendingSettleCount;
@@ -272,7 +275,7 @@ export function RoleDView() {
         <div className="dv-subbar-left">
           <div className="dv-subbar-title">
             <span className="dv-pulse-orb green" />
-            <span>D 岗 · 彭城坝平台全域系统数据总控后台</span>
+            <span>B 岗 · 平台运营</span>
           </div>
           <div className="dv-subtabs" id="d-nav">
             <button
@@ -323,11 +326,23 @@ export function RoleDView() {
               <span className="dv-subtab-num">04</span>
               <span>实名与授信审核{pendingFarmers ? ` (${pendingFarmers})` : ''}</span>
             </button>
+            {(['intake', 'waves'] as const).map((id, i) => (
+              <button
+                key={id}
+                type="button"
+                className={`dv-subtab ${tab === id ? 'on' : ''}`}
+                data-dtab={id}
+                onClick={() => setTab(id)}
+              >
+                <span className="dv-subtab-num">{i === 0 ? '05' : '06'}</span>
+                <span>{i === 0 ? '接入与清洗' : '波次与时效'}</span>
+              </button>
+            ))}
           </div>
         </div>
         <div className="dv-subbar-actions">
           <span id="d-sync-state" className="dv-box-meta">
-            {syncLabel}
+            {tab === 'd1' ? <OpsQueue /> : syncLabel}
           </span>
           {tab === 'd1' && (
             <button
@@ -341,11 +356,12 @@ export function RoleDView() {
         </div>
       </div>
 
-      <div className={`d-notice${noticeMsg ? ' on' : ''}`} id="d-notice">
+      <div className={`d-notice${noticeMsg ? ' on' : ''}`} id="d-notice" role={noticeFailed ? 'alert' : 'status'}>
         {noticeMsg}
       </div>
 
-      <div id="d-tab-content" key={tab} className="tab-entering dv-d-stage dv-d-judge">
+      <div id="d-tab-content" key={tab === 'waves' ? 'intake' : tab} className="tab-entering dv-d-stage dv-d-judge">
+        {(tab === 'intake' || tab === 'waves') && <Operations stage={tab} notify={showNotice} />}
         {/* ==================== TAB 01: 方案A 评委级大字疏朗全域系统数据总控 ==================== */}
         {tab === 'd1' && (
           <>
@@ -797,7 +813,7 @@ export function RoleDView() {
                                     </span>
                                   </div>
                                   <div className="muted" style={{ fontSize: 11.5 }}>
-                                    {s.flowLabel} · {s.statusLabel} · {s.actor || 'D岗财务'} · 批次 {s.batchId || '实时'}
+                                    {s.flowLabel} · {s.statusLabel} · {s.actor || 'B岗财务'} · 批次 {s.batchId || '实时'}
                                   </div>
                                 </div>
                                 <b
@@ -1115,18 +1131,7 @@ export function RoleDView() {
             const farmerList = farmers?.farmers || [];
             const approvedFarmers = farmerList.filter((f) => f.certStatus === 'approved').length;
             const pendingFarmerCnt = farmerList.filter((f) => f.certStatus === 'pending').length;
-            const rejectedFarmers = farmerList.filter((f) => f.certStatus === 'rejected').length;
-            const unverifiedFarmers = farmerList.filter((f) => f.certStatus === 'unverified').length;
             const approvedRatePct = farmerList.length ? Math.round((approvedFarmers / farmerList.length) * 100) : 100;
-            const clearedRatePct = farmerList.length
-              ? Math.round(((farmerList.length - pendingFarmerCnt) / farmerList.length) * 100)
-              : 100;
-            const idCompletePct = farmerList.length
-              ? Math.round(
-                  (farmerList.filter((f) => Boolean(f.certIdMasked) || f.certStatus === 'approved').length / farmerList.length) * 100
-                )
-              : 100;
-
             const villageCounts = new Map<string, number>();
             farmerList.forEach((f) => {
               const vName = (f.villageName || '彭城坝')
@@ -1147,49 +1152,27 @@ export function RoleDView() {
                   { label: '界牌村', value: 1 },
                 ];
 
+            const blocked=farmerList.filter(f=>f.purposeBlock).length;
+            const compliant=farmerList.filter(f=>!f.purposeBlock&&f.certStatus==='approved').length;
+            const credited=farmerList.filter(f=>f.canCredit).length;
+            const fleet=snap?.drones||[];
+            const ratio=(n:number,d:number)=>Math.round(n*100/Math.max(1,d));
             const farmerRadarItems = [
-              { label: '实名通过', score: approvedRatePct },
-              { label: '待审清零', score: clearedRatePct },
-              { label: '证件完整', score: idCompletePct },
-              { label: '村社覆盖', score: Math.max(25, villageCoverPct) },
-              { label: '授信履约', score: d1?.settlementProgress?.ratePct ?? 95 },
+              {label:'身份核验',score:approvedRatePct},
+              {label:'持证登记',score:ratio(fleet.filter(d=>d.pilotCertified&&d.uomRegistered).length,fleet.length)},
+              {label:'用途合规',score:ratio(farmerList.length-blocked,farmerList.length)},
+              {label:'信用记录',score:ratio(credited,compliant)},
+              {label:'设备信息',score:ratio(fleet.filter(d=>d.reviewStatus==='approved').length,fleet.length)}
             ];
 
             return (
               <div className="dv-judge-shell">
                 <div className="dv-flip-grid dv-judge-flips">
                   <DigitalFlipCounter
-                    label="在册农户总数"
-                    value={farmerList.length}
-                    unit="户"
-                    minDigits={2}
-                    tone="cyan"
-                    sub={`覆盖 ${Math.max(1, villageCounts.size)} 个彭城坝村社`}
-                  />
-                  <DigitalFlipCounter
-                    label="已开通先用后付"
-                    value={approvedFarmers}
-                    unit="户"
-                    minDigits={2}
-                    tone="green"
-                    sub={`实名授信率 ${approvedRatePct}% · 默认额度 ¥2000`}
-                  />
-                  <DigitalFlipCounter
-                    label="待审实名申请"
-                    value={pendingFarmerCnt}
-                    unit="户"
-                    minDigits={2}
-                    tone={pendingFarmerCnt > 0 ? 'amber' : 'green'}
-                    sub="审核通过即刻开通先用后付"
-                  />
-                  <DigitalFlipCounter
-                    label="未认证 / 驳回"
-                    value={unverifiedFarmers + rejectedFarmers}
-                    unit="户"
-                    minDigits={2}
-                    tone={rejectedFarmers > 0 ? 'bad' : 'violet'}
-                    sub={`未认证 ${unverifiedFarmers} · 已驳回 ${rejectedFarmers}`}
-                  />
+                    label="实名待审" value={pendingFarmerCnt} unit="户" minDigits={2} tone="amber" sub="待核验身份与证件" />
+                  <DigitalFlipCounter label="用途拦截" value={blocked} unit="户" minDigits={2} tone="bad" sub="不合规订单禁止进入波次" />
+                  <DigitalFlipCounter label="合规通过" value={compliant} unit="户" minDigits={2} tone="cyan" sub="实名与物资用途同源校验" />
+                  <DigitalFlipCounter label="授信通过" value={credited} unit="户" minDigits={2} tone="green" sub="仅合规后触发授信" />
                 </div>
 
                 <div className="dv-judge-split" style={{ gridTemplateColumns: 'minmax(0, 1.55fr) minmax(300px, 1fr)' }}>
@@ -1197,8 +1180,8 @@ export function RoleDView() {
                     <FarmerAuditSection
                       data={farmers}
                       filter={farmerFilter}
-                      actorRole="D"
-                      title="D 岗 · 农户实名与先用后付授信审核台账"
+                      actorRole="B"
+                      title="B 岗 · 农户实名与先用后付授信审核台账"
                       fillHeight
                       onFilterChange={setFarmerFilter}
                       onJudged={async () => {

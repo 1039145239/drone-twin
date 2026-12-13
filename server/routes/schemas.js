@@ -62,6 +62,7 @@ const reportExport = z.object({
 });
 
 const getSchemas = {
+  '/api/operations': empty,
   '/api/orders': z.object({ status: optionalText, limit: count }),
   '/api/orders/score': z.object({ ...orderId, mode }),
   '/api/orders/split-preview': z.object({ ...orderId, batches: splitBatches }),
@@ -82,6 +83,10 @@ const getSchemas = {
 };
 
 const postSchemas = {
+  '/api/operations': z.object({action:z.enum(['prepare','write','transfer','late']),config:z.object({
+    seed:z.int().positive(),sourceCap:z.number().min(5).max(1000).optional(),day:z.iso.date(),cap:z.number().min(5).max(1000),hour:z.int().min(0).max(23),threshold:z.int().min(0).max(1440),
+    split:z.array(z.int()).max(34),groups:z.array(z.array(z.int()).max(34)).max(17)
+  })}),
   '/api/admin/auth/login': z.object({ username: id, password: text.min(1) }),
   '/api/admin/auth/logout': empty,
   '/api/admin/auth/change-password': z.object({ oldPassword: text.min(1), newPassword: text.min(6) }),
@@ -122,6 +127,7 @@ const postSchemas = {
   '/api/orders/split-demo': z.object({ from_port: optionalText, to_port: optionalText, totalKg: optionalNumber }),
   '/api/orders/confirm-split': z.object({ ...orderId, batches: splitBatches }),
   '/api/orders/merge-dispatch': z.object({
+    pairKey: optionalText,
     primaryOrderId: text.nullish(),
     secondaryOrderId: id,
     droneId: id,

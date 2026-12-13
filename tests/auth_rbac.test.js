@@ -109,9 +109,9 @@ describe('RBAC & Session Isolation', () => {
 
   it('enforces role_a..role_d permissions and returns 403 on unauthorized routes', async () => {
     const a = await loginAdmin('role_a', 'demo123');
-    const b = await loginAdmin('role_b', 'demo123');
+    const b = await loginAdmin('role_d', 'demo123');
     const c = await loginAdmin('role_c', 'demo123');
-    const d = await loginAdmin('role_d', 'demo123');
+    const d = await loginAdmin('role_b', 'demo123');
     adminCookies.push(a.cookie, b.cookie, c.cookie, d.cookie);
 
     // role_a: allowed on A routes, 403 on D/C/SUPER
@@ -120,7 +120,7 @@ describe('RBAC & Session Isolation', () => {
     assert.equal((await apiFetch('/api/orders/new', { method: 'POST', headers: { Cookie: a.cookie }, body: {} })).status, 403);
     assert.equal((await apiFetch('/api/admin/users', { headers: { Cookie: a.cookie } })).status, 403);
 
-    // role_b: allowed on /api/capacity, /api/b/maint-advice & /api/zones/* (v0.8.0 NFZ moved to B), 403 on A ledger & D settle
+    // role_d: allowed on /api/capacity, /api/b/maint-advice & /api/zones/* (v0.8.0 NFZ moved to B), 403 on A ledger & D settle
     assert.equal((await apiFetch('/api/capacity', { headers: { Cookie: b.cookie } })).status, 200);
     assert.equal((await apiFetch('/api/b/maint-advice', { headers: { Cookie: b.cookie } })).status, 200);
     assert.equal((await apiFetch('/api/zones/add', { method: 'POST', headers: { Cookie: b.cookie }, body: {} })).status, 400);
@@ -133,7 +133,7 @@ describe('RBAC & Session Isolation', () => {
     assert.equal((await apiFetch('/api/settle', { method: 'POST', headers: { Cookie: c.cookie }, body: { orderId: 'O0' } })).status, 403);
     assert.equal((await apiFetch('/api/a/analytics', { headers: { Cookie: c.cookie } })).status, 403);
 
-    // role_d: allowed on /api/d/d1-overview & /api/settle/pending, 403 on /api/cost/param & /api/orders/new
+    // role_b: allowed on /api/d/d1-overview & /api/settle/pending, 403 on /api/cost/param & /api/orders/new
     assert.equal((await apiFetch('/api/d/d1-overview', { headers: { Cookie: d.cookie } })).status, 200);
     assert.equal((await apiFetch('/api/settle/pending', { headers: { Cookie: d.cookie } })).status, 200);
     assert.equal((await apiFetch('/api/cost/param', { method: 'POST', headers: { Cookie: d.cookie }, body: {} })).status, 403);

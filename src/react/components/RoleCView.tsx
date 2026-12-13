@@ -1,3 +1,4 @@
+import { OpsQueue } from './Operations';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
@@ -163,6 +164,10 @@ export function RoleCView() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importDevices, setImportDevices] = useState<LedgerDevice[]>([]);
   const cPool = useCPoolState();
+  const [verifiedPair, verifyPair] = useState('');
+  const [selectedPair, setSelectedPair] = useState('');
+  const suggestions = snap?.mergeSuggestions;
+  const activeSuggestion = suggestions?.find((item) => item.pairKey === selectedPair) ?? suggestions?.[0];
   const cliRef = useRef<DispatchCliHandle | null>(null);
 
   const leftEl = typeof document !== 'undefined' ? document.getElementById('react-panel-left') : null;
@@ -174,7 +179,7 @@ export function RoleCView() {
   useEffect(() => {
     if (role !== 'C' || !authenticated) return;
     const controller = new AbortController();
-    fetch('/api/orders?limit=25', { cache: 'no-store', signal: controller.signal })
+    fetch('/api/orders?limit=100', { cache: 'no-store', signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { orders?: OrderItem[] } | null) => {
         if (!controller.signal.aborted && d?.orders) twinStore.setOrders(d.orders);
@@ -243,10 +248,24 @@ export function RoleCView() {
     return () => window.clearInterval(id);
   }, [pending?.order.id, gateAnimNonce]);
 
+  async function changeMergeSetting(path: string, payload: { pairKey: string } | { proximityM: number }) {
+    const response = await fetch('/api/orders/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || error.message || '拼载建议更新失败，请稍后重试');
+    }
+    verifyPair('');
+    await refreshOrdersAndSnap();
+  }
+
   async function refreshOrdersAndSnap() {
     try {
       const [ordRes, snapRes] = await Promise.all([
-        fetch('/api/orders?limit=25', { cache: 'no-store' }),
+        fetch('/api/orders?limit=100', { cache: 'no-store' }),
         fetch('/api/snapshot', { cache: 'no-store' }),
       ]);
       if (ordRes.ok) {
@@ -346,6 +365,38 @@ export function RoleCView() {
     return () => window.removeEventListener('keydown', onShortcut);
   }, [role, authenticated]);
 
+  useEffect(() => {
+    if (role !== 'C') return;
+    const run = (ev: Event) => {
+      const { pair, report } = (ev as CustomEvent).detail;
+      const suggestion = pair ? suggestions?.find((item) => item.pairKey === pair) : activeSuggestion;
+      if (!suggestion) {
+        report('未找到有效拼载建议，请刷新后重试', false);
+        return;
+      }
+      for (const check of Object.values(suggestion.checks)) {
+        report(check.label + ' · ' + check.detail, check.ok);
+      }
+      setSelectedPair(suggestion.pairKey);
+      verifyPair(suggestion.pairKey + (suggestion.canMerge ? ':ok' : ':blocked'));
+      report(suggestion.canMerge ? '五项通过，请在建议卡确认派单' : '校验未通过，已拦截', suggestion.canMerge);
+    };
+    const zero = (e: KeyboardEvent) => {
+      if (
+        e.key !== '0' || e.defaultPrevented || cliRef.current?.isOpen() ||
+        (e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable]')
+      ) return;
+      const key = activeSuggestion?.pairKey || '';
+      cliRef.current?.openInteractive({ autoFocus: true, prefill: 'yunyi merge check ' + key });
+    };
+    window.addEventListener('ops:check', run);
+    window.addEventListener('keydown', zero);
+    return () => {
+      window.removeEventListener('ops:check', run);
+      window.removeEventListener('keydown', zero);
+    };
+  }, [role, suggestions, activeSuggestion]);
+
   // Close override confirmation modal (or match modal) on Escape
   useEffect(() => {
     if (!overrideConfirm && !(pending && canShowMatch)) return;
@@ -422,15 +473,15 @@ export function RoleCView() {
       if (data.taskId) {
         const stage =
           data.mode === 'confirm_b'
-            ? '等待 B 岗安检'
+            ? '等待 D 岗安检'
             : manualTakeoffGate
-              ? '等待 B 岗起飞放行'
+              ? '等待 D 岗起飞放行'
               : '按指令自动飞行';
         setCDispatchNotice(
           `${orderId} 已经营特批派给 ${data.drone}，${stage}${count ? `。同组另有 ${count} 个架次已入队` : ''}`
         );
       } else {
-        const stage = data.mode === 'confirm_b' ? '等待派给 B 岗' : '等待自动派单';
+        const stage = data.mode === 'confirm_b' ? '等待派给 D 岗' : '等待自动派单';
         setCDispatchNotice(
           `${orderId} · ${count} 架次已入队，${stage}${data.waitingReason ? `。${data.waitingReason}` : ''}`
         );
@@ -488,12 +539,12 @@ export function RoleCView() {
         setCDispatchNotice(confirmationNotice);
       } else if (data.taskId) {
         const stage = data.mode === 'confirm_b'
-          ? '等待 B 岗安检'
-          : manualTakeoffGate ? '等待 B 岗起飞放行' : '按指令自动飞行';
+          ? '等待 D 岗安检'
+          : manualTakeoffGate ? '等待 D 岗起飞放行' : '按指令自动飞行';
         const verb = data.businessOverride ? '已经营特批派给' : '已派给';
         setCDispatchNotice(`${orderId} ${verb} ${data.drone}，${stage}${count ? `。同组另有 ${count} 个架次已入队` : ''}`);
       } else {
-        const stage = data.mode === 'confirm_b' ? '等待派给 B 岗' : '等待自动派单';
+        const stage = data.mode === 'confirm_b' ? '等待派给 D 岗' : '等待自动派单';
         setCDispatchNotice(`${orderId} · ${count} 架次已入队，${stage}${data.waitingReason ? `。${data.waitingReason}` : ''}`);
       }
     } catch (e) {
@@ -738,8 +789,8 @@ export function RoleCView() {
       {createPortal(
         <FleetPool
           stagedForC
-          onTriggerImport={() => cliRef.current?.openInteractive()}
-          onTriggerRuleBase={() => cliRef.current?.openInteractive()}
+          onTriggerImport={() => cliRef.current?.openInteractive({autoFocus:true,prefill:'yunyi fleet import'})}
+          onTriggerRuleBase={() => cliRef.current?.openInteractive({autoFocus:true,prefill:'yunyi fleet rules'})}
         />,
         leftEl
       )}
@@ -810,7 +861,7 @@ export function RoleCView() {
                       type="button"
                       className={autoConfirm === val ? 'on' : ''}
                       disabled={dispatchControlsBusy}
-                      onClick={() => void changeDispatchControl({ autoConfirm: val })}
+                      onClick={() => cliRef.current?.openInteractive({autoFocus:true,prefill:'yunyi policy --confirm '+(val?'auto':'manual')+' --mode '+(dispatchToB?'d':'auto')})}
                     >
                       {lbl}
                     </button>
@@ -820,14 +871,14 @@ export function RoleCView() {
                 <div className="seg-row c-seg" style={{ marginBottom: 0 }}>
                   {([
                     ['auto', '模式一 · 自动飞行'],
-                    ['confirm_b', '模式二 · 派给B岗'],
+                    ['confirm_b', '模式二 · 派给D岗'],
                   ] as Array<['auto' | 'confirm_b', string]>).map(([m, lbl]) => (
                     <button
                       key={m}
                       type="button"
                       className={cDispatchMode === m ? 'on' : ''}
                       disabled={dispatchControlsBusy}
-                      onClick={() => void changeDispatchControl({ defaultDispatchMode: m })}
+                      onClick={() => cliRef.current?.openInteractive({autoFocus:true,prefill:'yunyi policy --confirm '+(autoConfirm?'auto':'manual')+' --mode '+(m==='confirm_b'?'d':'auto')})}
                     >
                       {lbl}
                     </button>
@@ -848,12 +899,12 @@ export function RoleCView() {
                   <div key={key} className="b-confirm-card">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                       <b style={{ color: '#ffd18a', fontSize: 11.5 }}>
-                        {bo.id} · 待 {bo.droneId} B岗出库核验
+                        {bo.id} · 待 {bo.droneId} D岗出库核验
                       </b>
                       <span className="badge info">七项翻牌核验中</span>
                     </div>
                     <div className="muted" style={{ fontSize: 10, marginBottom: 6 }}>
-                      {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} · {manualTakeoffGate ? '转自动飞行后仍需 B 岗放行起飞' : '若 B 岗未响应可转自动飞行'}
+                      {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} · {manualTakeoffGate ? '转自动飞行后仍需 D 岗放行起飞' : '若 D 岗未响应可转自动飞行'}
                     </div>
                     <button
                       type="button"
@@ -868,8 +919,17 @@ export function RoleCView() {
                 );
               })}
 
+              <OpsQueue dispatch/>
               <CMergeSuggestDeck
-                suggestions={snap?.mergeSuggestions || []}
+                verifiedPair={verifiedPair}
+                item={activeSuggestion}
+                onSelect={setSelectedPair}
+                onCheck={(item) => {
+                  setSelectedPair(item.pairKey);
+                  verifyPair('');
+                  cliRef.current?.openInteractive({ autoFocus: true, prefill: 'yunyi merge check ' + item.pairKey });
+                }}
+                suggestions={suggestions || []}
                 proximityM={snap?.mergeProximityM ?? 500}
                 dispatchMode={cDispatchMode}
                 onMergeDispatch={async (item: MergeSuggestionItem) => {
@@ -878,6 +938,7 @@ export function RoleCView() {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({
+                        pairKey:item.pairKey,
                         primaryOrderId: item.primaryOrder?.id || null,
                         secondaryOrderId: item.secondaryOrder.id,
                         droneId: item.droneId,
@@ -888,32 +949,20 @@ export function RoleCView() {
                     const data = (await res.json()) as { ok?: boolean; error?: string; drone?: string; chainedOrderId?: string | null };
                     if (!res.ok || !data.ok) throw new Error(data.error || '合单派发失败');
                     setCDispatchNotice(
-                      `✓ ${item.sceneBadge}已派发给 ${data.drone || item.droneId}${data.chainedOrderId ? `（一机两单串飞：${item.primaryOrder?.id || ''} + ${item.secondaryOrder.id}）` : `（${item.secondaryOrder.id}）`}`
+                      `✓ ${item.sceneBadge}已派发给 ${data.drone || item.droneId}${data.chainedOrderId ? `（拼单作业中：${[item.primaryOrder,item.secondaryOrder,...(item.additionalOrders||[])].map(o=>o?.id).join(' + ')}）` : `（${item.secondaryOrder.id}）`}`
                     );
                     await refreshOrdersAndSnap();
                   } catch (err) {
+                    verifyPair('');
+                    await refreshOrdersAndSnap();
                     await showAlert(err instanceof Error ? err.message : '合并派单失败', {
                       title: '智能合单受限',
                       tone: 'warn',
                     });
                   }
                 }}
-                onIgnore={async (pairKey: string) => {
-                  await fetch('/api/orders/merge-ignore', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ pairKey }),
-                  });
-                  await refreshOrdersAndSnap();
-                }}
-                onChangeProximity={async (nextM: number) => {
-                  await fetch('/api/orders/merge-config', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ proximityM: nextM }),
-                  });
-                  await refreshOrdersAndSnap();
-                }}
+                onIgnore={(pairKey) => changeMergeSetting('merge-ignore', { pairKey })}
+                onChangeProximity={(proximityM) => changeMergeSetting('merge-config', { proximityM })}
               />
 
               <div className="c-section-head">
@@ -930,7 +979,7 @@ export function RoleCView() {
                 </div>
               )}
 
-              {merged.slice(0, 8).map((o) => {
+              {merged.map((o) => {
                 const mem = memOrders.find((x) => x.id === o.id) || o;
                 const st = mem.status || o.status;
                 let ex: Record<string, unknown> = {};
@@ -952,7 +1001,7 @@ export function RoleCView() {
                 const isDownlinkOrder = ex.serviceType === 'downlink' || Boolean(ex.isDownlinkParcel);
                 const isPurposeBlockedOrder = Boolean(ex.purposeBlocked) || /建筑砂石|商业建材/.test(String(ex.cargoName || ex.crop || ''));
                 const isDemo = ex.source === DEMO_ORDER_SOURCE;
-                const src = isDemo ? '模拟' : ex.source === 'miniapp' ? '小程序' : ex.source === 'd_live' ? 'D岗直播' : '调度';
+                const src = isDemo ? '模拟' : ex.source === 'miniapp' ? '小程序' : ex.source === 'd_live' ? 'B岗直播' : '调度';
                 const srcCls = ex.source === 'miniapp' ? 'info' : ex.source === 'd_live' ? 'warn' : 'ok';
                 const receiver = String(ex.farmerName || ex.receiverName || '彭城坝农户');
                 const phone = String(ex.farmerPhone || '180****6521');
@@ -968,7 +1017,8 @@ export function RoleCView() {
                 const suggestedBatches = Number(mem.suggestedBatches ?? o.suggestedBatches ?? 2);
                 const waitingForTakeoff = (snap?.drones || []).some((d) => d.orderId === o.id && d.status === 'awaiting_takeoff');
                 const chainTxt =
-                  (waitingForTakeoff ? '待 B 岗起飞放行' : null) ||
+                  (st!=='delivered' && snap?.drones.some(d=>d.mergeIds?.includes(o.id))?'拼单作业中':null) ||
+                  (waitingForTakeoff ? '待 D 岗起飞放行' : null) ||
                   mem.taskChainStage ||
                   o.taskChainStage ||
                   (st === 'delivered'
@@ -978,7 +1028,7 @@ export function RoleCView() {
                       : st === 'in_flight'
                         ? '作业中'
                         : st === 'awaiting_b'
-                          ? '已派单（待B确认）'
+                          ? '已派单（待D确认）'
                           : st === 'assigned'
                             ? '已派单'
                             : '待撮合');
@@ -1021,6 +1071,7 @@ export function RoleCView() {
                         {matchFailure ? '撮合失败' : isUnconfirmed ? '待人工确认' : chainTxt}
                       </span>
                     </div>
+                    {Boolean(ex.promise_time)&&<div className="badge info">{String(ex.wave)} · {String(ex.originIds)} · 承诺 {new Date(String(ex.promise_time)).toLocaleString('zh-CN')}</div>}
                     <div className="c-order-route">
                       <span>{fromTxt}</span>
                       <i className="c-route-arrow">→</i>
@@ -1053,6 +1104,10 @@ export function RoleCView() {
                       </div>
                     )}
 
+                    {st==='pending'&&<div className="c-order-actions" onClick={e=>e.stopPropagation()}>
+                      <button className="cmd tiny" onClick={()=>cliRef.current?.openInteractive({autoFocus:true,prefill:'yunyi '+(needsSplitConfirm?'split':'match')+' --order '+o.id})}>{needsSplitConfirm?'终端拆单':'终端撮合'}</button>
+                      {!needsSplitConfirm&&<button className="cmd tiny" onClick={()=>cliRef.current?.openInteractive({autoFocus:true,prefill:'yunyi dispatch override --order '+o.id+' --bypass gate5-margin --audit'})}>终端特批</button>}
+                    </div>}
                     {st === 'pending' && needsSplitConfirm && (
                       <div className="c-order-actions">
                         <button
@@ -1144,7 +1199,7 @@ export function RoleCView() {
                               void sendDispatchAction('/api/orders/confirm', o.id, { action: 'to_b' });
                             }}
                           >
-                            直接派给 B 岗
+                            直接派给 D 岗
                           </button>
                         )}
                         {canCancel && (
@@ -1232,12 +1287,12 @@ export function RoleCView() {
                     .filter((inc) => inc.step !== 'resolved')
                     .map((inc) => {
                       const stepTxt: Record<string, string> = {
-                        alerted: '① 电池温压报警 · 待 C 岗冻结并通知 B 岗',
-                        c_frozen: '②③ 已冻结该机 · 等待 B 岗核对并就近返航',
-                        b_returning: `④ B 岗正执行返航 → ${inc.nearestPortName}`,
-                        b_landed: '④ 已就近落地 · 等待 B 岗断电冷却',
-                        b_cooled: '④ 已断电冷却 · 等待 B 岗导出飞行日志',
-                        b_logged: '⑤ 已导出日志 · 等待 B 岗确认检修冻结并退单',
+                        alerted: '① 电池温压报警 · 待 C 岗冻结并通知 D 岗',
+                        c_frozen: '②③ 已冻结该机 · 等待 D 岗核对并就近返航',
+                        b_returning: `④ D 岗正执行返航 → ${inc.nearestPortName}`,
+                        b_landed: '④ 已就近落地 · 等待 D 岗断电冷却',
+                        b_cooled: '④ 已断电冷却 · 等待 D 岗导出飞行日志',
+                        b_logged: '⑤ 已导出日志 · 等待 D 岗确认检修冻结并退单',
                       };
                       return (
                         <div key={inc.id} className="alert-card critical" style={{ marginBottom: 6 }}>
@@ -1266,7 +1321,7 @@ export function RoleCView() {
                                 await refreshOrdersAndSnap();
                               }}
                             >
-                              ⚡ 标记异常待处置 · 冻结 {inc.droneId} · 通知 B 岗就近返航
+                              ⚡ 标记异常待处置 · 冻结 {inc.droneId} · 通知 D 岗就近返航
                             </button>
                           )}
                         </div>
@@ -1296,11 +1351,11 @@ export function RoleCView() {
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({ a: c.a, b: c.b }),
                             }).catch(() => {});
-                            setDrillNotice({ text: `已将 ${c.a} ↔ ${c.b} 空域冲突异常推送至 B 岗处置。`, targetTab: 'alerts' });
+                            setDrillNotice({ text: `已将 ${c.a} ↔ ${c.b} 空域冲突异常推送至 D 岗处置。`, targetTab: 'alerts' });
                             await refreshOrdersAndSnap();
                           }}
                         >
-                          推送 B 岗
+                          推送 D 岗
                         </button>
                         <button
                           type="button"
@@ -1435,7 +1490,7 @@ export function RoleCView() {
               <div className="c-drill-card">
                 <div className="c-drill-head">
                   <b>故障补派协同演练</b>
-                  <span>电池温压告警 → C 岗冻结通知 → B 岗返航检修 → 重新补派</span>
+                  <span>电池温压告警 → C 岗冻结通知 → D 岗返航检修 → 重新补派</span>
                 </div>
                 <div className="c-drill-grid">
                   <button
@@ -1452,7 +1507,7 @@ export function RoleCView() {
                         setDrillNotice({ text: j.error || '当前无可用机体触发故障补派', targetTab: 'alerts' });
                       } else {
                         setDrillNotice({
-                          text: `已触发 ${j.faultDrone || '在飞无人机'} 离港电池温压异常报警，请前往「实时告警」手动冻结并通知 B 岗返航。`,
+                          text: `已触发 ${j.faultDrone || '在飞无人机'} 离港电池温压异常报警，请前往「实时告警」手动冻结并通知 D 岗返航。`,
                           targetTab: 'alerts',
                         });
                       }
@@ -1462,7 +1517,7 @@ export function RoleCView() {
                     <span className="c-drill-ico"><DrillIcon kind="fault" /></span>
                     <span className="c-drill-copy">
                       <b>故障补派</b>
-                      <small>离港电池温压报警 · C/B 协同返航检修补派</small>
+                      <small>离港电池温压报警 · C/D 协同返航检修补派</small>
                     </span>
                   </button>
                 </div>
@@ -1552,7 +1607,7 @@ export function RoleCView() {
                     {Number.isFinite(pendingEstRev) && (
                       <span>订单报价 <b style={{ color: '#5fffe0' }}>¥{Number(pendingEstRev).toFixed(2)}</b></span>
                     )}
-                    <span>派单模式 <b>{dispatchToB ? '模式二 · 派给 B 岗安检' : '模式一 · 指令自动飞行'}</b></span>
+                    <span>派单模式 <b>{dispatchToB ? '模式二 · 派给 D 岗安检' : '模式一 · 指令自动飞行'}</b></span>
                   </div>
                 </div>
               </div>
@@ -1818,7 +1873,7 @@ export function RoleCView() {
                                   disabled={dispatchControlsBusy || isMelt}
                                   onClick={() => sendDispatchAction('/api/orders/dispatch', pending.order.id, { droneId: c.drone, mode: cDispatchMode })}
                                 >
-                                  {dispatchToB ? '派给 B 岗' : '自动飞行派单'}
+                                  {dispatchToB ? '派给 D 岗' : '自动飞行派单'}
                                 </button>
                               ) : c.businessOverrideEligible ? (
                                 <button
@@ -2054,7 +2109,7 @@ export function RoleCView() {
                 <b style={{ color: '#6ee7ff' }}>
                   {overrideConfirm.droneId} · {overrideConfirm.model.replace(/^DJI\s+/i, '')}
                 </b>
-                <small>{overrideConfirm.mode === 'confirm_b' ? '模式二 · 派给 B 岗安检' : '模式一 · 指令自动飞行'}</small>
+                <small>{overrideConfirm.mode === 'confirm_b' ? '模式二 · 派给 D 岗安检' : '模式一 · 指令自动飞行'}</small>
               </div>
               <div className="c-override-cell">
                 <span>报价 / 动态单次成本</span>
@@ -2122,7 +2177,7 @@ export function RoleCView() {
           setCDispatchMode(result.defaultDispatchMode);
           setCDispatchNotice(
             `终端策略热更新：${(result.autoConfirmOrders ?? changes.autoConfirm ?? autoConfirm) ? '自动确认+撮合' : '人工审单'} · ${
-              result.defaultDispatchMode === 'confirm_b' ? '模式二·派给B岗' : '模式一·自动飞行'
+              result.defaultDispatchMode === 'confirm_b' ? '模式二·派给D岗' : '模式一·自动飞行'
             }`
           );
           await refreshOrdersAndSnap();

@@ -230,7 +230,7 @@ async function getD1Overview({ query, simState }) {
     });
   }
 
-  let conclusion = '当前系统处于干净基线状态（0 历史积压），等待小程序或 D 岗直播来单实时推进。';
+  let conclusion = '当前系统处于干净基线状态（0 历史积压），等待小程序或 B 岗直播来单实时推进。';
   if (today.orders || today.delivered || pendingQueue.length || recentAlerts.length) {
     conclusion = `今日接单 ${today.orders} 笔，今日送达 ${today.delivered} 笔，待核销回单 ${pendingQueue.length} 笔（待结 ¥${totalPendingAmount.toFixed(0)}），当前告警 ${recentAlerts.length} 条。`;
   }
@@ -386,15 +386,15 @@ async function getD2Workbench({ query, filter = 'all' }) {
     }),
     pricingRule: {
       formula: '基础价 ¥80 + max(0, 重量kg - 5) × 5 + max(0, 航程km - 3) × 7',
-      notes: '超 5kg 部分按 ¥5/kg 阶梯计费，超 3km 航程按 ¥7/km 补差；打药/撒肥按作业亩数阶梯核价；挂账订单经 D 岗核销即刻入账 settlement 与 audit_log。',
+      notes: '超 5kg 部分按 ¥5/kg 阶梯计费，超 3km 航程按 ¥7/km 补差；打药/撒肥按作业亩数阶梯核价；挂账订单经 B 岗核销即刻入账 settlement 与 audit_log。',
     },
   };
 }
 
-async function settleOrdersBatch({ query, orderIds = [], actor = 'D岗财务', batchId = null }) {
+async function settleOrdersBatch({ query, orderIds = [], actor = 'B岗财务', batchId = null }) {
   const cleanIds = [...new Set((Array.isArray(orderIds) ? orderIds : [orderIds]).map((x) => String(x || '').trim()).filter(Boolean))];
   if (!cleanIds.length) throw new AppError('请选择至少一笔待结算订单');
-  const operator = settlementText(actor, 'D岗财务', 32, '操作人');
+  const operator = settlementText(actor, 'B岗财务', 32, '操作人');
   const batch = settlementText(batchId, null, 64, '批次号') || newSettlementBatchId();
 
   const portMap = await getPortsMap(query);

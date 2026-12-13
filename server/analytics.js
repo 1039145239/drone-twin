@@ -1,6 +1,6 @@
 /**
  * A / C / D 唯一同源成本与经营分析引擎
- * 禁止在不同界面各自算一套：A 岗分析、C 岗成本闸与后续 D 岗对账共用此模块。
+ * 禁止在不同界面各自算一套：A 岗分析、C 岗成本闸与后续 B 岗对账共用此模块。
  */
 
 const { orderGroupKeySql, parseOrderExtra } = require('./order_fulfillment');
@@ -795,7 +795,7 @@ async function getOperationalMonitor({ query, simState, stream = { clientCount: 
     todos.push({
       level: 'bad',
       title: `${faultDrones.length} 台设备处于故障离线 (${faultDrones.join(', ')})`,
-      detail: '已从运力池剔除，建议查看健康画像并联系 B 岗检修复位',
+      detail: '已从运力池剔除，建议查看健康画像并联系 D 岗检修复位',
       actionType: 'health',
       targetId: faultDrones[0],
     });

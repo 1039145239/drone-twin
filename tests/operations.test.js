@@ -1,0 +1,119 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { receive, clean, planBatch } = require('../shared/operations.mjs');
+const ports = Array.from({ length: 9 }, (_, i) => ({ id: 'P0' + (i + 1), name: '站点' + (i + 1) }));
+const config = { seed: 123, day: '2026-12-14', cap: 50, hour: 18, threshold: 10, groups: [[1, 2, 3]], split: [11] };
+test('34 arrivals, 3 duplicates, 2 returns, 29 valid orders with real comparisons', () => {
+  const rows = receive(123, 50, ports);
+  assert.equal(rows.length, 34);
+  const { valid, logs } = clean(rows);
+  assert.equal(valid.length, 29);
+  assert.equal(logs.filter((l) => l.bad).length, 2);
+  assert.match(logs[0].text, /第7单与第3单.*12分钟/);
+  rows[6].minute = rows[2].minute + 30;
+  assert.equal(clean(rows).valid.length, 29);
+  rows[6].minute++;
+  assert.equal(clean(rows).valid.length, 30);
+  rows[6].extra = { cargoName: '建筑砂石' };
+  assert.equal(clean(rows).valid.length, 29);
+});
+for (const cap of [30, 50])
+  test('split, consolidate and keep original promises at ' + cap + ' kg', () => {
+    const { orders, flights } = planBatch({ ...config, cap }, ports);
+    assert.equal(orders.length, 29);
+    assert.equal(new Set(orders.map((o) => o.wave)).size, 3);
+    assert.equal(new Set(flights.map((f) => f.task)).size, flights.length);
+    assert.equal(flights.find((f) => f.ids.length === 3).kg, cap);
+    assert(flights.every((f) => f.kg <= cap));
+    assert.equal(
+      flights.reduce((a, f) => a + f.kg, 0),
+      orders.reduce((a, o) => a + o.kg, 0),
+    );
+    assert(orders.every((o) => flights.some((f) => f.ids.includes(o.id) && f.promise_time === o.promise_time)));
+    assert(orders.filter((o) => o.wave === 2).every((o) => o.promise_time.startsWith('2026-12-15')));
+  });
+test('invalid merges and repeated members rejected', () => {
+  for (const groups of [
+    [[1, 4]],
+    [
+      [1, 2],
+      [2, 3],
+    ],
+    [[1, 1]],
+    [[1, 7]],
+  ])
+    assert.throws(() => planBatch({ ...config, groups }, ports));
+});
+
+test('reject invalid, duplicate and unnecessary split requests', () => {
+  for (const split of [[7], [12], [999], [11, 11], [1], [11, 3]])
+    assert.throws(() => planBatch({ ...config, split }, ports), /超重/);
+  for (const cap of [0, -1, Infinity]) assert.throws(() => planBatch({ ...config, cap }, ports), /载荷/);
+});
+test('multi-order suggestions count all added revenue, travel distance and actual overload', () => {
+  const { state } = require('../server/sim/state');
+  const { computeMergeSuggestions } = require('../server/sim/merge_engine');
+  const { haversine } = require('../server/sim/pathfinding');
+  const { DISTANCE_SCALE } = require('../shared/pricing.mjs');
+  const points = ['P01', 'P02', 'P03', 'P04'].map((id, i) => ({
+    id,
+    name: id,
+    lat: 31 + i * 0.0008,
+    lon: 106 + i * 0.0003,
+  }));
+  const home = points[0],
+    d = { id: 'D01', home, lat: home.lat, lon: home.lon, phase: 'idle', battery: 100, model: 'T100S' };
+  const profile = {
+    healthScore: 95,
+    reviewStatus: 'approved',
+    maxPayloadKg: 50,
+    weeklySlots: '全周 全天',
+    serviceTypes: 'lift',
+    airspaceZone: '全区适飞走廊',
+    radiusKm: 30,
+  };
+  const orders = points
+    .slice(1)
+    .map((point, i) => ({
+      id: 'M' + i,
+      from_port: home.id,
+      to_port: point.id,
+      weight_kg: 8,
+      status: 'pending',
+      extra: { serviceType: 'lift', cargoName: '柑橘农产品', amount: 10 + i },
+    }));
+  const backup = { ...state };
+  Object.assign(state, {
+    ports: new Map(points.map((p) => [p.id, p])),
+    drones: new Map([[d.id, d]]),
+    profiles: new Map([[d.id, profile]]),
+    orders,
+    noflyZones: [],
+    ignoredMergePairs: new Set(),
+  });
+  try {
+    const list = computeMergeSuggestions().suggestions;
+    const triple = list.find((s) => s.additionalOrders.length === 1);
+    const pair = list.find(
+      (s) => s.primaryOrder.id === 'M0' && s.secondaryOrder.id === 'M1' && !s.additionalOrders.length,
+    );
+    assert.ok(triple?.canMerge);
+    assert.equal(triple.metrics.combinedWeightKg, 24);
+    assert.equal(triple.metrics.secondaryRevenue, 23);
+    assert.equal(triple.metrics.deltaMargin, +(23 - triple.metrics.incrementalCost).toFixed(2));
+    assert.ok(triple.corridor.incrementalKm > pair.corridor.incrementalKm);
+    const dist = (p) => haversine(home.lat, home.lon, p.lat, p.lon);
+    assert.equal(
+      pair.corridor.incrementalKm,
+      +(Math.round(2 * (dist(points[2]) - dist(points[1])) * DISTANCE_SCALE) / 1000).toFixed(2),
+    );
+    orders[2].to_port = orders[1].to_port = orders[0].to_port;
+    assert.equal(computeMergeSuggestions().suggestions[0].corridor.incrementalKm, 0);
+    orders[0].weight_kg = orders[1].weight_kg = 30;
+    const overloaded = computeMergeSuggestions().suggestions.find((s) => s.metrics.combinedWeightKg === 60);
+    assert.equal(overloaded.canMerge, false);
+    assert.equal(overloaded.metrics.loadFactorPct, 120);
+  } finally {
+    Object.assign(state, backup);
+  }
+});

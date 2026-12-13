@@ -735,7 +735,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
                 tag: 'KERNEL',
                 kind: 'kernel',
                 text: `YUNYI-KERNEL-CLI v2.9 ready · 策略: ${autoConfirm ? '自动确认+撮合' : '人工审单'} / ${
-                  dispatchMode === 'confirm_b' ? '模式二·派给B岗' : '模式一·自动飞行'
+                  dispatchMode === 'confirm_b' ? '模式二·派给D岗' : '模式一·自动飞行'
                 } · 调度内核就绪。`,
               },
             ]
@@ -827,10 +827,15 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       }
       const cmd = (args[0] || '').toLowerCase();
 
+      if (cmd==='merge' && args[1]==='check') {
+        window.dispatchEvent(new CustomEvent('ops:check',{detail:{pair:args[2],report:(line:string,ok:boolean)=>appendLine(ok?'OK':'ERR',ok?'ok':'err',line,{tone:ok?'ok':'err'})}}))
+        setBusy(false)
+        return
+      }
       if (!cmd || cmd === 'help' || cmd === '?') {
         appendLine('KERNEL', 'kernel', '── YUNYI-KERNEL-CLI 指令集 ─────────────────────────────────');
-        appendLine('POLICY', 'policy', '  yunyi policy --confirm <auto|manual> --mode <auto|b>   一条指令切换审单与派单模式');
-        appendLine('POLICY', 'policy', '  mode <auto|manual> <auto|b|fly>                        快捷别名（支持单切或双切）');
+        appendLine('POLICY', 'policy', '  yunyi policy --confirm <auto|manual> --mode <auto|d>   一条指令切换审单与派单模式');
+        appendLine('POLICY', 'policy', '  mode <auto|manual> <auto|d|fly>                        快捷别名（支持单切或双切）');
         appendLine('DIJKSTRA', 'dijkstra', '  yunyi match --order <ID> --algo dijkstra-64 --gates 5  五约束亮灯撮合');
         appendLine('AUDIT-TX', 'audit', '  yunyi dispatch override --order <ID> --drone <Dxx>     经营特批派单（跳过第⑤项）');
         appendLine('SOLVER-4C', 'solver', '  yunyi split --order <ID> --batches <N> [--exec]        超载四约束拆单（指定拆 N 批）');
@@ -933,7 +938,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           'POLICY',
           'policy',
           `Confirm=${autoConfirm ? 'AUTO (自动确认+撮合)' : 'MANUAL (人工审单)'} · Dispatch=${
-            dispatchMode === 'confirm_b' ? 'MODE_2 (派给B岗)' : 'MODE_1 (自动飞行)'
+            dispatchMode === 'confirm_b' ? 'MODE_2 (派给D岗)' : 'MODE_1 (自动飞行)'
           }`
         );
         appendLine(
@@ -985,7 +990,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           const parseModeVal = (v: string): 'auto' | 'confirm_b' | undefined => {
             const s = v.toLowerCase();
             if (['auto', 'fly', 'flight', 'mode1', 'm1', '1', '自动飞行', '模式一'].includes(s)) return 'auto';
-            if (['confirm_b', 'b', 'role_b', 'roleb', 'mode2', 'm2', '2', '派给b岗', '模式二'].includes(s)) return 'confirm_b';
+            if (['confirm_b', 'b', 'role_b', 'roleb', 'd', 'role_d', 'roled', '派给d岗', 'mode2', 'm2', '2', '派给b岗', '模式二'].includes(s)) return 'confirm_b';
             return undefined;
           };
 
@@ -1000,7 +1005,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
               nextDispatchMode = parseModeVal(subArgs[1]);
             } else {
               const only = subArgs[0].toLowerCase();
-              if (['b', 'confirm_b', 'role_b', 'roleb', 'mode2', 'm2', 'fly', 'flight', 'mode1', 'm1'].includes(only)) {
+              if (['b', 'confirm_b', 'role_b', 'roleb', 'd', 'role_d', 'roled', '派给d岗', 'mode2', 'm2', 'fly', 'flight', 'mode1', 'm1'].includes(only)) {
                 nextDispatchMode = parseModeVal(only);
               } else {
                 nextAutoConfirm = parseConfirmVal(only);
@@ -1012,7 +1017,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
             appendLine(
               'ERR',
               'err',
-              '参数无法识别。示例：yunyi policy --confirm manual --mode b  或  mode auto fly',
+              '参数无法识别。示例：yunyi policy --confirm manual --mode d  或  mode auto fly',
               { tone: 'err' }
             );
             if (soundOnRef.current) audioRef.current?.chime(false);
@@ -1046,8 +1051,8 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
             appendLine(
               'POLICY',
               'policy',
-              `dispatch_mode:    ${dispatchMode === 'confirm_b' ? '模式二·派给B岗' : '模式一·自动飞行'} → ${
-                effMode === 'confirm_b' ? '模式二·派给B岗' : '模式一·自动飞行'
+              `dispatch_mode:    ${dispatchMode === 'confirm_b' ? '模式二·派给D岗' : '模式一·自动飞行'} → ${
+                effMode === 'confirm_b' ? '模式二·派给D岗' : '模式一·自动飞行'
               }`
             );
           }
@@ -1381,15 +1386,17 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       ) {
         return;
       }
-      const m = /^(?:Digit|Numpad)([1-8])$/.exec(e.code);
+      const m = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
       if (!m) return;
       const slot = Number(m[1]);
       const pId = pendingOrders[0]?.id;
       const cmds: Record<number, string | null> = {
-        1: 'yunyi policy --confirm manual --mode b',
+        0: 'yunyi merge check',
+        9: 'yunyi orders',
+        1: 'yunyi policy --confirm manual --mode d',
         2: 'yunyi policy --confirm auto --mode auto',
         3: 'yunyi policy --confirm manual --mode auto',
-        4: 'yunyi policy --confirm auto --mode b',
+        4: 'yunyi policy --confirm auto --mode d',
         5: pId ? `yunyi match --order ${pId} --algo dijkstra-64 --gates 5` : null,
         6: pId ? `yunyi dispatch override --order ${pId} --bypass gate5-margin --audit` : null,
         7: 'yunyi fleet import --source a-ledger --bind-pilot --uom-check',
@@ -1437,17 +1444,17 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       e.preventDefault();
       const trimmed = input.trimStart();
       if (!trimmed) {
-        setInput('yunyi policy --confirm manual --mode b');
+        setInput('yunyi policy --confirm manual --mode d');
         return;
       }
       const lower = trimmed.toLowerCase();
       const firstOverweight = splitCtx?.orderId || overweightOrders[0]?.id || 'O000001';
       const firstPending = pendingOrders[0]?.id || 'O000001';
       const candidates = [
-        'yunyi policy --confirm manual --mode b',
+        'yunyi policy --confirm manual --mode d',
         'yunyi policy --confirm auto --mode auto',
         'yunyi policy --confirm manual --mode auto',
-        'yunyi policy --confirm auto --mode b',
+        'yunyi policy --confirm auto --mode d',
         `yunyi split --order ${firstOverweight} --batches ${splitCtx?.suggestedBatches || 3} --constraints 4`,
         `yunyi match --order ${firstPending} --algo dijkstra-64 --gates 5`,
         `yunyi dispatch override --order ${firstPending} --drone D02 --bypass gate5-margin --audit`,
@@ -1665,7 +1672,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
             <span>
               POLICY{' '}
               <b className={!autoConfirm ? 'warn' : ''}>
-                {autoConfirm ? 'AUTO-MATCH' : 'MANUAL-REVIEW'} / {dispatchMode === 'confirm_b' ? 'MODE-2(B岗)' : 'MODE-1(自动飞)'}
+                {autoConfirm ? 'AUTO-MATCH' : 'MANUAL-REVIEW'} / {dispatchMode === 'confirm_b' ? 'MODE-2(D岗)' : 'MODE-1(自动飞)'}
               </b>
             </span>
           </div>
@@ -1784,13 +1791,14 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
             </div>
 
             <div className="dcli-quick-bar">
+
               <button
                 type="button"
                 className="dcli-quick-chip"
                 disabled={busy}
-                onClick={() => void executeCommand('yunyi policy --confirm manual --mode b', { animatedType: true })}
+                onClick={() => void executeCommand('yunyi policy --confirm manual --mode d', { animatedType: true })}
               >
-                <em>模式</em> 手动审单 + 派给B岗
+                <em>模式</em> 手动审单 + 派给D岗
               </button>
               <button
                 type="button"
@@ -1812,9 +1820,9 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
                 type="button"
                 className="dcli-quick-chip"
                 disabled={busy}
-                onClick={() => void executeCommand('yunyi policy --confirm auto --mode b', { animatedType: true })}
+                onClick={() => void executeCommand('yunyi policy --confirm auto --mode d', { animatedType: true })}
               >
-                <em>模式</em> 自动撮合 + 派给B岗
+                <em>模式</em> 自动撮合 + 派给D岗
               </button>
               {firstOverweight && (
                 <button
@@ -1883,6 +1891,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
               >
                 <em>底座</em> 规则底座
               </button>
+              <button className="dcli-quick-chip" disabled={busy} onClick={()=>void executeCommand('yunyi merge check')}>0 · 拼载并校验</button>
             </div>
           </div>
         )}

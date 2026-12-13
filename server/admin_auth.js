@@ -34,11 +34,11 @@ const SEED_ADMIN_ACCOUNTS = [
   {
     id: 'ADM-ROLE-B',
     username: 'role_b',
-    displayName: 'B岗装备飞手',
+    displayName: 'B岗平台运营',
     password: 'demo123',
     permissions: ['B'],
     isSuper: false,
-    roleDesc: '仅 B 岗安检接单、摇杆操控与维保查看',
+    roleDesc: '仅 B 岗总控对账、实名审核与空域禁飞区手绘',
   },
   {
     id: 'ADM-ROLE-C',
@@ -52,11 +52,11 @@ const SEED_ADMIN_ACCOUNTS = [
   {
     id: 'ADM-ROLE-D',
     username: 'role_d',
-    displayName: 'D岗运营监管',
+    displayName: 'D岗装备飞手',
     password: 'demo123',
     permissions: ['D'],
     isSuper: false,
-    roleDesc: '仅 D 岗总控对账、实名审核与空域禁飞区手绘',
+    roleDesc: '仅 D 岗安检接单、摇杆操控与维保查看',
   },
 ];
 
@@ -152,7 +152,7 @@ function formatAdminUser(row) {
   return {
     id: row.id,
     username: row.username,
-    displayName: row.display_name,
+    displayName: ({'B岗装备飞手':'B岗平台运营','D岗运营监管':'D岗装备飞手'})[row.display_name] || row.display_name,
     permissions: normalizePermissions(perms, isSuper),
     isSuper,
     status: row.status || 'active',

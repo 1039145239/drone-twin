@@ -41,7 +41,7 @@ interface AgentMessage {
 const SUB_AGENTS: Array<{ key: SubAgentKey; label: string; desc: string }> = [
   { key: 'dispatch', label: '调度撮合', desc: 'Dijkstra 6:4 / 拆单' },
   { key: 'weather', label: '气象应急', desc: '熔断红锁 / 陆运兜底' },
-  { key: 'inspect', label: '装备巡检', desc: 'B岗翻牌 / 机载遥测' },
+  { key: 'inspect', label: '装备巡检', desc: 'D岗翻牌 / 机载遥测' },
   { key: 'analytics', label: '经营分析', desc: '全局态势 / 收益诊断' },
 ];
 
@@ -50,7 +50,7 @@ const QUICK_PROMPTS: Array<{ id: string; badge: string; label: string; prompt: s
   { id: 'match', badge: '算法', label: 'Dijkstra 6:4 智能撮合', prompt: '用 Dijkstra 和 6:4 成本算法撮合当前待派单' },
   { id: 'split', badge: '拆单', label: '超载单四约束组合寻优', prompt: '检查并拆解当前超载批量订单' },
   { id: 'weather', badge: '应急', label: '8级大风气象熔断推演', prompt: '模拟 8 级大风启动气象熔断应急预案' },
-  { id: 'roleb', badge: '巡检', label: 'B岗出库核验与遥测巡检', prompt: '协助 B 岗检查待检机体与机载遥测状态' },
+  { id: 'roleb', badge: '巡检', label: 'D岗出库核验与遥测巡检', prompt: '协助 D 岗检查待检机体与机载遥测状态' },
   { id: 'tour', badge: '导览', label: '3D 沙盘起降点导览', prompt: '带我导览彭城坝 3D 沙盘与核心起降点' },
 ];
 
@@ -495,13 +495,13 @@ export function YunyiAgentDock() {
             actions: [
               {
                 id: 'go-b-' + dr.id,
-                label: `切至 B 岗查看 ${dr.id} 全息遥测`,
+                label: `切至 D 岗查看 ${dr.id} 全息遥测`,
                 tone: 'go',
-                doneLabel: `✓ 已切至 B 岗并聚焦 ${dr.id}`,
+                doneLabel: `✓ 已切至 D 岗并聚焦 ${dr.id}`,
                 run: () => {
-                  switchRoleViaTab('B');
+                  switchRoleViaTab('D');
                   twinStore.pickDrone(dr.id);
-                  return `已切换至 B 岗并打开 ${dr.id} 机载全息遥测仪表`;
+                  return `已切换至 D 岗并打开 ${dr.id} 机载全息遥测仪表`;
                 },
               },
             ],
@@ -516,7 +516,7 @@ export function YunyiAgentDock() {
       );
       if (matchedPort || /导览|飞往|定位|全景|视角|看看/.test(q)) {
         if (matchedPort) {
-          if (currentRole === 'A' || currentRole === 'D') switchRoleViaTab('C');
+          if (currentRole === 'A' || currentRole === 'B') switchRoleViaTab('C');
           window.dispatchEvent(new CustomEvent('twin:fly-port', { detail: { portId: matchedPort.id } }));
           const parkedHere = drones.filter((d) => d.homeId === matchedPort.id || d.locationName?.includes(matchedPort.name.slice(0, 3)));
           await streamReply(msgId, {
@@ -581,7 +581,7 @@ export function YunyiAgentDock() {
               tone: 'go',
               doneLabel: '✓ 已切全景',
               run: () => {
-                if (currentRole === 'A' || currentRole === 'D') switchRoleViaTab('C');
+                if (currentRole === 'A' || currentRole === 'B') switchRoleViaTab('C');
                 window.dispatchEvent(new CustomEvent('twin:camera-preset', { detail: { preset: 'overview' } }));
               },
             },
@@ -591,7 +591,7 @@ export function YunyiAgentDock() {
               tone: 'ghost' as const,
               doneLabel: `✓ 已飞抵 ${p.id}`,
               run: () => {
-                if (currentRole === 'A' || currentRole === 'D') switchRoleViaTab('C');
+                if (currentRole === 'A' || currentRole === 'B') switchRoleViaTab('C');
                 window.dispatchEvent(new CustomEvent('twin:fly-port', { detail: { portId: p.id } }));
               },
             })),
@@ -911,9 +911,9 @@ export function YunyiAgentDock() {
               actions: [
                 {
                   id: 'dispatch-top-' + targetOrder.id,
-                  label: `✓ 批准指派 ${top.drone}（发往 B 岗七项翻牌核验）`,
+                  label: `✓ 批准指派 ${top.drone}（发往 D 岗七项翻牌核验）`,
                   tone: 'go',
-                  doneLabel: `✓ 已派给 ${top.drone} · 等待 B 岗出库翻牌`,
+                  doneLabel: `✓ 已派给 ${top.drone} · 等待 D 岗出库翻牌`,
                   run: async () => {
                     const useOverride = Boolean(top.businessOverrideEligible);
                     const res = await fetch('/api/orders/dispatch', {
@@ -929,9 +929,9 @@ export function YunyiAgentDock() {
                     const data = (await res.json()) as { ok?: boolean; error?: string };
                     if (!res.ok || !data.ok) throw new Error(data.error || '派单失败');
                     window.dispatchEvent(new CustomEvent('twin:agent-close-match'));
-                    switchRoleViaTab('B');
+                    switchRoleViaTab('D');
                     window.dispatchEvent(new CustomEvent('twin:refresh-panel'));
-                    return `已派单给 ${top.drone}，并已切换至 B 岗弹出七项翻牌出库检查板。`;
+                    return `已派单给 ${top.drone}，并已切换至 D 岗弹出七项翻牌出库检查板。`;
                   },
                 },
               ],
@@ -959,9 +959,9 @@ export function YunyiAgentDock() {
         return;
       }
 
-      // 6) B 岗出库核验 / 七项翻牌板 / 机载遥测巡检
+      // 6) D 岗出库核验 / 七项翻牌板 / 机载遥测巡检
       if (/b岗|翻牌|出库|安检|核验|巡检|遥测|起飞/.test(q.toLowerCase())) {
-        switchRoleViaTab('B');
+        switchRoleViaTab('D');
         const waitOrder = awaitingB[0];
         const targetDrone = waitOrder
           ? drones.find((d) => d.id === waitOrder.droneId)
@@ -970,7 +970,7 @@ export function YunyiAgentDock() {
 
         await streamReply(msgId, {
           activeAgent: 'inspect',
-          thinking: '切换至 B 岗装备监控台，同步检查待出库七项翻牌板队列、装货待起飞放行队列与机载五项安全遥测。',
+          thinking: '切换至 D 岗装备监控台，同步检查待出库七项翻牌板队列、装货待起飞放行队列与机载五项安全遥测。',
           tools: [
             {
               id: 't1',
@@ -986,16 +986,16 @@ export function YunyiAgentDock() {
             },
           ],
           fullText: waitOrder
-            ? `已切至 **B 岗装备作业台**，当前有 **${awaitingB.length}** 笔指令等待出库检查：\n` +
+            ? `已切至 **D 岗装备作业台**，当前有 **${awaitingB.length}** 笔指令等待出库检查：\n` +
               `• 机体 **${waitOrder.droneId}**（订单 ${waitOrder.id} · ${waitOrder.weight_kg}kg · ${((waitOrder.routeDistM || 0) / 1000).toFixed(2)} km）\n` +
               `• 机载五项前置检核：电量 ${waitOrder.batteryPct}% ${waitOrder.batteryOk ? '✓' : '✗'} · 健康 ${waitOrder.healthScore}分 · 风速 ${waitOrder.windMps}m/s · 空域 ${waitOrder.nfzClear ? '净空 ✓' : '受限 ✗'}\n` +
               `• 请在主屏「出库检查 · 七项翻牌板」点击「逐张翻绿 / 按 45 秒节奏演示 / 一键全绿」完成核验，接单后鼠标悬停右侧「下达起飞指令」可随时复核 5 项实时指标。`
-            : `已切至 **B 岗装备作业台** 并打开 **${targetDrone?.id || 'D01'}** 全息机载遥测 HUD：\n` +
+            : `已切至 **D 岗装备作业台** 并打开 **${targetDrone?.id || 'D01'}** 全息机载遥测 HUD：\n` +
               `• 电量 ${Number(targetDrone?.battery ?? 0).toFixed(1)}% · 健康分 ${targetDrone?.healthScore ?? 95} · 舱门/吊钩锁 ${targetDrone?.hatchLocked !== false ? '双保险已锁 ✓' : '未锁定 ⚠'}\n` +
               `• 当前暂无待翻牌接单任务；您可以先点击「Dijkstra 6:4 智能撮合」派单，体验完整的七项翻牌板出库闭环。`,
           speechText: waitOrder
-            ? `已切换至 B 岗，当前 ${waitOrder.droneId} 正在等待七项出库翻牌核验，机载电量、健康与风速校验全部正常。`
-            : `已切换至 B 岗并为您聚焦 ${targetDrone?.id || 'D01'} 机载全息遥测仪表，当前动力、空域与吊钩双锁状态正常。`,
+            ? `已切换至 D 岗，当前 ${waitOrder.droneId} 正在等待七项出库翻牌核验，机载电量、健康与风速校验全部正常。`
+            : `已切换至 D 岗并为您聚焦 ${targetDrone?.id || 'D01'} 机载全息遥测仪表，当前动力、空域与吊钩双锁状态正常。`,
           actions: [
             ...(targetDrone
               ? [{
@@ -1025,7 +1025,7 @@ export function YunyiAgentDock() {
 
       await streamReply(msgId, {
         activeAgent: 'analytics',
-        thinking: `解析全域问询「${q}」，并发汇总机队遥测快照、订单池状态、空域禁飞区与 A/D 经营健康度指标。`,
+        thinking: `解析全域问询「${q}」，并发汇总机队遥测快照、订单池状态、空域禁飞区与 A/B 经营健康度指标。`,
         tools: [
           {
             id: 't1',
@@ -1051,7 +1051,7 @@ export function YunyiAgentDock() {
         fullText:
           `📊 **彭城坝全域低空实时诊断报告**：\n` +
           `• **运力态势**：接入 **${totalD}** 架（待命 ${idleD} / 在飞 ${flyingD} / 老年机 ${agedD}），${meltdownOn ? '⚠ 当前处于气象熔断红锁中' : '空域通航正常'}，生效禁飞区 ${activeNfz} 处；\n` +
-          `• **订单履约**：待处理 **${pendingCnt}** 单 · 累计送达 **${deliveredCnt}** 单 · 待 B 岗七项翻牌 **${awaitingB.length}** 单；\n` +
+          `• **订单履约**：待处理 **${pendingCnt}** 单 · 累计送达 **${deliveredCnt}** 单 · 待 D 岗七项翻牌 **${awaitingB.length}** 单；\n` +
           `• **AI 建议**：${lowestBat ? `重点关注电量最低机体 **${lowestBat.id}**（当前 ${Math.round(lowestBat.battery)}%，位于 ${lowestBat.locationName}）；` : ''}可执行「Dijkstra 6:4 智能撮合」或「超载单四约束拆合」演示全链路协同。`,
         speechText: `彭城坝实时诊断完成。当前在网${totalD}架无人机，待命${idleD}架，在飞${flyingD}架，待处理订单${pendingCnt}单。${lowestBat ? `建议关注电量最低的${lowestBat.id}，剩余电量百分之${Math.round(lowestBat.battery)}。` : ''}`,
         actions: [
@@ -1062,9 +1062,9 @@ export function YunyiAgentDock() {
                 tone: 'warn' as const,
                 doneLabel: `✓ 已定位 ${lowestBat.id}`,
                 run: () => {
-                  switchRoleViaTab('B');
+                  switchRoleViaTab('D');
                   twinStore.pickDrone(lowestBat.id);
-                  return `已切换至 B 岗并定位 ${lowestBat.id}`;
+                  return `已切换至 D 岗并定位 ${lowestBat.id}`;
                 },
               }]
             : []),

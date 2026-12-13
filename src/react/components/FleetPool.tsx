@@ -5,7 +5,7 @@ import type { DroneSnapshot } from '../../types/twin';
 
 const KIND_STATUS: Record<string, string> = {
   idle: '待机可接单',
-  awaiting_b: '待B确认',
+  awaiting_b: '待D确认',
   awaiting_takeoff: '装货待起飞',
   awaiting_return: '卸货待返航',
   loading: '装货备飞',
@@ -15,7 +15,7 @@ const KIND_STATUS: Record<string, string> = {
   returning: '自动返航',
   landing: '缓降接地',
   charging: '充电中',
-  manual: 'B岗驾驶中',
+  manual: 'D岗驾驶中',
   standby: '备降离线',
   fault: '检修冻结/故障',
 };
@@ -269,7 +269,7 @@ export function FleetPool({
                     {d.status === 'returning' ? '🔴 熔断返航·就近降落' : '🔒 气象熔断·红锁'}
                   </span>
                 ) : isLocked ? (
-                  <span className="badge warn">🔒 B岗驾驶中·锁定</span>
+                  <span className="badge warn">🔒 D岗驾驶中·锁定</span>
                 ) : (
                   <span className={`badge ${bucket === 'red' ? 'bad' : bucket === 'blue' ? 'info' : d.isAged ? 'warn' : 'ok'}`}>
                     {KIND_STATUS[d.status] || d.status}
@@ -305,7 +305,7 @@ export function FleetPool({
     );
   }
 
-  // B 岗常规全量运力池视图（不受 C 岗三层演示态影响）
+  // D 岗常规全量运力池视图（不受 C 岗三层演示态影响）
   const list = approvedList;
   const buckets: Record<BucketKey, number> = { green: 0, blue: 0, gray: 0, yellow: 0, red: 0 };
   for (const d of list) buckets[isMeltdown ? 'red' : classifyPoolBucket(d)]++;
@@ -394,7 +394,7 @@ export function FleetPool({
                       {d.status === 'returning' ? '🔴 熔断返航·就近降落' : '🔒 气象熔断·红锁'}
                     </span>
                   ) : isLocked ? (
-                    <span className="badge warn">🔒 B岗驾驶中·锁定</span>
+                    <span className="badge warn">🔒 D岗驾驶中·锁定</span>
                   ) : (
                     <span className={`badge ${bucket === 'red' ? 'bad' : bucket === 'blue' ? 'info' : d.isAged ? 'warn' : 'ok'}`}>
                       {KIND_STATUS[d.status] || d.status}

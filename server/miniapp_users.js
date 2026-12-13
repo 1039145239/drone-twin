@@ -53,7 +53,7 @@ const DEMO_USERS = [
     certStatus: 'approved',
     certRealName: '王磊',
     certIdMasked: '5113**********6688',
-    certReviewedBy: 'D岗运营',
+    certReviewedBy: 'B岗运营',
     tag: '飞手/农户双栖',
     plots: [],
   },
@@ -478,6 +478,17 @@ async function deletePlot(query, userRow, body = {}) {
   return { ok: true, plots: plots.map(plotDto) };
 }
 
+const {evaluateCargoPurpose}=require('../shared/compliance.mjs');
+async function blockedPurposes(query,userId) {
+  const records=await query("SELECT extra FROM delivery_order WHERE status='pending' AND extra->>'$.userId' IS NOT NULL"+(userId?" AND extra->>'$.userId'=?":""),userId?[userId]:[]);
+  const blocked=new Map();
+  for(const row of records){
+    const extra=parseOrderExtra(row.extra);
+    const verdict=evaluateCargoPurpose({extra});
+    if(!verdict.ok)blocked.set(extra.userId,verdict.reason);
+  }
+  return blocked;
+}
 async function listAdminFarmers(query) {
   const rows = await query(`
     SELECT id, phone, name, village_name, role, cert_status, cert_real_name, cert_id_masked,
@@ -486,7 +497,13 @@ async function listAdminFarmers(query) {
     ORDER BY FIELD(cert_status, 'pending', 'rejected', 'unverified', 'approved'),
              COALESCE(cert_submitted_at, created_at) DESC
   `);
-  const farmers = rows.map(userDto);
+  const blocked=await blockedPurposes(query);
+  const credit=new Map((await query('SELECT user_id, credit_limit, credit_status FROM farmer_credit_profile')).map(p=>[p.user_id,p]));
+  const farmers = rows.map(row=>{
+    const profile=credit.get(row.id);
+    const canCredit=row.cert_status==='approved'&&!blocked.has(row.id)&&(!profile||profile.credit_status==='active');
+    return {...userDto(row),canCredit,creditLimit:canCredit?Number(profile?.credit_limit??2000):0,purposeBlock:blocked.get(row.id)||null};
+  });
   return {
     ok: true,
     farmers,
@@ -507,7 +524,7 @@ async function judgeFarmerCert({ userId, decision, reason, actorRole }) {
   const rejectReason = decision === 'rejected'
     ? (String(reason || '').trim().slice(0, 255) || '实名信息或所属村社核验未通过')
     : '';
-  const actor = actorRole === 'D' ? 'D岗运营' : 'A岗运营';
+  const actor = actorRole === 'B' ? 'B岗运营' : 'A岗运营';
   const now = new Date();
 
   const { farmer, tokens } = await transaction(async (tx) => {
@@ -516,6 +533,7 @@ async function judgeFarmerCert({ userId, decision, reason, actorRole }) {
     if (!row.cert_real_name || !row.cert_id_masked || row.cert_status === 'unverified') {
       throw httpError('该农户尚未提交实名认证资料（真实姓名与身份证号），不可审核操作', 400);
     }
+    if(decision==='approved'&&(await blockedPurposes(tx,uid)).has(uid))throw httpError('用途白名单拦截，请先处理违规订单',409);
     if (row.cert_status === decision) {
       throw httpError(decision === 'approved' ? '该农户已通过实名审核，无需重复通过' : '该农户当前已处于驳回状态', 409);
     }

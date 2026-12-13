@@ -19,7 +19,7 @@ function formatSubmitTime(iso?: string): string {
 interface FarmerAuditSectionProps {
   data: FarmerListResponse | null;
   filter: string;
-  actorRole: 'A' | 'D';
+  actorRole: 'A' | 'B';
   title?: string;
   fillHeight?: boolean;
   onFilterChange: (nextFilter: string) => void;
@@ -76,7 +76,7 @@ export function FarmerAuditSection({
             <h3 className="dv-box-title" style={{ color: '#fde68a' }}>
               ⏳ 待审农户实名与挂账队列 ({pendingList.length} 人)
             </h3>
-            <span className="dv-box-meta">小程序实名申报 · 通过后解锁「先干活后挂账」</span>
+            <span className="dv-box-meta">实名与用途同源校验 · 违规不进波次 · 合规后授信</span>
           </div>
           <div style={{ maxHeight: fillHeight ? 132 : undefined, overflowY: fillHeight ? 'auto' : undefined }}>
             {pendingList.map((f) => (
@@ -94,7 +94,7 @@ export function FarmerAuditSection({
                   </span>
                 </div>
                 <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                  <button type="button" className="ctrl small go" onClick={() => void judgeFarmer(f.id, 'approved')}>
+                  <button type="button" className="ctrl small go" disabled={!!f.purposeBlock} onClick={() => void judgeFarmer(f.id, 'approved')}>
                     ✓ 通过挂账资格
                   </button>
                   <button type="button" className="ctrl small danger" onClick={() => void judgeFarmer(f.id, 'rejected')}>
@@ -148,11 +148,11 @@ export function FarmerAuditSection({
           <table className={`wb-table${fillHeight ? ' wb-table-compact' : ''}`}>
             <thead>
               <tr>
-                <th>用户/账号</th>
+                <th>编号 / 农户姓名</th>
                 <th>手机号</th>
                 <th>所属村社</th>
                 <th>申报实名 / 证件</th>
-                <th>状态</th>
+                <th>用途白名单</th><th>授信额度</th><th>审核状态</th>
                 <th>审核人/备注</th>
                 <th>操作</th>
               </tr>
@@ -178,7 +178,9 @@ export function FarmerAuditSection({
                         </div>
                       </td>
                       <td>
-                        <span className={`badge ${cls}`}>{txt}</span>
+                        <span title={f.purposeBlock||''} className={f.purposeBlock?'badge bad':'badge ok'}>{f.purposeBlock?'用途拦截':'无拦截'}</span>
+                      </td><td>¥{f.creditLimit??0}</td><td>
+                        <span className={f.purposeBlock?'badge bad':'badge '+cls}>{f.purposeBlock?'用途拦截':f.certStatus==='approved'?'合规通过':txt}</span>
                       </td>
                       <td>
                         {f.certReviewedBy || '—'}
@@ -191,7 +193,7 @@ export function FarmerAuditSection({
                       <td style={{ whiteSpace: 'nowrap' }}>
                         {f.certStatus === 'pending' && f.certRealName && f.certIdMasked ? (
                           <>
-                            <button type="button" className="cmd tiny" onClick={() => void judgeFarmer(f.id, 'approved')}>
+                            <button type="button" className="cmd tiny" disabled={!!f.purposeBlock} onClick={() => void judgeFarmer(f.id, 'approved')}>
                               通过
                             </button>{' '}
                             <button type="button" className="cmd tiny warn" onClick={() => void judgeFarmer(f.id, 'rejected')}>
@@ -203,7 +205,7 @@ export function FarmerAuditSection({
                             撤销/驳回
                           </button>
                         ) : f.certStatus === 'rejected' && f.certRealName && f.certIdMasked ? (
-                          <button type="button" className="cmd tiny" onClick={() => void judgeFarmer(f.id, 'approved')}>
+                          <button type="button" className="cmd tiny" disabled={!!f.purposeBlock} onClick={() => void judgeFarmer(f.id, 'approved')}>
                             复核通过
                           </button>
                         ) : (
@@ -215,7 +217,7 @@ export function FarmerAuditSection({
                 })
               ) : (
                 <tr>
-                  <td colSpan={7} className="muted" style={{ textAlign: 'center', padding: 16 }}>
+                  <td colSpan={9} className="muted" style={{ textAlign: 'center', padding: 16 }}>
                     暂无匹配农户账号
                   </td>
                 </tr>

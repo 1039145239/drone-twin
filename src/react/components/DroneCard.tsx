@@ -4,7 +4,7 @@ import type { AdminRole } from '../../types/twin';
 
 const KIND_STATUS: Record<string, string> = {
   idle: '待机可接单',
-  awaiting_b: '待B确认',
+  awaiting_b: '待D确认',
   loading: '装货备飞',
   takeoff: '起飞爬升',
   enroute: '航线巡航',
@@ -12,7 +12,7 @@ const KIND_STATUS: Record<string, string> = {
   returning: '自动返航',
   landing: '进场降落',
   charging: '充电中',
-  manual: 'B岗驾驶中',
+  manual: 'D岗驾驶中',
   standby: '备降离线',
   fault: '维修/故障',
 };
@@ -33,7 +33,7 @@ export function DroneCard({ role }: { role: AdminRole }) {
   const rows: Array<[string, string]> = [
     [
       '系统状态',
-      (d.manual ? '🔒 B岗驾驶中·锁定' : KIND_STATUS[d.status] || d.status) + (d.isAged ? ' (老年机·远距离降权)' : ''),
+      (d.manual ? '🔒 D岗驾驶中·锁定' : KIND_STATUS[d.status] || d.status) + (d.isAged ? ' (老年机·远距离降权)' : ''),
     ],
     [
       '剩余电量 / 续航',

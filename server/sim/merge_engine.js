@@ -18,7 +18,7 @@ const { haversine, planSafePath } = require('./pathfinding');
 const { assign, getDispatchOrder, getMaxApprovedPayloadKg, scoreCandidates } = require('./dispatch_engine');
 
 function resolveOverrideFlag(order, droneId, mode) {
-  const cands = scoreCandidates(order, { mode });
+  const cands = scoreCandidates({...order,confirmStatus:'confirmed'}, { mode });
   const hit = cands.find((c) => c.drone === droneId);
   return Boolean(hit && hit.reject && hit.businessOverrideEligible);
 }
@@ -82,6 +82,15 @@ function planSegment(a, b, allowStartInside = false) {
   return planSafePath({ lat: aLat, lon: aLon }, { lat: bLat, lon: bLon }, { allowStartInside });
 }
 
+function routeLength(points) {
+  let total = 0;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i];
+    total += haversine(Number(a.lat), Number(a.lon), Number(b.lat), Number(b.lon));
+  }
+  return total;
+}
+
 function isChainedOrder(orderId) {
   for (const d of state.drones.values()) {
     if (Array.isArray(d.chainedOrders) && d.chainedOrders.some((x) => x.orderId === orderId)) {
@@ -112,7 +121,8 @@ function estimateMarginalCostYuan(extraPhysicalDistM, modelName) {
 function checkOrderTimeWindow(order, durationMs, now) {
   const bookingErr = checkBooking(order, now, durationMs);
   if (bookingErr) return bookingErr;
-  if (order.etaTargetAt && now + durationMs > order.etaTargetAt) {
+  const cutoff = order.etaTargetAt || Date.parse(order.deadline || order.extra?.promise_time);
+  if (cutoff && now + durationMs > cutoff) {
     return '合并送达将超出承诺时效';
   }
   return null;
@@ -136,7 +146,33 @@ function formatOrderBrief(o) {
   };
 }
 
-function evaluateCandidateChain({
+// 仅在一次快照内复用同一段路径和同一时长的档期结果，下一帧及派发前全部重算。
+function createMergeContext() {
+  const now = Date.now();
+  const paths = new Map();
+  const slots = new Map();
+  return {
+    now,
+    segment(from, to, first) {
+      const key = [from.lat, from.lon, to.lat, to.lon, first].join(',');
+      if (!paths.has(key)) paths.set(key, planSegment(from, to, first));
+      return paths.get(key);
+    },
+    roster(profile, duration) {
+      let byDuration = slots.get(profile);
+      if (!byDuration) {
+        byDuration = new Map();
+        slots.set(profile, byDuration);
+      }
+      if (!byDuration.has(duration)) {
+        byDuration.set(duration, checkRoster(profile.weeklySlots, now, duration));
+      }
+      return byDuration.get(duration);
+    },
+  };
+}
+
+function evaluateCandidateChain(context, {
   mergeType,
   sceneTitle,
   sceneBadge,
@@ -153,17 +189,16 @@ function evaluateCandidateChain({
   combinedWeightKg,
   corridorPass,
   corridorNote,
+  additional = [],
 }) {
-  const now = Date.now();
-  const segments = [];
+  const { now } = context;
   let totalPhysicalM = 0;
   let allPathOk = !state.weatherMeltdown.active;
   let pathDetoured = false;
   let pathBlocker = state.weatherMeltdown.active ? '气象熔断停飞' : null;
 
   for (let i = 0; i < waypointPorts.length - 1; i++) {
-    const seg = planSegment(waypointPorts[i], waypointPorts[i + 1], i === 0);
-    segments.push(seg);
+    const seg = context.segment(waypointPorts[i], waypointPorts[i + 1], i === 0);
     totalPhysicalM += seg.ok
       ? seg.distM
       : haversine(Number(waypointPorts[i].lat), Number(waypointPorts[i].lon), Number(waypointPorts[i + 1].lat), Number(waypointPorts[i + 1].lon));
@@ -199,27 +234,30 @@ function evaluateCandidateChain({
   // 3) 载荷 & 时效 & 空域服务权限校验
   const maxPayloadKg = Number(prof.maxPayloadKg || 50);
   const payloadOk = combinedWeightKg <= maxPayloadKg;
-  const loadFactorPct = Math.min(100, Math.round((combinedWeightKg / Math.max(1, maxPayloadKg)) * 100));
+  const loadFactorPct = Math.round((combinedWeightKg / Math.max(1, maxPayloadKg)) * 100);
   const estDurationMs = Math.ceil((totalPhysicalM / CRUISE_MPS + 90) * 1000);
-  const rosterErr = checkRoster(prof.weeklySlots, now, estDurationMs);
+  const rosterErr = context.roster(prof, estDurationMs) ||
+    [primaryOrder,secondaryOrder,...additional].filter(Boolean).map(o=>checkBooking(o,now,estDurationMs)).find(Boolean);
   const primaryTimeErr = primaryOrder ? checkOrderTimeWindow(primaryOrder, estDurationMs, now) : null;
-  const secondaryTimeErr = checkOrderTimeWindow(secondaryOrder, estDurationMs, now);
+  const secondaryTimeErr = [secondaryOrder,...additional].map(o=>checkOrderTimeWindow(o,estDurationMs,now)).find(Boolean);
   const portIds = [
     drone.home?.id,
     primaryOrder?.from_port,
     primaryOrder?.to_port,
     secondaryOrder.from_port,
     secondaryOrder.to_port,
+    ...additional.map(o=>o.to_port),
   ].filter(Boolean);
   const permErrs = [
     ...(primaryOrder ? checkProfilePermission(prof, state.ports, portIds, primaryOrder.extra?.serviceType || 'lift') : []),
-    ...checkProfilePermission(prof, state.ports, portIds, secondaryOrder.extra?.serviceType || 'lift'),
+    ...[secondaryOrder,...additional].flatMap(o=>checkProfilePermission(prof,state.ports,portIds,o.extra?.serviceType||'lift')),
   ];
-  const etaOk = !rosterErr && !primaryTimeErr && !secondaryTimeErr && !permErrs.length;
+  const etaOk = !primaryTimeErr && !secondaryTimeErr && !permErrs.length;
   const etaReason = primaryTimeErr || secondaryTimeErr || rosterErr || permErrs[0] || `预计 ${Math.max(2, Math.round(estDurationMs / 60000))} 分钟送达`;
 
   // 4) 成本（增量毛利 >= 0）
-  const secondaryRevenue = Number(orderQuote(secondaryOrder, state.ports) || 0);
+  const secondaryRevenue = Number([secondaryOrder, ...additional]
+    .reduce((sum, order) => sum + Number(orderQuote(order, state.ports) || 0), 0).toFixed(2));
   const incrementalCost = estimateMarginalCostYuan(incrementalPhysicalDistM, prof.model || drone.model);
   const deltaMargin = Number((secondaryRevenue - incrementalCost).toFixed(2));
   const costOk = deltaMargin >= 0;
@@ -311,9 +349,13 @@ function evaluateCandidateChain({
     canMerge = costOk && batteryOk && pathOk && payloadEtaOk && corridorPass && sameDir;
   }
 
-  const pairKey = `${mergeType}:${primaryOrder ? primaryOrder.id : drone.id}:${secondaryOrder.id}:${drone.id}`;
+  checks.schedule = { ok: !rosterErr, label: '档期冲突', detail: rosterErr || '本架次全程在可用档期内' };
+  if (rosterErr) rejectReasons.push(rosterErr);
+  canMerge = canMerge && !rosterErr;
+  const pairKey = `${mergeType}:${primaryOrder ? primaryOrder.id : drone.id}:${secondaryOrder.id}:${drone.id}` + additional.map(o=>'+'+o.id).join('');
   return {
     pairKey,
+    additionalOrders: additional.map(formatOrderBrief),
     mergeType,
     sceneTitle,
     sceneBadge,
@@ -349,7 +391,7 @@ function evaluateCandidateChain({
   };
 }
 
-function pickBestIdleDroneForMerge(requiredWeightKg, anchorPort) {
+function pickBestIdleDroneForMerge(context, requiredWeightKg, anchorPort) {
   let best = null;
   let bestScore = -Infinity;
   for (const d of state.drones.values()) {
@@ -359,7 +401,7 @@ function pickBestIdleDroneForMerge(requiredWeightKg, anchorPort) {
     if (Number(prof.maxPayloadKg || 50) < requiredWeightKg) continue;
     if (Number(prof.healthScore || 0) < B_MIN_HEALTH) continue;
     const dist = anchorPort ? haversine(Number(d.lat), Number(d.lon), Number(anchorPort.lat), Number(anchorPort.lon)) : 0;
-    const score = Number(d.battery || 0) * 2 - dist * 0.04 - (Number(prof.batteryCycles || 0) > 180 ? 35 : 0);
+    const score = (context.roster(prof, 90000)?-100000:0) + Number(d.battery || 0) * 2 - dist * 0.04 - (Number(prof.batteryCycles || 0) > 180 ? 35 : 0);
     if (score > bestScore) {
       bestScore = score;
       best = { drone: d, prof };
@@ -369,6 +411,7 @@ function pickBestIdleDroneForMerge(requiredWeightKg, anchorPort) {
 }
 
 function computeMergeSuggestions(opts = {}) {
+  const context = createMergeContext();
   ensureMergeState();
   const proximityM = Number.isFinite(Number(opts.proximityM))
     ? Math.max(100, Math.min(2000, Math.round(Number(opts.proximityM))))
@@ -381,7 +424,8 @@ function computeMergeSuggestions(opts = {}) {
   const pendingValid = state.orders.filter((o) =>
     o.status === 'pending' &&
     !o._assigning &&
-    !o._splitting &&
+    !o._splitting && !o._updatingControl &&
+    !(o.extra?.paymentRequired && o.paymentStatus!=='succeeded') &&
     !o.extra?.splitGroupId &&
     !isChainedOrder(o.id) &&
     Number(o.weight_kg || 0) <= maxCap &&
@@ -389,10 +433,10 @@ function computeMergeSuggestions(opts = {}) {
   );
 
   // ---------------- 场景 A：作业前捎带（植保/打药/撒肥/巡田 + 顺路包裹） ----------------
-  const workOrders = state.orders.filter((o) => {
+  const workOrders = pendingValid.filter((o) => {
     const svc = String(o.extra?.serviceType || 'lift').toLowerCase();
     return ['spray', 'spread', 'patrol'].includes(svc) &&
-      ['pending', 'awaiting_b', 'assigned', 'in_flight'].includes(o.status) &&
+      o.status==='pending' && !o._assigning &&
       evaluateCargoPurpose(o).ok;
   });
   const piggybackParcels = pendingValid.filter((o) => {
@@ -410,13 +454,14 @@ function computeMergeSuggestions(opts = {}) {
       continue;
     }
     if (!drone) {
-      const picked = pickBestIdleDroneForMerge(Number(work.weight_kg || 10), wFrom);
+      const picked = pickBestIdleDroneForMerge(context, Number(work.weight_kg || 10), wFrom);
       if (!picked) continue;
       drone = picked.drone;
       prof = picked.prof;
     }
 
     for (const parcel of piggybackParcels) {
+      if(parcel.extra?.batch!==work.extra?.batch||parcel.extra?.wave!==work.extra?.wave)continue;
       if (parcel.id === work.id) continue;
       const pFrom = state.ports.get(parcel.from_port);
       const pTo = state.ports.get(parcel.to_port);
@@ -437,10 +482,8 @@ function computeMergeSuggestions(opts = {}) {
         haversine(Number(wFrom.lat), Number(wFrom.lon), Number(wTo.lat), Number(wTo.lon)) +
         haversine(Number(wTo.lat), Number(wTo.lon), Number(drone.home.lat), Number(drone.home.lon));
 
-      // 先取送顺路包裹 -> 再赴植保作业点 -> 回巢（或已起飞作业机先完成当前段再顺路取送）
-      const waypoints = work.status === 'pending'
-        ? [startPt, pFrom, pTo, wFrom, wTo, drone.home]
-        : [startPt, wTo, pFrom, pTo, drone.home];
+      // 两处货物全部装齐后再逐站交付。
+      const waypoints = [startPt, pFrom, wFrom, pTo, wTo, drone.home];
       let mergedPhys = 0;
       for (let i = 0; i < waypoints.length - 1; i++) {
         mergedPhys += haversine(Number(waypoints[i].lat), Number(waypoints[i].lon), Number(waypoints[i + 1].lat), Number(waypoints[i + 1].lon));
@@ -448,7 +491,7 @@ function computeMergeSuggestions(opts = {}) {
       const incPhys = Math.max(0, mergedPhys - basePhys);
       const detourRatio = basePhys > 1 ? incPhys / basePhys : 0;
 
-      // 只要满足顺路走廊（增量<=20%）或就近站点（<=proximityM），进入四道校验候选
+      // 只要满足顺路走廊（增量<=20%）或就近站点（<=proximityM），进入五道校验候选
       const nearEnough = minAnchorLogicalM <= proximityM;
       const withinCorridor = detourRatio <= MAX_DETOUR_RATIO;
       if (!nearEnough && detourRatio > 0.35) continue;
@@ -460,7 +503,7 @@ function computeMergeSuggestions(opts = {}) {
           ? `起终点就近命中 (${Math.round(minAnchorLogicalM)}m ≤ ${proximityM}m) · 同向捎带`
           : `绕行增量 ${Math.round(detourRatio * 100)}% 超出 20% 走廊阈值`;
 
-      const item = evaluateCandidateChain({
+      const item = evaluateCandidateChain(context, {
         mergeType: 'pre_work_piggyback',
         sceneTitle: '场景 A · 作业前顺路捎带',
         sceneBadge: '作业前捎带',
@@ -474,7 +517,7 @@ function computeMergeSuggestions(opts = {}) {
         sameDir,
         minAnchorLogicalM,
         proximityM,
-        combinedWeightKg: Math.max(Number(work.weight_kg || 0), Number(parcel.weight_kg || 0)),
+        combinedWeightKg: Number(work.weight_kg || 0) + Number(parcel.weight_kg || 0),
         corridorPass,
         corridorNote,
       });
@@ -488,7 +531,7 @@ function computeMergeSuggestions(opts = {}) {
 
   // ---------------- 场景 B：回程填空返（返航途中顺路接新单，消灭空返） ----------------
   const returningDrones = [...state.drones.values()].filter((d) =>
-    ['returning', 'awaiting_return', 'delivering'].includes(d.phase) &&
+    ['returning', 'awaiting_return'].includes(d.phase) && !d.loadedStops?.length &&
     (!Array.isArray(d.chainedOrders) || d.chainedOrders.length === 0) &&
     droneComplianceOk(d, state.profiles.get(d.id))
   );
@@ -530,7 +573,7 @@ function computeMergeSuggestions(opts = {}) {
           ? `距返航点/母巢 ${Math.round(minAnchorLogicalM)}m (≤${proximityM}m) · 顺路填空返`
           : `返航绕行 ${Math.round(detourRatio * 100)}% 超出 20% 阈值`;
 
-      const item = evaluateCandidateChain({
+      const item = evaluateCandidateChain(context, {
         mergeType: 'return_backhaul',
         sceneTitle: '场景 B · 回程顺路填空返',
         sceneBadge: '回程填空返',
@@ -557,11 +600,13 @@ function computeMergeSuggestions(opts = {}) {
   }
 
   // ---------------- 场景 C（文档三）：订单池散单拼满载 ----------------
-  const scatterOrders = pendingValid.filter((o) => Number(o.weight_kg || 0) <= Math.floor(maxCap * 0.8));
+  const scatterOrders = pendingValid.filter(o=>['lift','downlink'].includes(o.extra?.serviceType||'lift') && Number(o.weight_kg)>0 && Number(o.weight_kg)<maxCap);
+  const expanded=new Set();
   for (let i = 0; i < scatterOrders.length; i++) {
     for (let j = i + 1; j < scatterOrders.length; j++) {
       const o1 = scatterOrders[i];
       const o2 = scatterOrders[j];
+      if(o1.extra?.wave!==o2.extra?.wave||o1.extra?.batch!==o2.extra?.batch)continue;
       const f1 = state.ports.get(o1.from_port);
       const t1 = state.ports.get(o1.to_port);
       const f2 = state.ports.get(o2.from_port);
@@ -586,7 +631,7 @@ function computeMergeSuggestions(opts = {}) {
       const combinedWeight = Number(first.weight_kg || 0) + Number(second.weight_kg || 0);
 
       // 优先挑选刚好能装下两单的空闲合规机；若全队均超载，仍用最大机型算一遍用于展示「超载不硬拼」原因
-      const picked = pickBestIdleDroneForMerge(combinedWeight, firstFrom) || pickBestIdleDroneForMerge(1, firstFrom);
+      const picked = pickBestIdleDroneForMerge(context, combinedWeight, firstFrom) || pickBestIdleDroneForMerge(context, 1, firstFrom);
       if (!picked) continue;
 
       const { drone, prof } = picked;
@@ -595,47 +640,64 @@ function computeMergeSuggestions(opts = {}) {
         ? [startPt, firstFrom, firstTo, drone.home]
         : [startPt, firstFrom, firstTo, secondTo, drone.home];
 
-      const separatePhys =
-        haversine(startPt.lat, startPt.lon, Number(firstFrom.lat), Number(firstFrom.lon)) +
-        d1 +
-        haversine(Number(firstTo.lat), Number(firstTo.lon), Number(drone.home.lat), Number(drone.home.lon)) +
-        haversine(Number(drone.home.lat), Number(drone.home.lon), Number(f2.lat), Number(f2.lon)) +
-        d2 +
-        haversine(Number(secondTo.lat), Number(secondTo.lon), Number(drone.home.lat), Number(drone.home.lon));
-
-      let mergedPhys = 0;
-      for (let k = 0; k < waypoints.length - 1; k++) {
-        mergedPhys += haversine(Number(waypoints[k].lat), Number(waypoints[k].lon), Number(waypoints[k + 1].lat), Number(waypoints[k + 1].lon));
-      }
+      if (!sameOrigin) waypoints.splice(2, 0, state.ports.get(second.from_port));
+      // 增量以原单单飞为基线，节省里程以两单各飞一趟为基线。
+      const primaryPhys = routeLength([startPt, firstFrom, firstTo, drone.home]);
+      const separatePhys = primaryPhys + routeLength([drone.home, state.ports.get(second.from_port), secondTo, drone.home]);
+      const mergedPhys = routeLength(waypoints);
       const savedPhys = Math.max(0, separatePhys - mergedPhys);
       const destGapLogicalM = haversine(Number(firstTo.lat), Number(firstTo.lon), Number(secondTo.lat), Number(secondTo.lon)) * DISTANCE_SCALE;
 
-      const corridorNote = firstTo.id === secondTo.id
+      const corridorNote = !sameOrigin ? `就近取货 · 终点间距 ${Math.round(destGapLogicalM)}m` : firstTo.id === secondTo.id
         ? `同起同终拼满载 · 省空驶 ${((savedPhys * DISTANCE_SCALE) / 1000).toFixed(2)}km`
         : `同起点顺路串送 · 终点间距 ${Math.round(destGapLogicalM)}m · 省空驶 ${((savedPhys * DISTANCE_SCALE) / 1000).toFixed(2)}km`;
 
-      const item = evaluateCandidateChain({
+      const candidate = {
         mergeType: 'scatter_consolidation',
-        sceneTitle: '散单拼满载 · 同向串飞',
+        sceneTitle: '散单拼满载 · 同机分送',
         sceneBadge: '散单拼满载',
         drone,
         prof,
         primaryOrder: first,
         secondaryOrder: second,
         waypointPorts: waypoints,
-        basePhysicalDistM: Math.max(separatePhys, 100),
-        incrementalPhysicalDistM: Math.max(0, mergedPhys - (separatePhys - savedPhys)),
+        basePhysicalDistM: primaryPhys,
+        incrementalPhysicalDistM: Math.max(0, mergedPhys - primaryPhys),
         sameDir: true,
         minAnchorLogicalM: destGapLogicalM,
         proximityM,
         combinedWeightKg: combinedWeight,
         corridorPass: true,
         corridorNote,
-      });
-
+      };
+      const item=evaluateCandidateChain(context, candidate);
       if (!state.ignoredMergePairs.has(item.pairKey) && !seenKeys.has(item.pairKey)) {
         seenKeys.add(item.pairKey);
         suggestions.push(item);
+      }
+      // 同一取货点沿已选走廊继续装货。保留双单候选，额外订单必须逐单展示并确认。
+      if(sameOrigin && item.canMerge && !expanded.has(first.id)){
+        const additional=[];
+        let load=combinedWeight;
+        for(const other of scatterOrders){
+          if(other===first||other===second||other.from_port!==first.from_port||
+             other.extra?.wave!==first.extra?.wave||other.extra?.batch!==first.extra?.batch||
+             load+Number(other.weight_kg)>Number(prof.maxPayloadKg))continue;
+          const dest=state.ports.get(other.to_port);
+          if(!dest||!isSameDirection(firstFrom,secondTo,firstFrom,dest))continue;
+          load+=Number(other.weight_kg);
+          additional.push(other);
+          if(additional.length===6)break;
+        }
+        if(additional.length){
+          expanded.add(first.id);
+          const waypointPorts = [...waypoints.slice(0, -1), ...additional.map(o => state.ports.get(o.to_port)), drone.home];
+          const chain=evaluateCandidateChain(context, {...candidate,additional,combinedWeightKg:load,
+            waypointPorts, incrementalPhysicalDistM: Math.max(0, routeLength(waypointPorts) - primaryPhys),
+            corridorNote:'同点装载 · 依次送达 '+(additional.length+2)+' 单'});
+          const signature=[first.id,second.id,...additional.map(o=>o.id)].sort().join(',');
+          if(chain.canMerge&&!seenKeys.has(signature)&&!state.ignoredMergePairs.has(chain.pairKey)){seenKeys.add(signature);suggestions.push(chain)}
+        }
       }
     }
   }
@@ -643,12 +705,12 @@ function computeMergeSuggestions(opts = {}) {
   // 排序：可合并优先，其次按顺路场景优先级与增量毛利/满载率排序，最多返回 6 条避免撑爆右栏
   suggestions.sort((a, b) => {
     if (a.canMerge !== b.canMerge) return a.canMerge ? -1 : 1;
-    return (b.metrics.deltaMargin || 0) - (a.metrics.deltaMargin || 0);
+    return b.additionalOrders.length-a.additionalOrders.length || (b.metrics.deltaMargin || 0) - (a.metrics.deltaMargin || 0);
   });
 
   return {
     proximityM,
-    suggestions: suggestions.slice(0, 6),
+    suggestions: opts.includeAll ? suggestions : suggestions.slice(0, 6),
   };
 }
 
@@ -666,7 +728,7 @@ function setMergeProximity(proximityM) {
   return computeMergeSuggestions({ proximityM: next });
 }
 
-async function executeMergedDispatch({ primaryOrderId, secondaryOrderId, droneId, mergeType, mode = 'auto' }) {
+async function executeMergedDispatch({ pairKey, primaryOrderId, secondaryOrderId, droneId, mergeType, mode = 'auto' }) {
   ensureMergeState();
   const secondary = await getDispatchOrder(secondaryOrderId);
   if (secondary.status !== 'pending') {
@@ -681,19 +743,20 @@ async function executeMergedDispatch({ primaryOrderId, secondaryOrderId, droneId
     throw dispatchConflict(`副单 ${secondary.id} 未通过用途合规闸门，严禁合并派单`);
   }
 
-  // 强制重算四道校验，防止绕过前端直接调接口硬拼
-  const current = computeMergeSuggestions();
+  // 强制重算五道校验，防止绕过前端直接调接口硬拼
+  await loadModelCostMap(query).then(m=>{state.modelCosts=m}).catch(()=>{});
+  const current = computeMergeSuggestions({includeAll:true});
   const matched = current.suggestions.find((s) =>
+    (pairKey ? s.pairKey===pairKey : !s.additionalOrders.length) &&
     s.mergeType === mergeType &&
     s.droneId === droneId &&
     s.secondaryOrder.id === secondaryOrderId &&
     ((s.primaryOrder?.id || null) === (primaryOrderId || null))
   );
-  if (matched && !matched.canMerge) {
-    throw dispatchConflict(`四道校验未通过，禁止硬拼：${matched.rejectReason || '存在受限项'}`);
+  if (!matched) throw dispatchConflict('拼单建议已过期，请刷新重试');
+  if (!matched.canMerge) {
+    throw dispatchConflict(`五道校验未通过，禁止硬拼：${matched.rejectReason || '存在受限项'}`);
   }
-
-  await loadModelCostMap(query).then((m) => { state.modelCosts = m; }).catch(() => {});
 
   const effectiveMode = mode === 'confirm_b' ? 'confirm_b' : 'auto';
   if (!Array.isArray(d.chainedOrders)) d.chainedOrders = [];
@@ -721,6 +784,7 @@ async function executeMergedDispatch({ primaryOrderId, secondaryOrderId, droneId
       allowHeld: true,
       businessOverride: resolveOverrideFlag(secondary, d.id, effectiveMode),
     });
+    d.mergeIds=[secondary.id];
     pushAlert(
       'info',
       'MERGE_BACKHAUL',
@@ -741,79 +805,17 @@ async function executeMergedDispatch({ primaryOrderId, secondaryOrderId, droneId
     throw dispatchConflict(`主单 ${primary.id} 未通过用途合规闸门，严禁合并派单`);
   }
 
-  // 场景 A 若主单尚未派单：先派顺路包裹，再自动串飞植保主单（“先取顺路包裹送包裹 -> 再作业，一机两单”）
-  // 场景 C 若两单均 pending：先派近点主单，再自动串飞第二单（“一机同向串飞拼满载”）
+  // 一次锁定整组订单，所有取货点在首个交付点之前。
   if (primary.status === 'pending' && d.phase === 'idle') {
     const firstOrder = mergeType === 'pre_work_piggyback' ? secondary : primary;
     const secondOrder = mergeType === 'pre_work_piggyback' ? primary : secondary;
 
-    firstOrder.confirmStatus = 'confirmed';
-    firstOrder.hold = false;
-    secondOrder.confirmStatus = 'confirmed';
-    secondOrder.hold = true;
-    await query("UPDATE delivery_order SET confirm_status='confirmed', dispatch_hold=0 WHERE id=? AND status='pending'", [firstOrder.id]);
-    await query("UPDATE delivery_order SET confirm_status='confirmed', dispatch_hold=1 WHERE id=? AND status='pending'", [secondOrder.id]);
-
     const res = await assign(d, firstOrder, 2, effectiveMode, {
-      allowHeld: true,
-      businessOverride: resolveOverrideFlag(firstOrder, d.id, effectiveMode),
+      allowHeld: true, businessOverride: resolveOverrideFlag(firstOrder, d.id, effectiveMode),
+      companions: [secondOrder,...await Promise.all(matched.additionalOrders.map(o=>getDispatchOrder(o.id)))],
     });
-    d.chainedOrders.push({
-      orderId: secondOrder.id,
-      mode: 'auto',
-      mergeType,
-      label: mergeType === 'pre_work_piggyback' ? '作业前捎带·续飞主单' : '散单拼满载·续飞第二单',
-    });
-
-    pushAlert(
-      'info',
-      mergeType === 'pre_work_piggyback' ? 'MERGE_PRE_WORK' : 'MERGE_SCATTER',
-      `${d.id} 已确认一机两单合并串飞`,
-      `先执飞 ${firstOrder.id}，送达后自动无缝衔接 ${secondOrder.id}（同机串飞、逐单回单结算）`,
-      d.id,
-      firstOrder.id,
-      false
-    );
     logEvent('dispatch', 1, d.id, { action: mergeType, firstOrderId: firstOrder.id, secondOrderId: secondOrder.id });
-    return {
-      ok: true,
-      mergeType,
-      drone: d.id,
-      dispatchedOrderId: firstOrder.id,
-      chainedOrderId: secondOrder.id,
-      ...res,
-    };
-  }
-
-  // 若主单已在执飞 / 待 B 确认，将顺路副单挂载到该机的串飞队列，原单完单后自动无缝衔接起飞
-  if (['awaiting_b', 'assigned', 'in_flight'].includes(primary.status) && primary.assignedDrone === d.id) {
-    secondary.confirmStatus = 'confirmed';
-    secondary.hold = true;
-    await query("UPDATE delivery_order SET confirm_status='confirmed', dispatch_hold=1 WHERE id=? AND status='pending'", [secondary.id]);
-    d.chainedOrders.push({
-      orderId: secondary.id,
-      mode: 'auto',
-      mergeType,
-      label: '顺路捎带·完单无缝衔接',
-    });
-    pushAlert(
-      'info',
-      'MERGE_CHAINED',
-      `${d.id} 已挂接顺路合并单 ${secondary.id}`,
-      `主单 ${primary.id} 完成后将自动衔接执飞顺路单 ${secondary.id}，免返巢直飞提效`,
-      d.id,
-      secondary.id,
-      false
-    );
-    logEvent('dispatch', 1, d.id, { action: `${mergeType}_chained`, primaryOrderId: primary.id, secondaryOrderId: secondary.id });
-    return {
-      ok: true,
-      mergeType,
-      drone: d.id,
-      dispatchedOrderId: primary.id,
-      chainedOrderId: secondary.id,
-      chained: true,
-    };
+    return { ok: true, mergeType, ...res, orderIds:[...d.mergeIds], dispatchedOrderId: firstOrder.id, chainedOrderId: secondOrder.id };
   }
 
   throw dispatchConflict(`主单 ${primary.id} 或机体 ${d.id} 状态已变更，请刷新后重试`);

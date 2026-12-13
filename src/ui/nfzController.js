@@ -192,7 +192,7 @@ export function createNfzController({ THREE, scene, canvas, camera, raycaster, n
     const coordEl = document.getElementById('coord');
     if (coordEl && coordEl.textContent.includes('手绘禁飞区')) coordEl.classList.remove('on');
     document.body.classList.remove('nfz-drawing-overlay');
-    if (nfzReturnRole === 'D') {
+    if (nfzReturnRole === 'B') {
       nfzReturnRole = null;
       window.dispatchEvent(new CustomEvent('twin:nfz-done'));
     }
@@ -261,9 +261,9 @@ export function createNfzController({ THREE, scene, canvas, camera, raycaster, n
       const data = await r.json();
       const banner = document.getElementById('role-switch-banner');
       if (banner && data?.zone) {
-        banner.textContent = prevReturn === 'D'
+        banner.textContent = prevReturn === 'B'
           ? `✓ 已生成自定义禁飞区「${data.zone.name}」(${data.zone.id})`
-          : `✓ 已生成自定义禁飞区「${data.zone.name}」(${data.zone.id}) · 切至 D 岗可管理`;
+          : `✓ 已生成自定义禁飞区「${data.zone.name}」(${data.zone.id}) · 切至 B 岗可管理`;
         banner.classList.add('show');
         setTimeout(() => banner.classList.remove('show'), 2200);
       }
@@ -294,7 +294,7 @@ export function createNfzController({ THREE, scene, canvas, camera, raycaster, n
     stopPlacingHouse?.();
     placingNfz = true;
     nfzReturnRole = e?.detail?.returnRole || null;
-    document.body.classList.toggle('nfz-drawing-overlay', nfzReturnRole === 'D');
+    document.body.classList.toggle('nfz-drawing-overlay', nfzReturnRole === 'B');
     nfzDraftPoints = [];
     nfzHoverPoint = null;
     canvas.style.cursor = 'crosshair';

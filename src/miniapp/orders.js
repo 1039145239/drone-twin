@@ -89,7 +89,7 @@ export function openOrderSheet(svc, preset = null) {
     }
     if (state.user?.certStatus !== 'approved') {
       const msg = state.user?.certStatus === 'pending'
-        ? '实名认证正在 A/D 岗审核中，通过后即可下单'
+        ? '实名认证正在 A/B 岗审核中，通过后即可下单'
         : state.user?.certStatus === 'rejected'
         ? '实名认证未通过，请重新提交审核后再下单'
         : '未完成实名认证不能下单，请先提交实名信息';

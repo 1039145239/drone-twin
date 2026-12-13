@@ -576,7 +576,7 @@ function snapshot() {
         : d.toId
         ? `飞往 ${state.ports.get(d.toId)?.name || d.toId}`
         : d.phase === 'manual'
-        ? 'B岗人工驾驶空域'
+        ? 'D岗人工驾驶空域'
         : '巡检空域';
 
     let planMeta = null;
@@ -673,12 +673,13 @@ function snapshot() {
       routeWaypoints: (status === 'enroute' || status === 'returning') && Array.isArray(d.waypoints)
         ? d.waypoints.map((p) => [Number(p.lon.toFixed(7)), Number(p.lat.toFixed(7))])
         : null,
+      mergeIds: d.mergeIds || [],
       chainedOrderIds: Array.isArray(d.chainedOrders) ? d.chainedOrders.map((x) => x.orderId) : [],
     });
   }
   const avgElapsedMs = state.stats.matchCount > 0 ? Math.round(state.stats.totalMatchMs / state.stats.matchCount) : 1;
   const maxPayloadCap = getMaxApprovedPayloadKg();
-  const enrichedOrders = state.orders.slice(0, 24).map((o) => {
+  const enrichedOrders = state.orders.slice(0, 64).map((o) => {
     const fp = state.ports.get(o.from_port);
     const tp = state.ports.get(o.to_port);
     const needsSplitConfirm =
@@ -689,9 +690,10 @@ function snapshot() {
     else if (o.status === 'land_transfer') chainStage = '陆运接驳中（订单有效）';
     else if (o.status === 'weather_postponed') chainStage = '气象顺延（待复飞）';
     else if (o.status === 'fault_pending') chainStage = '异常待处置';
+    else if (state.drones.get(o.assignedDrone)?.mergeIds?.includes(o.id)) chainStage='拼单作业中';
     else if (o.status === 'in_flight') chainStage = '作业中';
-    else if (o.status === 'awaiting_b') chainStage = '已派单（待B确认）';
-    else if (o.status === 'assigned') chainStage = o.bConfirmed ? 'B已接单' : '已派单（备飞）';
+    else if (o.status === 'awaiting_b') chainStage = '已派单（待D确认）';
+    else if (o.status === 'assigned') chainStage = o.bConfirmed ? 'D已接单' : '已派单（备飞）';
     else if (o.status === 'cancelled') chainStage = '已取消';
     else if (needsSplitConfirm) chainStage = `超载待确认拆合 (${suggestedBatches}批次)`;
     else if (o.status === 'pending' && o.confirmStatus !== 'unconfirmed') {

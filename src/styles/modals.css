@@ -108,7 +108,7 @@
   }
 
 
-  /* 全局 B 岗实时接单弹窗 */
+  /* 全局 D 岗实时接单弹窗 */
   .b-global-popup {
     position: fixed;
     top: 126px;
@@ -219,7 +219,7 @@
     font-size: 12px;
   }
 
-  /* 未登录拦截：严禁暴露后台业务与三维数据；D岗绘区时仅临时隐去业务面板 */
+  /* 未登录拦截：严禁暴露后台业务与三维数据；B岗绘区时仅临时隐去业务面板 */
   body.auth-locked .hud,
   body.auth-locked .console,
   body.auth-locked .quick-dock,

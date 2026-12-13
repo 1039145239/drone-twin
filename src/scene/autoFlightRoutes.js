@@ -39,7 +39,7 @@ function buildStraightProfilePoints(sPt, ePt, groundAt, cruiseAlt, startAlt = 26
 
 /**
  * 自动驾驶与预备航段统一三维视觉走廊渲染器：
- * - 与 B 岗手动操控指引共享同一套立体管道、流光虚线、3D 航向箭头、地面投影、智能消隐高度幕墙与脉冲目标信标；
+ * - 与 D 岗手动操控指引共享同一套立体管道、流光虚线、3D 航向箭头、地面投影、智能消隐高度幕墙与脉冲目标信标；
  * - 飞行中平滑切分「已飞柔和尾迹」与「前方待飞虚线 + 3D 箭头」，并统一接管禁飞区自动绕飞路径渲染；
  * - 按状态区分语义配色（自动配送青蓝 / 自动返航钴蓝 / 备飞与待 B 确认琥珀金），与手动操控翡翠绿清晰区分。
  */
@@ -73,7 +73,7 @@ export function createAutoFlightRoutes(scene, terrain) {
       const hasDetour = isMoving && Array.isArray(d.routeWaypoints) && d.routeWaypoints.length > 2;
       if (!hasDetour && (!d.legFrom || !d.legTo)) continue;
 
-      const paletteKey = paletteKeyForStatus(d.status);
+      const paletteKey = d.mergeIds?.length || d.chainedOrderIds?.length ? 'manual' : paletteKeyForStatus(d.status);
       const rawPath = hasDetour
         ? d.routeWaypoints
         : [d.legFrom, d.legTo];
@@ -220,7 +220,7 @@ export function createAutoFlightRoutes(scene, terrain) {
       entry.materials.uniforms.uOpacityScale.value = opacityScale;
       entry.materials.uniforms.uCurtainScale.value = curtainScale;
 
-      if (spec.isMoving && drone?.pos) {
+      if (spec.paletteKey !== 'manual' && spec.isMoving && drone?.pos) {
         const split = projectPointOntoPolylineDistance(drone.pos, entry.points, entry.distances);
         entry.materials.uniforms.uSplitDist.value = Math.max(0, Math.min(entry.totalLength, split));
       } else {

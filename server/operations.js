@@ -1,0 +1,172 @@
+const { isDeepStrictEqual } = require('node:util');
+const { query, orderTransaction } = require('./db');
+const { state, pushAlert } = require('./sim/state');
+const { planBatch, waves } = require('../shared/operations.mjs');
+const { writeAuditLog } = require('./d_service');
+const { invalidateReports } = require('./lib/report_cache');
+const { AppError } = require('./lib/errors');
+async function latest() {
+  const [row] = await query(
+    "SELECT meta,batch_id FROM audit_log WHERE action_type='ops_transfer' ORDER BY ts DESC,id DESC LIMIT 1",
+  );
+  const [draft] = await query(
+    "SELECT summary,batch_id FROM audit_log WHERE action_type IN ('ops_prepare','ops_write','ops_transfer') ORDER BY ts DESC,id DESC LIMIT 1",
+  );
+  const [alarm] = await query(
+    "SELECT summary,batch_id FROM audit_log WHERE action_type='ops_late' AND batch_id IN (?,?) ORDER BY ts DESC,id DESC LIMIT 1",
+    [row?.batch_id ?? null, draft?.batch_id ?? null],
+  );
+  return {
+    draft: draft?.summary,
+    batch: typeof row?.meta === 'string' ? JSON.parse(row.meta) : row?.meta || null,
+    alarm:
+      alarm && alarm.batch_id !== row?.batch_id
+        ? '待交接批次 ' + alarm.batch_id.slice(-6) + ' · ' + alarm.summary
+        : alarm?.summary,
+  };
+}
+async function save({ action, config }) {
+  const ports = [...state.ports.values()]
+    .filter((p) => p.role !== 'standby')
+    .sort((a, b) => a.id.localeCompare(b.id));
+  if (
+    ![...state.profiles.values()].some(
+      (p) => p.reviewStatus === 'approved' && Number(p.maxPayloadKg) === config.cap,
+    )
+  )
+    throw new AppError('请选择已准入机型的载荷', 400);
+  let batch;
+  try {
+    batch = planBatch(config, ports);
+  } catch (e) {
+    throw new AppError(e.message, 400);
+  }
+  const { orders, flights } = batch;
+  if (!orders.length) throw new AppError('请检查起降点与订单池', 409);
+  if (action !== 'prepare' && orders.some((o) => !flights.some((f) => f.ids.includes(o.id)))) {
+    throw new AppError('还有超重订单未拆分', 400);
+  }
+  const key = 'B' + config.seed;
+  const summary =
+    action === 'late'
+      ? '模拟超时 · ' + orders[0].id + ' ' + orders[0].dest + ' 超时 ' + (config.threshold + 5) + ' 分钟 · 分拣延误'
+      : action === 'write'
+        ? '写入 ' + orders.length + ' 条时效承诺'
+        : action === 'transfer'
+          ? '交接 C 岗 · ' +
+            orders.length +
+            ' 单 / ' +
+            flights.length +
+            ' 架次 / ' +
+            new Set(orders.map((o) => o.wave)).size +
+            ' 波次 / ' +
+            orders.length +
+            ' 条承诺'
+          : '清洗 ' +
+            batch.rows.length +
+            ' → ' +
+            orders.length +
+            ' 单 · 拆分 ' +
+            config.split.length +
+            ' 单 · 拼载 ' +
+            config.groups.length +
+            ' 组';
+  const audit = {
+    actor: 'B岗平台运营',
+    actionType: 'ops_' + action,
+    summary,
+    batchId: key,
+    targetId: key,
+    required: true,
+  };
+  const tasks =
+    action !== 'transfer'
+      ? []
+      : flights.map((f) => ({
+          id: f.task,
+          from_port: f.from,
+          to_port: f.to,
+          weight_kg: f.kg,
+          deadline: new Date(f.promise_time),
+          priority: 'normal',
+          status: 'pending',
+          confirmStatus: 'unconfirmed',
+          hold: true,
+          dispatchMode: state.defaultDispatchMode || 'auto',
+          created_at: new Date().toISOString(),
+          extra: {
+            source: 'ops_demo',
+            batch: key,
+            serviceType: 'lift',
+            cargoName: f.crop + '农产品',
+            wave: waves[f.wave],
+            originIds: f.ids,
+            promise_time: f.promise_time,
+            plotName: f.plot,
+          },
+        }));
+  try {
+    const replay = await orderTransaction(async (tx) => {
+      // 锁住同一批次的已写承诺，避免重试时重复入池或重复触发超时告警。
+      await tx(
+        "SELECT id FROM audit_log WHERE id=(SELECT MIN(id) FROM audit_log WHERE batch_id=? AND action_type IN ('ops_prepare','ops_write')) FOR UPDATE",
+        [key],
+      );
+      const events = await tx(
+        "SELECT action_type,summary,meta FROM audit_log WHERE batch_id=? AND action_type IN ('ops_write','ops_prepare','ops_transfer','ops_late') ORDER BY id DESC",
+        [key],
+      );
+      const event = (name) => events.find((row) => row.action_type === 'ops_' + name);
+      const meta = (row) => (typeof row?.meta === 'string' ? JSON.parse(row.meta) : row?.meta);
+      const written = meta(event('write'));
+      const transfer = event('transfer');
+      const late = event('late');
+      // 阈值可在启用告警前调整，其余参数与原始订单必须和上一次承诺完全一致。
+      const plan = ({ threshold, ...rest }) => rest;
+      const samePlan =
+        written &&
+        isDeepStrictEqual(plan(written.config), plan(config)) &&
+        isDeepStrictEqual(written.orders, orders);
+      if (action === 'transfer' || action === 'late') {
+        if (!written || events[0]?.action_type === 'ops_prepare')
+          throw new AppError('请先写入本批次的时效承诺', 409);
+        if (!samePlan) throw new AppError('本批次与已写入承诺不一致，请重新确认', 409);
+        if (action === 'transfer' && transfer) return transfer;
+        if (action === 'late' && late) {
+          if (meta(late).threshold !== config.threshold) throw new AppError('本批次监控已启用，不能修改阈值', 409);
+          return late;
+        }
+      } else {
+        if (action === 'write' && samePlan && events[0]?.action_type !== 'ops_prepare') return event('write');
+        if (transfer || late) throw new AppError('已交接或已启用监控的批次不可修改，请开启新批次', 409);
+        if (
+          action === 'prepare' &&
+          events[0]?.action_type === 'ops_prepare' &&
+          isDeepStrictEqual(meta(events[0]), config)
+        )
+          return events[0];
+      }
+      if (action !== 'transfer') {
+        await writeAuditLog({ ...audit, query: tx, meta: action === 'write' ? { config, orders } : config });
+        return;
+      }
+      for (const o of tasks)
+        await tx(
+          "INSERT INTO delivery_order (id,from_port,to_port,weight_kg,deadline,status,extra,confirm_status,dispatch_hold,dispatch_mode) VALUES (?,?,?,?,?,'pending',?,'unconfirmed',1,?)",
+          [o.id, o.from_port, o.to_port, o.weight_kg, o.deadline, JSON.stringify(o.extra), o.dispatchMode],
+        );
+      await writeAuditLog({ ...audit, query: tx, meta: { key, orders, flights } });
+    });
+    if (replay) return { ok: true, summary: replay.summary, duplicate: true };
+  } catch (e) {
+    if (e.code === 'ER_DUP_ENTRY') throw new AppError('本批已传输，请勿重复提交', 409);
+    throw e;
+  }
+  if (action === 'late') pushAlert('warn', 'OPS_LATE', '时效承诺告警', summary, null, orders[0].id, false);
+  if (action === 'transfer') {
+    state.orders.unshift(...tasks);
+    await invalidateReports();
+  }
+  return { ok: true, summary };
+}
+module.exports = { save, latest };

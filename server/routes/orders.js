@@ -38,7 +38,7 @@ async function handleExportRequest({ type: category, from = '', to = '', preview
 
   await writeAuditLog({
     query,
-    actor: 'D岗运营',
+    actor: 'B岗运营',
     actionType: 'export_report',
     targetId: type,
     summary: `导出${type === 'settlement' ? '结算流水' : '运营日报'} CSV（${result.notice}）`,
@@ -65,6 +65,7 @@ function bookingForNewOrder(raw) {
 }
 
 const getRoutes = {
+  '/api/operations': require('../operations').latest,
   '/api/cost': async () => {
     const rows = await query('SELECT * FROM cost_param ORDER BY id LIMIT 1');
     const p = rows[0] || null;
@@ -128,8 +129,8 @@ const getRoutes = {
       else if (effStatus === 'weather_postponed') chainStage = '气象顺延（待复飞）';
       else if (effStatus === 'fault_pending') chainStage = '异常待处置';
       else if (effStatus === 'in_flight') chainStage = '作业中';
-      else if (effStatus === 'awaiting_b') chainStage = '已派单（待B确认）';
-      else if (effStatus === 'assigned') chainStage = mem?.bConfirmed ? 'B已接单' : '已派单（备飞）';
+      else if (effStatus === 'awaiting_b') chainStage = '已派单（待D确认）';
+      else if (effStatus === 'assigned') chainStage = mem?.bConfirmed ? 'D已接单' : '已派单（备飞）';
       else if (effStatus === 'cancelled') chainStage = '已取消';
       else if (needsSplitConfirm) chainStage = `超载待确认拆合 (${suggestedBatches}批次)`;
       else if (effStatus === 'pending' && confirmStatus !== 'unconfirmed') {
@@ -170,7 +171,7 @@ const getRoutes = {
   // 报表导出（CSV，带 BOM，Excel 直接打开不乱码）
   '/api/report/export': handleExportRequest,
 
-  // D 岗三屏接口（D1 / D2 / D3 / 导出预览与下载）
+  // B 岗三屏接口（D1 / D2 / D3 / 导出预览与下载）
   '/api/d/d1-overview': async () =>
     readReport('d1-overview', {}, () => getD1Overview({ query, simState: sim.state })),
   '/api/d/d2-workbench': async ({ filter }) => getD2Workbench({ query, filter: filter || 'all' }),
@@ -213,6 +214,7 @@ const getRoutes = {
 };
 
 const postRoutes = {
+  '/api/operations': require('../operations').save,
   // 成本参数写回数据库，并留一条修改历史（改了什么、旧值→新值、什么时候）
   '/api/cost/param': async (body) => {
     const rows = await query('SELECT * FROM cost_param ORDER BY id LIMIT 1');
@@ -285,7 +287,7 @@ const postRoutes = {
     return r;
   },
 
-  // 新建一单（C 岗新建撮合 或 D 岗直播来单）
+  // 新建一单（C 岗新建撮合 或 B 岗直播来单）
   '/api/orders/new': async (body) => {
     const ports = await query("SELECT id, name, role FROM vertiport WHERE role<>'standby' ORDER BY id");
     const ids = ports.map((p) => p.id);
@@ -390,7 +392,7 @@ const postRoutes = {
     };
   },
 
-  // 人工确认派单（支持 mode: 'auto' 自动飞行 | 'confirm_b' B岗确认，以及 businessOverride 经营特批）
+  // 人工确认派单（支持 mode: 'auto' 自动飞行 | 'confirm_b' D岗确认，以及 businessOverride 经营特批）
   '/api/orders/dispatch': async (body, req) => {
     const orderId = body.orderId;
     const r = await sim.dispatchManual(orderId, body.droneId || null, body.mode || 'auto', {
@@ -432,14 +434,14 @@ const postRoutes = {
     return r;
   },
 
-  '/api/orders/merge-dispatch': async ({ primaryOrderId, secondaryOrderId, droneId, mergeType, mode }) => {
-    const r = await executeMergedDispatch({ primaryOrderId, secondaryOrderId, droneId, mergeType, mode });
+  '/api/orders/merge-dispatch': async ({ pairKey, primaryOrderId, secondaryOrderId, droneId, mergeType, mode }) => {
+    const r = await executeMergedDispatch({ pairKey, primaryOrderId, secondaryOrderId, droneId, mergeType, mode });
     await writeAuditLog({
       query,
       actor: 'C岗调度',
       actionType: 'order_merge_dispatch',
       targetId: secondaryOrderId,
-      summary: `C岗确认智能合单（${mergeType}）：${primaryOrderId ? `${primaryOrderId} + ` : ''}${secondaryOrderId} 派给 ${droneId}`,
+      summary: `C岗确认智能合单（${mergeType}）· ${(r.orderIds || [secondaryOrderId]).join(' + ')} 派给 ${droneId}`,
     });
     return r;
   },

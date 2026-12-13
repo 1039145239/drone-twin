@@ -29,13 +29,13 @@ const CONFLICT_V = 30;
 const state = {
   timeScale: DEFAULT_TIME_SCALE,
   autoConfirmOrders: true,      // C 岗订单确认闸门：默认自动确认并撮合，可切手动确认
-  defaultDispatchMode: 'confirm_b', // 默认走 B 岗七项出库翻牌板确认 + 右侧放行起飞闭环
+  defaultDispatchMode: 'confirm_b', // 默认走 D 岗七项出库翻牌板确认 + 右侧放行起飞闭环
   fleetPolicy: {
-    autoLowBatteryReturn: true,     // B 岗全局策略：低电量自动返航充电开关
+    autoLowBatteryReturn: true,     // D 岗全局策略：低电量自动返航充电开关
     lowBatteryThresholdPct: 30,     // 低电返航充电阈值（20 / 30 / 40%）
     returnHomeAfterDelivery: false, // 完单策略：false 就地待命 | true 完单自动归巢充电
     cruiseSpeedMode: 'standard',    // 全机队巡航速度档：eco | standard | fast
-    manualTakeoffGate: true,        // B 岗人工装卸放行门控：开启后出港与返航需 B 岗下达指令
+    manualTakeoffGate: true,        // D 岗人工装卸放行门控：开启后出港与返航需 D 岗下达指令
   },
   dispatchCostModel: null,
   modelCosts: new Map(),
@@ -90,7 +90,7 @@ function pendingDispatchStage(order) {
   if (!order.hold && !state.weatherMeltdown.active && failure?.mode === mode) {
     return `${MATCH_FAILED_PREFIX}${failure.reason}`;
   }
-  return !order.hold && order.dispatchMode === 'confirm_b' ? '待派给 B 岗' : '待撮合';
+  return !order.hold && order.dispatchMode === 'confirm_b' ? '待派给 D 岗' : '待撮合';
 }
 
 // ---- 事件：内存 + 落库（回放要用） ----

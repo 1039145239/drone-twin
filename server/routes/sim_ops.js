@@ -187,7 +187,7 @@ function createSimOpsRoutes({ getStreamStats }) {
     // 冲突处置：descend 降高 / avoid 避让 / hold 悬停
     '/api/conflict/resolve': async ({ a, b, action = 'descend' }) => sim.resolveConflict(a, b, action),
 
-    // C 岗推送空域冲突告警给 B 岗
+    // C 岗推送空域冲突告警给 D 岗
     '/api/conflict/push-b': async ({ a, b }) => {
       const r = sim.pushConflictToB(a, b);
       await writeAuditLog({
@@ -195,7 +195,7 @@ function createSimOpsRoutes({ getStreamStats }) {
         actor: 'C岗调度',
         actionType: 'conflict_push_b',
         targetId: `${a}-${b}`,
-        summary: `C岗向B岗推送空域冲突告警：${a} ↔ ${b}`,
+        summary: `C岗向D岗推送空域冲突告警：${a} ↔ ${b}`,
       });
       return r;
     },
@@ -219,7 +219,7 @@ function createSimOpsRoutes({ getStreamStats }) {
     '/api/b/confirm': async ({ orderId, actor, taskId }, _req, _res, user) => {
       const requested = actor === 'C' ? 'C' : 'B';
       const perms = Array.isArray(user?.permissions) ? user.permissions : [];
-      if (!user?.isSuper && !perms.includes(requested)) {
+      if (!user?.isSuper && !perms.includes(requested === 'B' ? 'D' : requested)) {
         throw new AppError(`当前账号无权以 ${requested} 岗身份执行放行`, 403);
       }
       return sim.confirmByB(orderId, requested, taskId);
@@ -229,7 +229,7 @@ function createSimOpsRoutes({ getStreamStats }) {
       const r = sim.setFleetPolicy(body || {});
       await writeAuditLog({
         query,
-        actor: 'B岗作业',
+        actor: 'D岗作业',
         actionType: 'fleet_policy',
         targetId: 'global',
         summary: `更新机队策略：低电自动返航=${r.fleetPolicy.autoLowBatteryReturn ? '开' : '关'}(${r.fleetPolicy.lowBatteryThresholdPct}%) · 完单归巢=${r.fleetPolicy.returnHomeAfterDelivery ? '开' : '关'} · 速度=${r.fleetPolicy.cruiseSpeedMode}`,
@@ -241,7 +241,7 @@ function createSimOpsRoutes({ getStreamStats }) {
       const r = await sim.fleetBatchCommand(action);
       await writeAuditLog({
         query,
-        actor: 'B岗作业',
+        actor: 'D岗作业',
         actionType: 'fleet_batch_cmd',
         targetId: action,
         summary: r.note || `机队群控：${action}（影响 ${r.count} 架）`,
@@ -258,7 +258,7 @@ function createSimOpsRoutes({ getStreamStats }) {
         actor: 'C岗调度',
         actionType: 'fault_c_freeze',
         targetId: incidentId,
-        summary: `C岗标记故障单 ${incidentId} 为异常待处置，冻结 ${r.incident?.droneId} 并通知 B 岗就近返航`,
+        summary: `C岗标记故障单 ${incidentId} 为异常待处置，冻结 ${r.incident?.droneId} 并通知 D 岗就近返航`,
       });
       return r;
     },
@@ -267,10 +267,10 @@ function createSimOpsRoutes({ getStreamStats }) {
       const r = await sim.handleFaultBAction(incidentId, action);
       await writeAuditLog({
         query,
-        actor: 'B岗作业',
+        actor: 'D岗作业',
         actionType: `fault_b_${action}`,
         targetId: incidentId,
-        summary: `B岗执行故障处置 ${action}（单号 ${incidentId} / 机体 ${r.incident?.droneId}）`,
+        summary: `D岗执行故障处置 ${action}（单号 ${incidentId} / 机体 ${r.incident?.droneId}）`,
       });
       return r;
     },
@@ -293,7 +293,7 @@ function createSimOpsRoutes({ getStreamStats }) {
       const slot = String(body?.slot || '16-20时直播高峰').slice(0, 32);
       const count = Number(body?.count || 20);
       const title = `📈 直播洪峰流量预警：${slot}（${count} 单/时段）`;
-      const detail = '超出历史同期洪峰阈值，A 岗已自动推送至 C 岗调度与 D 岗运营，请提前调度备机前置布防';
+      const detail = '超出历史同期洪峰阈值，A 岗已自动推送至 C 岗调度与 B 岗运营，请提前调度备机前置布防';
       const item = {
         id: 'PEAK-' + String(Date.now()).slice(-6),
         ts: Date.now(),
@@ -349,22 +349,22 @@ function createSimOpsRoutes({ getStreamStats }) {
 
     '/api/zones/toggle': async (body) => {
       const r = await sim.manageZone('toggle', body || {});
-      await writeAuditLog({ query, actor: 'D岗运营', actionType: 'zone_manage', targetId: body?.id || '', summary: `切换空域禁飞区 ${body?.id || ''} 状态` });
+      await writeAuditLog({ query, actor: 'B岗运营', actionType: 'zone_manage', targetId: body?.id || '', summary: `切换空域禁飞区 ${body?.id || ''} 状态` });
       return r;
     },
     '/api/zones/add': async (body) => {
       const r = await sim.manageZone('add', body || {});
-      await writeAuditLog({ query, actor: 'D岗运营', actionType: 'zone_manage', targetId: r.zone?.id || '', summary: `新增空域禁飞区 ${r.zone?.name || ''}` });
+      await writeAuditLog({ query, actor: 'B岗运营', actionType: 'zone_manage', targetId: r.zone?.id || '', summary: `新增空域禁飞区 ${r.zone?.name || ''}` });
       return r;
     },
     '/api/zones/update': async (body) => {
       const r = await sim.manageZone('update', body || {});
-      await writeAuditLog({ query, actor: 'D岗运营', actionType: 'zone_manage', targetId: r.zone?.id || '', summary: `更新管控空域 ${r.zone?.id || ''} 为「${r.zone?.name || ''}」（半径 ${r.zone?.radiusM || ''}m）` });
+      await writeAuditLog({ query, actor: 'B岗运营', actionType: 'zone_manage', targetId: r.zone?.id || '', summary: `更新管控空域 ${r.zone?.id || ''} 为「${r.zone?.name || ''}」（半径 ${r.zone?.radiusM || ''}m）` });
       return r;
     },
     '/api/zones/remove': async (body) => {
       const r = await sim.manageZone('remove', body || {});
-      await writeAuditLog({ query, actor: 'D岗运营', actionType: 'zone_manage', targetId: body?.id || '', summary: `移除管控空域 ${r.removed?.name || body?.id || ''} (${body?.id || ''})` });
+      await writeAuditLog({ query, actor: 'B岗运营', actionType: 'zone_manage', targetId: body?.id || '', summary: `移除管控空域 ${r.removed?.name || body?.id || ''} (${body?.id || ''})` });
       return r;
     },
   };

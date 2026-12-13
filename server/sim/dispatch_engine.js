@@ -37,7 +37,7 @@ async function readDispatchCostModel(read = query, lock = false) {
 }
 
 function flagConfirmationTimeout() {
-  // B 岗已取消超时告警 (>15s)，接单弹窗保持常驻直至完成七项出库核验
+  // D 岗已取消超时告警 (>15s)，接单弹窗保持常驻直至完成七项出库核验
 }
 
 function flagDeliveryTimeout(order, now) {
@@ -49,7 +49,7 @@ function flagDeliveryTimeout(order, now) {
   );
 }
 
-// ---------------- 五约束派单打分（含老年机降权 & B岗硬互斥锁） ----------------
+// ---------------- 五约束派单打分（含老年机降权 & D岗硬互斥锁） ----------------
 function requiresPayment(order) {
   return order.extra?.source === 'miniapp' && order.extra?.paymentRequired && order.paymentStatus !== 'succeeded';
 }
@@ -139,14 +139,14 @@ function scoreCandidates(order, {
     const blockers = operatingBlockers(order, d, prof, durationMs, now);
     if (state.weatherMeltdown.active) blockers.push('气象熔断停飞');
     if (prof.reviewStatus !== 'approved' || state.reviewingDrones.has(d.id)) blockers.push('A岗未准入或正在审核');
-    else if (mode === 'confirm_b' && Number(prof.healthScore ?? 0) < B_MIN_HEALTH) blockers.push('机体健康未达到 B 岗安检要求');
+    else if (mode === 'confirm_b' && Number(prof.healthScore ?? 0) < B_MIN_HEALTH) blockers.push('机体健康未达到 D 岗安检要求');
     const blockedZone = deliveryPlan.blocked ? deliveryPlan.zone
       : approachPlan.blocked ? approachPlan.zone
       : returnPlan.blocked ? returnPlan.zone
       : null;
     if (blockedZone) blockers.push(`起降点位于禁飞区(${blockedZone.name})`);
     else if (!deliveryPlan.ok || !approachPlan.ok || !returnPlan.ok) blockers.push('禁飞区完全阻断，无可行绕飞航线');
-    if (d.manual || d.phase === 'manual') blockers.push('B岗驾驶中·锁定');
+    if (d.manual || d.phase === 'manual') blockers.push('D岗驾驶中·锁定');
     else if (d.maintenanceFrozen) blockers.push('检修冻结·待维护恢复');
     else if (d.faultFrozen) blockers.push('故障处置冻结');
     else if (d.phase === 'fault' || d._faulting) blockers.push('机体故障停运');
@@ -434,14 +434,14 @@ function checkDispatchCandidate(candidate, businessOverride = false) {
   if (!businessOverride && candidate.reject) throw dispatchConflict(candidate.reject);
 }
 
-async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, allowHeld = true, businessOverride = false } = {}) {
+async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, allowHeld = true, businessOverride = false, companions = [] } = {}) {
   if (state.weatherMeltdown.active) throw dispatchConflict('当前处于气象熔断状态，禁止派单');
   if (!d) throw new AppError('指定机体不存在', 404);
   if (d.manual || d.phase === 'manual') {
-    throw new AppError(`互斥锁保护：${d.id} 正由 B岗人工驾驶中，平台不可抢控`, 409);
+    throw new AppError(`互斥锁保护：${d.id} 正由 D岗人工驾驶中，平台不可抢控`, 409);
   }
   assertPendingOrder(order);
-  if (order.confirmStatus !== 'confirmed') throw new AppError('订单尚未确认', 409);
+  if (!companions.length && order.confirmStatus !== 'confirmed') throw new AppError('订单尚未确认', 409);
   if (d.phase !== 'idle' || d._assigning) throw new AppError('指定机体当前不可派单', 409);
   if (!['auto', 'confirm_b'].includes(mode)) throw new AppError('未知派单模式', 400);
   const from = state.ports.get(order.from_port);
@@ -464,11 +464,20 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
   let plannedArrival;
   let queuedIds = [];
   const finished = Promise.withResolvers();
+  for (const member of companions) {
+    assertPendingOrder(member);
+    if (requiresPayment(member)) throw dispatchConflict('副单尚未支付');
+  }
+  const stops = companions.map(member => ({orderId: member.id, taskId: 'T' + randomUUID().replaceAll('-', '').slice(0,22)}));
+  for (const member of companions) member._assigning = true;
   order._assigning = true;
   d._assigning = finished.promise;
   try {
-    await order._insertPromise;
+    await Promise.all([order,...companions].map(o=>o._insertPromise));
     await orderTransaction(async (tx) => {
+      if (companions.length) {
+        await tx("UPDATE delivery_order SET confirm_status='confirmed' WHERE id=? AND status='pending'",[order.id]);
+      }
       const members = await getOrderGroup(tx, order.id, { lock: true });
       const stored = members.find((member) => member.id === order.id);
       if (stored?.status !== 'pending' || stored.confirm_status !== 'confirmed'
@@ -482,7 +491,7 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
         loadModelCostMap(tx),
         loadYearSortiesByDrone(tx),
       ]);
-      const scoredOrder = businessOverride ? { ...order, extra: stored.extra } : order;
+      const scoredOrder = businessOverride ? { ...order, confirmStatus:'confirmed', extra: stored.extra } : order;
       const candidates = scoreCandidates(scoredOrder, { modelCosts, droneYearSorties, reservedDroneId: d.id, mode });
       chosen = candidates.find((item) => item.drone === d.id);
       checkDispatchCandidate(chosen, businessOverride);
@@ -519,11 +528,22 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
         'INSERT INTO dispatch_decision (ts,order_id,task_id,chosen_drone,candidates,elapsed_ms,reason) VALUES (?,?,?,?,?,?,?)',
         [new Date(), order.id, taskId, d.id, JSON.stringify(candidates), Math.max(elapsed, 1), reason]
       );
+      if(companions.length || order.extra?.mergedFlightId){
+        await tx("UPDATE delivery_order SET extra=JSON_SET(COALESCE(extra,JSON_OBJECT()), '$.mergedFlightId', ?) WHERE id=?",[taskId,order.id]);
+      }
+      for (const [i, member] of companions.entries()) {
+        const update = await tx("UPDATE delivery_order SET status='assigned', confirm_status='confirmed', dispatch_hold=0, dispatch_mode=?,extra=JSON_SET(COALESCE(extra,JSON_OBJECT()), '$.mergedFlightId', ?) WHERE id=? AND status='pending' AND weight_kg=? AND from_port=? AND to_port=?",
+          [mode,taskId, member.id, member.weight_kg, member.from_port, member.to_port]);
+        if (!update.affectedRows) throw dispatchConflict('拼单已被其他任务占用');
+        await tx('INSERT INTO task (id,order_id,drone_id,status,planned_depart,planned_arrive) VALUES (?,?,?,?,?,?)',
+          [stops[i].taskId, member.id, d.id,'assigned', new Date(now + confirmationMs), plannedArrival]);
+      }
       const latest = scoreCandidates(scoredOrder, { modelCosts, droneYearSorties, reservedDroneId: d.id, mode }).find((item) => item.drone === d.id);
       checkDispatchCandidate(latest, businessOverride);
       if (order.status !== 'pending') throw dispatchConflict('派单期间订单状态变化，请重新校核');
     });
   } finally {
+    for (const member of companions) delete member._assigning;
     delete order._assigning;
     delete d._assigning;
     finished.resolve();
@@ -540,6 +560,13 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
   order.bConfirmedAt = null;
   markQueuedSorties(queuedIds, mode);
 
+  if(companions.length||order.extra?.mergedFlightId){
+    for(const member of [order,...companions]) member.extra={...member.extra,mergedFlightId:taskId};
+  }
+  d.loadedStops = stops;
+  d.mergeIds = stops.length ? [order.id,...stops.map(s=>s.orderId)] : [];
+  d.extraPickups = [...new Set(companions.map(o=>o.from_port).filter(id=>id!==order.from_port))];
+  for(const member of companions) Object.assign(member, {status:'assigned', assignedDrone:d.id, hold:false, confirmStatus:'confirmed',dispatchMode:mode});
   d.stage = approachNeeded ? 'to_pickup' : 'to_dest';
   d.taskId = taskId;
   d.persistedTaskId = taskId;
@@ -643,7 +670,7 @@ async function confirmByB(orderId, actor = 'B', taskId) {
   const d = state.drones.get(order.assignedDrone);
   const check = () => {
     if (order.status !== 'awaiting_b' || !d || d.orderId !== orderId || d.phase !== 'awaiting_b' || d.manual) {
-      throw dispatchConflict('订单当前不处于待 B 岗安检状态');
+      throw dispatchConflict('订单当前不处于待 D 岗安检状态');
     }
     if (taskId && d.taskId !== taskId) throw dispatchConflict('执飞任务已更新，请核对最新安检卡片');
     const safety = preflightChecks(order, d);
@@ -793,7 +820,7 @@ function optimizeSplitPlan(order, { modelCosts = state.modelCosts, requestedBatc
     if (prof.reviewStatus !== 'approved' || state.reviewingDrones.has(d.id)) blockers.push('A岗未准入');
     if (prof.uomRegistered === false || prof.pilotCertified === false) blockers.push('未完成UOM实名/无操控员证');
     if (!deliveryPlan.ok || !approachPlan.ok || !returnPlan.ok) blockers.push('禁飞区阻断');
-    if (d.manual || d.phase === 'manual') blockers.push('B岗驾驶锁定');
+    if (d.manual || d.phase === 'manual') blockers.push('D岗驾驶锁定');
     else if (d.maintenanceFrozen || d.faultFrozen || d.phase === 'fault' || d._faulting) blockers.push('故障/检修冻结');
     else if (d.phase === 'landed') blockers.push('外场迫降待回巢');
     else if (d.phase !== 'idle' || d._assigning) blockers.push('档期占用/忙');
@@ -1371,7 +1398,7 @@ async function redispatch(orderId) {
   if (order.confirmStatus !== 'confirmed') throw dispatchConflict('请先人工确认订单');
   const lockedDrone = [...state.drones.values()].find((d) => d.orderId === orderId && (d.manual || d.phase === 'manual'));
   if (lockedDrone) {
-    throw new AppError(`互斥锁保护：${lockedDrone.id} 正由 B岗驾驶中·锁定，平台不可强行改派`, 409);
+    throw new AppError(`互斥锁保护：${lockedDrone.id} 正由 D岗驾驶中·锁定，平台不可强行改派`, 409);
   }
   const cands = scoreCandidates(order);
   const best = cands.find((c) => !c.reject);
