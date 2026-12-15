@@ -120,8 +120,8 @@ test('a persisted drone claim unseen by the simulation rolls back dispatch and l
   assert.equal((await query('SELECT id FROM task WHERE order_id=?', [order.id])).length, 0);
 });
 
-test('C-role Gate 5 uses drone_model_cost dynamic sortie cost and allows business override only when gates 1-4 pass', async (t) => {
-  const { order, droneId: t100Id } = await dispatchFixture(t, { extra: { amount: 210 } });
+test('C-role Gate 5 uses ¥100 variable cost threshold and allows business override only when gates 1-4 pass', async (t) => {
+  const { order, droneId: t100Id } = await dispatchFixture(t, { extra: { amount: 80 } });
   const fc30Id = fixtureId('D');
   const from = sim.state.ports.get('P04');
   const prevOrderId = fixtureId('O');
@@ -143,18 +143,20 @@ test('C-role Gate 5 uses drone_model_cost dynamic sortie cost and allows busines
     serviceTypes: 'lift', weeklySlots: '全周 全天', airspaceZone: '全区适飞走廊', unitCost: 1,
   });
 
-  // At 0 real sorties, T100S costs ¥28,834.67 and FlyCart 30 costs ¥49,248.00 (ignoring drone_profile.unitCost=32/1)
+  // C-role Gate 5 uses unified ¥100 variable cost threshold (电20 + 飞手30 + 装卸30 + 电池20)
+  // Order quote ¥80 < ¥100 -> Gate 5 fails, businessOverrideEligible is true when gates 1-4 pass
   const { candidates } = await sim.scoreForOrder(order.id, 'auto');
   const t100 = candidates.find((c) => c.drone === t100Id);
   const fc30 = candidates.find((c) => c.drone === fc30Id);
-  assert.equal(t100.unit_cost, 28834.67);
+  assert.equal(t100.unit_cost, 100);
+  assert.equal(t100.est_margin, -20);
   assert.equal(t100.gates.cost.ok, false);
   assert.equal(t100.businessOverrideEligible, true);
-  assert.equal(fc30.unit_cost, 49248);
+  assert.equal(fc30.unit_cost, 100);
   assert.equal(fc30.gates.cost.ok, false);
   assert.equal(fc30.businessOverrideEligible, true);
 
-  // Completing 1 real sortie this year drops T100S next-sortie dynamic cost to 28800/2 + 34.67 = 14434.67
+  // Completing 1 real sortie this year increments year_sorties while Gate 5 threshold remains ¥100
   await query(
     "INSERT INTO delivery_order (id, from_port, to_port, weight_kg, status, confirm_status, dispatch_hold, dispatch_mode) VALUES (?, 'P04', 'P05', 20, 'delivered', 'confirmed', 0, 'auto')",
     [prevOrderId]
@@ -164,7 +166,8 @@ test('C-role Gate 5 uses drone_model_cost dynamic sortie cost and allows busines
     [prevTaskId, prevOrderId, t100Id]
   );
   const { candidates: afterOne } = await sim.scoreForOrder(order.id, 'auto');
-  assert.equal(afterOne.find((c) => c.drone === t100Id).unit_cost, 14434.67);
+  assert.equal(afterOne.find((c) => c.drone === t100Id).unit_cost, 100);
+  assert.equal(afterOne.find((c) => c.drone === t100Id).year_sorties >= 1, true);
 
   // Normal dispatch rejects margin failure
   await assert.rejects(sim.dispatchManual(order.id, t100Id, 'auto'), { statusCode: 409, message: /综合毛利不达标/ });

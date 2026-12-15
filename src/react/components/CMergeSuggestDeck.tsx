@@ -1,5 +1,6 @@
 import { showAlert } from '../utils/dialog';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { MergeSuggestionItem, MergeSuggestionOrderBrief } from '../../types/twin';
 
 interface CMergeSuggestDeckProps {
@@ -17,25 +18,30 @@ interface CMergeSuggestDeckProps {
 
 const PROXIMITY_OPTIONS = [300, 500, 800, 1200];
 
-function OrderLine({ order, primary = false }: { order: MergeSuggestionOrderBrief; primary?: boolean }) {
+const ORDER_STATUS_LABEL: Record<string, { text: string; cls: string }> = {
+  pending: { text: '待派单', cls: 'info' },
+  assigned: { text: '已派单', cls: 'ok' },
+  enroute: { text: '执飞中', cls: 'ok' },
+  delivered: { text: '已送达', cls: 'ok' },
+  cancelled: { text: '已取消', cls: 'warn' },
+};
+
+function OrderLine({
+  order,
+  primary = false,
+  onInspect,
+}: {
+  order: MergeSuggestionOrderBrief;
+  primary?: boolean;
+  onInspect: (order: MergeSuggestionOrderBrief, primary: boolean) => void;
+}) {
   const label = primary ? '原单' : '拼单';
-  const route = order.fromName + ' → ' + order.toName;
   return (
     <button
       type="button"
       className={'c-merge-ord-line' + (order.id.length > 12 ? ' long-id' : '')}
       aria-label={label + ' ' + order.id + '，查看订单详情'}
-      onClick={() =>
-        void showAlert(
-          [
-            order.cargoName,
-            order.serviceLabel + ' · ' + order.weightKg + ' kg',
-            route,
-            order.status === 'pending' ? '待派单' : order.status,
-          ].join('\n'),
-          { title: label + ' · ' + order.id },
-        )
-      }
+      onClick={() => onInspect(order, primary)}
     >
       <span className={'c-merge-kind' + (primary ? ' original' : '')}>{label}</span>
       <b>{order.id}</b>
@@ -64,6 +70,23 @@ export function CMergeSuggestDeck({
 }: CMergeSuggestDeckProps) {
   const [expanded, setExpanded] = useState(true);
   const [busy, setBusy] = useState<'' | 'dispatch' | 'ignore' | 'config'>('');
+  const [inspectDetail, setInspectDetail] = useState<{
+    order: MergeSuggestionOrderBrief;
+    primary: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!inspectDetail) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setInspectDetail(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inspectDetail]);
+
   if (!item) return null;
 
   const index = suggestions.indexOf(item);
@@ -148,12 +171,20 @@ export function CMergeSuggestDeck({
           </div>
           <div className="c-merge-orders">
             {item.primaryOrder ? (
-              <OrderLine primary order={item.primaryOrder} />
+              <OrderLine
+                primary
+                order={item.primaryOrder}
+                onInspect={(ord, prim) => setInspectDetail({ order: ord, primary: prim })}
+              />
             ) : (
               <div className="c-merge-backhaul">{item.droneId} · 空载返航途中</div>
             )}
             {[item.secondaryOrder, ...(item.additionalOrders || [])].map((order) => (
-              <OrderLine key={order.id} order={order} />
+              <OrderLine
+                key={order.id}
+                order={order}
+                onInspect={(ord, prim) => setInspectDetail({ order: ord, primary: prim })}
+              />
             ))}
           </div>
           <div className="c-merge-kpis">
@@ -237,6 +268,92 @@ export function CMergeSuggestDeck({
           </div>
         </article>
       )}
+      {inspectDetail &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="wb-modal open c-merge-detail-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="c-merge-detail-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setInspectDetail(null);
+            }}
+          >
+            <div className="wb-box c-merge-detail-box">
+              <div className="c-merge-detail-head">
+                <div className="c-merge-detail-title-wrap">
+                  <span className={`c-merge-kind ${inspectDetail.primary ? 'original' : ''}`}>
+                    {inspectDetail.primary ? '原单' : '拼单'}
+                  </span>
+                  <h3 id="c-merge-detail-title">{inspectDetail.order.id}</h3>
+                  <span
+                    className={`badge ${
+                      (ORDER_STATUS_LABEL[inspectDetail.order.status] || { cls: 'info' }).cls
+                    }`}
+                  >
+                    {(ORDER_STATUS_LABEL[inspectDetail.order.status] || { text: inspectDetail.order.status }).text}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="cmd tiny"
+                  onClick={() => setInspectDetail(null)}
+                >
+                  关闭 ✕
+                </button>
+              </div>
+
+              <div className="c-merge-detail-route">
+                <div>
+                  <small>起运站点</small>
+                  <b>{inspectDetail.order.fromName}</b>
+                </div>
+                <span className="c-merge-detail-arrow" aria-hidden="true">→</span>
+                <div>
+                  <small>送达站点</small>
+                  <b>{inspectDetail.order.toName}</b>
+                </div>
+              </div>
+
+              <div className="c-merge-detail-grid">
+                <div className="c-merge-detail-cell">
+                  <span>货物名称</span>
+                  <b>{inspectDetail.order.cargoName}</b>
+                </div>
+                <div className="c-merge-detail-cell">
+                  <span>业务类型</span>
+                  <b>{inspectDetail.order.serviceLabel}</b>
+                </div>
+                <div className="c-merge-detail-cell">
+                  <span>货物载重</span>
+                  <b className="accent">{inspectDetail.order.weightKg} kg</b>
+                </div>
+                <div className="c-merge-detail-cell">
+                  <span>推荐拼载机体</span>
+                  <b>{item.droneId} · {item.droneModel.replace(/^DJI\s+/i, '')}</b>
+                </div>
+              </div>
+
+              <div className="c-merge-detail-summary">
+                <span>拼载方案：{item.sceneBadge}</span>
+                <span>总载重 {metrics.combinedWeightKg}/{metrics.maxPayloadKg} kg（满载率 {metrics.loadFactorPct}%）</span>
+                <span>增量里程 +{item.corridor.incrementalKm} km</span>
+              </div>
+
+              <div className="c-merge-detail-foot">
+                <button
+                  type="button"
+                  className="dv-glow-btn"
+                  onClick={() => setInspectDetail(null)}
+                >
+                  我知道了
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </section>
   );
 }

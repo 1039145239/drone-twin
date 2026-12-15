@@ -5027,7 +5027,7 @@ body.scene-preload .bc-viewport-hud {
   font:
     600 12px/1.25 Consolas,
     monospace;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 .c-merge-weight {
   color: #93bcd8;
@@ -5037,8 +5037,8 @@ body.scene-preload .bc-viewport-hud {
 .c-merge-weight strong {
   color: #e2f6ff;
 }
-@container (max-width:300px) {
-  .c-merge-ord-line.long-id .c-merge-weight span {
+@container (max-width:340px) {
+  .c-merge-ord-line .c-merge-weight span {
     display: none;
   }
 }

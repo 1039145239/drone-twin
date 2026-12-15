@@ -152,6 +152,32 @@ export function RoleDView() {
 
   useEffect(() => {
     if (role !== 'B') return;
+    const tabs: RoleDTab[] = ['d1', 'd2', 'd3', 'farmers', 'intake', 'waves'];
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const m = /^(?:Digit|Numpad)([1-6])$/.exec(e.code);
+      if (!m) return;
+      const nextTab = tabs[Number(m[1]) - 1];
+      if (!nextTab) return;
+      e.preventDefault();
+      setTab(nextTab);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [role]);
+
+  useEffect(() => {
+    if (role !== 'B') return;
     void loadDashboardData(tab);
     const id = window.setInterval(() => {
       if (document.visibilityState === 'visible' && !settling) void loadDashboardData(tab);

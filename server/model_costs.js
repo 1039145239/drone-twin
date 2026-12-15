@@ -2,13 +2,24 @@
  * 机型基础成本参数与单机动态成本引擎（独立存储于 drone_model_cost 表）
  * 算法规则：
  *   设备年折旧 = 购机价 ÷ 折旧年限
- *   单次电池分摊 = 电池单价 ÷ 电池循环 × 配套电池数量
- *   年电池损耗 = 单次电池分摊 × 这台飞机本年架次
- *   这台飞机年度总成本 = 折旧 + 电池损耗 + 保险 + 飞手运维
- *   动态单次成本（用于 C 岗第⑤项评估下一架次） = 年度固定成本 ÷ (本年架次 + 1) + 单次电池分摊
+ *   电池年损耗 = 电池单价 × 配套电池数量 ÷ 折旧年限
+ *   单机年固定成本（固定成本账） = 设备年折旧 + 保险 + 维修 + 电池年损耗
+ *   每趟变动成本标准（C岗第⑤关） = 电费(20) + 飞手(30) + 装卸(30) + 电池循环(20) = ¥100（各项按作业工作程度在 ¥20~¥40 区间浮动）
+ *   年度真实亏盈 = 全年单趟净收总额 − 固定成本账（不再单独补年末电池差额）
  */
 
 const { dayKey } = require('./order_reporting');
+
+// 统一每趟变动成本口径（三台统一 · C岗第⑤关决策门槛）
+const VARIABLE_COST_BREAKDOWN = Object.freeze({
+  electricity: 20,
+  pilot: 30,
+  handling: 30,
+  batteryCycle: 20,
+  total: 100,
+});
+const VARIABLE_COST_PER_SORTIE = VARIABLE_COST_BREAKDOWN.total;
+const VARIABLE_BATTERY_PER_SORTIE = VARIABLE_COST_BREAKDOWN.batteryCycle;
 
 const DEFAULT_MODEL_COSTS = [
   {
@@ -20,6 +31,7 @@ const DEFAULT_MODEL_COSTS = [
     pilot_year: 18000,
     amort_years: 5,
     battery_count: 2,
+    annual_sorties: 0,
   },
   {
     model: 'DJI FlyCart 30',
@@ -30,6 +42,7 @@ const DEFAULT_MODEL_COSTS = [
     pilot_year: 22000,
     amort_years: 5,
     battery_count: 2,
+    annual_sorties: 0,
   },
   {
     model: 'XAG P150',
@@ -40,6 +53,7 @@ const DEFAULT_MODEL_COSTS = [
     pilot_year: 17000,
     amort_years: 5,
     battery_count: 2,
+    annual_sorties: 0,
   },
 ];
 
@@ -58,6 +72,7 @@ function normalizeModelCostRow(row) {
     pilot_year: Number(row.pilot_year ?? 18000),
     amort_years: Math.max(1, Math.round(Number(row.amort_years || 5))),
     battery_count: Math.max(1, Math.round(Number(row.battery_count || 2))),
+    annual_sorties: Math.max(0, Math.round(Number(row.annual_sorties || 0))),
   };
 }
 
@@ -96,41 +111,91 @@ function resolveModelCostParam(model, modelCostMap) {
   return normalizeModelCostRow(source.get('DJI T100S') || DEFAULT_MODEL_COSTS[0]);
 }
 
+function calcVariableCostByWorkload({ weightKg = 25, km = 1.8, durationMin = 12, model = 'DJI T100S' } = {}) {
+  const safeKg = Math.max(0, Number(weightKg || 0));
+  const safeKm = Math.max(0, Number(km || 0));
+  const safeMin = Math.max(0, Number(durationMin || 0));
+  const key = canonicalModelKey(model);
+  // 机型作业强度系数：重载/长航程机型略高
+  const modelFactor = key.includes('flycart') || key.includes('fc30') ? 0.14 : key.includes('p150') ? 0.08 : 0.04;
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+  const elecRatio = clamp01(safeKm / 6.5 * 0.55 + safeMin / 32 * 0.45 + modelFactor);
+  const pilotRatio = clamp01(safeMin / 30 * 0.65 + safeKm / 7.5 * 0.35 + modelFactor * 0.5);
+  const handlingRatio = clamp01(safeKg / 50 * 0.85 + modelFactor);
+  const batteryRatio = clamp01(safeKg / 55 * 0.42 + safeKm / 6.0 * 0.36 + safeMin / 32 * 0.22 + modelFactor);
+
+  // 每项按作业工作程度在最低 20 元到 40 元区间浮动
+  const electricity = Number((20 + elecRatio * 20).toFixed(1));
+  const pilot = Number((20 + pilotRatio * 20).toFixed(1));
+  const handling = Number((20 + handlingRatio * 20).toFixed(1));
+  const battery = Number((20 + batteryRatio * 20).toFixed(1));
+
+  return {
+    electricity,
+    pilot,
+    handling,
+    battery,
+    floatingTotal: Number((electricity + pilot + handling + battery).toFixed(1)),
+    standardTotal: VARIABLE_COST_PER_SORTIE,
+  };
+}
+
 function calcDroneDynamicCost(param, yearSorties = 0) {
   const p = normalizeModelCostRow(param) || DEFAULT_MODEL_COSTS[0];
-  const sorties = Math.max(0, Math.round(Number(yearSorties || 0)));
+  const baseSorties = Math.max(0, Math.round(Number(p.annual_sorties || 0)));
+  const actualSorties = Math.max(0, Math.round(Number(yearSorties || 0)));
+  const sorties = baseSorties + actualSorties;
   const depreciation = p.purchase_price / p.amort_years;
+  // 新口径：电池年损耗 = 电池单价 × 电池块数 ÷ 折旧年限（计入固定成本账）
+  const annualBattery = (p.battery_price * p.battery_count) / p.amort_years;
   const perTripBattery = (p.battery_price / p.battery_cycles) * p.battery_count;
-  const annualFixed = depreciation + p.insurance_year + p.pilot_year;
-  const annualBattery = perTripBattery * sorties;
-  const annualTotalCost = annualFixed + annualBattery;
+  const fixedWithoutBattery = depreciation + p.insurance_year + p.pilot_year;
+  const annualFixed = fixedWithoutBattery + annualBattery;
+  const annualTotalCost = annualFixed;
   const perTripCost = sorties > 0 ? annualTotalCost / sorties : null;
   const nextSorties = sorties + 1;
-  const nextSortieCost = annualFixed / nextSorties + perTripBattery;
+  const nextSortieCost = annualFixed / nextSorties;
 
   return {
     param: p,
+    baseSorties,
+    actualSorties,
     sorties,
     nextSorties,
     depreciation: Number(depreciation.toFixed(2)),
     perTripBattery: Number(perTripBattery.toFixed(2)),
+    batteryDiffPerTrip: 0,
     insuranceYear: Number(p.insurance_year.toFixed(2)),
     pilotYear: Number(p.pilot_year.toFixed(2)),
+    fixedWithoutBattery: Number(fixedWithoutBattery.toFixed(2)),
     annualFixed: Number(annualFixed.toFixed(2)),
     annualBattery: Number(annualBattery.toFixed(2)),
+    annualBatteryDiff: 0,
     annualTotalCost: Number(annualTotalCost.toFixed(2)),
     perTripCost: perTripCost == null ? null : Number(perTripCost.toFixed(2)),
     nextSortieCost: Number(nextSortieCost.toFixed(2)),
+    variableCost: VARIABLE_COST_PER_SORTIE,
+    variableBattery: VARIABLE_BATTERY_PER_SORTIE,
   };
 }
 
 async function loadModelCostMap(read) {
   const map = defaultModelCostMap();
   try {
-    const rows = await read(
-      `SELECT model, purchase_price, battery_price, battery_cycles, insurance_year, pilot_year, amort_years, battery_count
-       FROM drone_model_cost ORDER BY model`
-    );
+    let rows;
+    try {
+      rows = await read(
+        `SELECT model, purchase_price, battery_price, battery_cycles, insurance_year, pilot_year, amort_years, battery_count, annual_sorties
+         FROM drone_model_cost ORDER BY model`
+      );
+    } catch (colErr) {
+      if (colErr?.code !== 'ER_BAD_FIELD_ERROR') throw colErr;
+      rows = await read(
+        `SELECT model, purchase_price, battery_price, battery_cycles, insurance_year, pilot_year, amort_years, battery_count
+         FROM drone_model_cost ORDER BY model`
+      );
+    }
     for (const row of rows || []) {
       const normalized = normalizeModelCostRow(row);
       if (normalized) map.set(normalized.model, normalized);
@@ -167,11 +232,15 @@ async function loadYearSortiesByDrone(read, today = dayKey(new Date())) {
 }
 
 module.exports = {
+  VARIABLE_COST_BREAKDOWN,
+  VARIABLE_COST_PER_SORTIE,
+  VARIABLE_BATTERY_PER_SORTIE,
   DEFAULT_MODEL_COSTS,
   canonicalModelKey,
   normalizeModelCostRow,
   defaultModelCostMap,
   resolveModelCostParam,
+  calcVariableCostByWorkload,
   calcDroneDynamicCost,
   loadModelCostMap,
   loadYearSortiesByDrone,

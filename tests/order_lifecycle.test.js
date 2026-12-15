@@ -92,9 +92,9 @@ describe('Order Pricing, Dispatch Scoring & Settlement Lifecycle', () => {
       { from_port: 'P01', to_port: 'P02', weight_kg: 15, priority: 'normal', extra: { serviceType: 'lift', km: 5 } },
       portMap
     );
-    // 80 + (15-5)*5 + (5-3)*7 = 80 + 50 + 14 = 144
-    assert.equal(lift.total, 144);
-    assert.equal(lift.baseFee, 80);
+    // 50 + (15-5)*5 + (5-3)*7 = 50 + 50 + 14 = 114
+    assert.equal(lift.total, 114);
+    assert.equal(lift.baseFee, 50);
     assert.equal(lift.weightFee, 50);
     assert.equal(lift.distFee, 14);
 

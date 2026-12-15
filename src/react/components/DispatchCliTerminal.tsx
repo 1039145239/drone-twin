@@ -54,7 +54,15 @@ export interface OverrideSequenceOpts {
 }
 
 export interface DispatchCliHandle {
-  openInteractive: (opts?: { prefill?: string; splitContext?: SplitCliContext | null; autoFocus?: boolean }) => void;
+  openInteractive: (opts?: {
+    prefill?: string;
+    splitContext?: SplitCliContext | null;
+    autoFocus?: boolean;
+    contextOrderId?: string;
+    contextDroneId?: string;
+    contextPairKey?: string;
+    contextNote?: string;
+  }) => void;
   openSplitInteractive: (ctx: SplitCliContext) => void;
   runMatchSequence: (opts: MatchSequenceOpts) => void;
   runOverrideSequence: (opts: OverrideSequenceOpts) => void;
@@ -349,6 +357,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
   const [autoCloseEnabled, setAutoCloseEnabled] = useState(true);
   const [soundOn, setSoundOn] = useState(true);
   const [drainMs, setDrainMs] = useState<number | null>(null);
+  const [readyCloseOnEnter, setReadyCloseOnEnter] = useState(false);
   const [fabPos, setFabPos] = useState<FabPos | null>(() => loadFabPos());
   const [fabDragging, setFabDragging] = useState(false);
 
@@ -356,6 +365,8 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
   const histCursorRef = useRef<number>(-1);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const cliCtxRef = useRef<{ orderId?: string; droneId?: string; pairKey?: string }>({});
+  const readyCloseOnEnterRef = useRef(false);
   const fabRef = useRef<HTMLButtonElement | null>(null);
   const fabDragRef = useRef<{
     pointerId: number;
@@ -456,6 +467,8 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
     (onAfterClose?: () => void) => {
       if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
       setDrainMs(null);
+      setReadyCloseOnEnter(false);
+      readyCloseOnEnterRef.current = false;
       setClosing(true);
       closeTimerRef.current = window.setTimeout(() => {
         closeTimerRef.current = null;
@@ -686,8 +699,10 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       setSplitCtx(ctx);
       setOpen(true);
 
-      const prefill = `yunyi split --order ${ctx.orderId} --batches ${ctx.suggestedBatches} --constraints 4`;
-      setInput(prefill);
+      setInput('');
+      cliCtxRef.current = { orderId: ctx.orderId };
+      setReadyCloseOnEnter(false);
+      readyCloseOnEnterRef.current = false;
       setLines([
         {
           id: `cli-${++lineSeqRef.current}`,
@@ -702,17 +717,25 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           ts: fmtNowMs(),
           tag: 'KERNEL',
           kind: 'kernel',
-          text: `请直接修改下方 --batches 数值（最少 ${ctx.minBatches} 批，支持 2–8 批）或点击上方批次胶囊后按 Enter 执行四约束寻优；追加 --exec 可直接裂变落库。`,
+          text: `请输入拆单指令（如 yunyi split --order ${ctx.orderId} --batches ${ctx.suggestedBatches}）并按 Enter 执行四约束寻优。`,
         },
       ]);
-      focusBatchToken(prefill);
+      window.setTimeout(() => inputRef.current?.focus(), 50);
     },
     [focusBatchToken]
   );
 
   // --- Interactive CLI Open ---
   const openInteractive = useCallback(
-    (opts?: { prefill?: string; splitContext?: SplitCliContext | null; autoFocus?: boolean }) => {
+    (opts?: {
+      prefill?: string;
+      splitContext?: SplitCliContext | null;
+      autoFocus?: boolean;
+      contextOrderId?: string;
+      contextDroneId?: string;
+      contextPairKey?: string;
+      contextNote?: string;
+    }) => {
       runTokenRef.current += 1;
       skipRef.current = false;
       if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
@@ -722,25 +745,45 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       setTypingCmd(null);
       setModeKind('interactive');
       setSplitCtx(opts?.splitContext ?? null);
+      setReadyCloseOnEnter(false);
+      readyCloseOnEnterRef.current = false;
+      cliCtxRef.current = {
+        orderId: opts?.contextOrderId,
+        droneId: opts?.contextDroneId,
+        pairKey: opts?.contextPairKey,
+      };
       setOpen(true);
+      // 需求：自动弹出终端时输入框留空，不预填已写好的指令
       const nextInput = opts?.prefill ?? '';
       setInput(nextInput);
-      setLines((prev) =>
-        prev.length
-          ? prev
-          : [
-              {
-                id: `cli-${++lineSeqRef.current}`,
-                ts: fmtNowMs(),
-                tag: 'KERNEL',
-                kind: 'kernel',
-                text: `YUNYI-KERNEL-CLI v2.9 ready · 策略: ${autoConfirm ? '自动确认+撮合' : '人工审单'} / ${
-                  dispatchMode === 'confirm_b' ? '模式二·派给D岗' : '模式一·自动飞行'
-                } · 调度内核就绪。`,
-              },
-            ]
-      );
-      if (opts?.autoFocus) {
+      if (opts?.contextNote) {
+        setLines([
+          {
+            id: `cli-${++lineSeqRef.current}`,
+            ts: fmtNowMs(),
+            tag: 'KERNEL',
+            kind: 'kernel',
+            text: opts.contextNote,
+          },
+        ]);
+      } else {
+        setLines((prev) =>
+          prev.length
+            ? prev
+            : [
+                {
+                  id: `cli-${++lineSeqRef.current}`,
+                  ts: fmtNowMs(),
+                  tag: 'KERNEL',
+                  kind: 'kernel',
+                  text: `YUNYI-KERNEL-CLI v2.9 ready · 策略: ${autoConfirm ? '自动确认+撮合' : '人工审单'} / ${
+                    dispatchMode === 'confirm_b' ? '模式二·派给D岗' : '模式一·自动飞行'
+                  } · 调度内核就绪。`,
+                },
+              ]
+        );
+      }
+      if (opts?.autoFocus !== false) {
         window.setTimeout(() => {
           const el = inputRef.current;
           if (el) {
@@ -806,6 +849,8 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       const runId = ++runTokenRef.current;
       skipRef.current = false;
       setDrainMs(null);
+      setReadyCloseOnEnter(false);
+      readyCloseOnEnterRef.current = false;
       setInput('');
       if (historyRef.current[0] !== trimmed) {
         historyRef.current = [trimmed, ...historyRef.current].slice(0, 30);
@@ -827,10 +872,29 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       }
       const cmd = (args[0] || '').toLowerCase();
 
-      if (cmd==='merge' && args[1]==='check') {
-        window.dispatchEvent(new CustomEvent('ops:check',{detail:{pair:args[2],report:(line:string,ok:boolean)=>appendLine(ok?'OK':'ERR',ok?'ok':'err',line,{tone:ok?'ok':'err'})}}))
-        setBusy(false)
-        return
+      if (cmd === 'merge' && (!args[1] || args[1] === 'check')) {
+        const pairArg = args[1] === 'check' ? args[2] : args[1];
+        window.dispatchEvent(
+          new CustomEvent('ops:check', {
+            detail: {
+              pair: pairArg || cliCtxRef.current.pairKey || '',
+              report: (line: string, ok: boolean) => appendLine(ok ? 'OK' : 'ERR', ok ? 'ok' : 'err', line, { tone: ok ? 'ok' : 'err' }),
+              onDone: (allPassed: boolean) => {
+                if (allPassed) {
+                  readyCloseOnEnterRef.current = true;
+                  setReadyCloseOnEnter(true);
+                  if (soundOnRef.current) audioRef.current?.chime(true);
+                } else {
+                  readyCloseOnEnterRef.current = false;
+                  setReadyCloseOnEnter(false);
+                  if (soundOnRef.current) audioRef.current?.chime(false);
+                }
+              },
+            },
+          })
+        );
+        setBusy(false);
+        return;
       }
       if (!cmd || cmd === 'help' || cmd === '?') {
         appendLine('KERNEL', 'kernel', '── YUNYI-KERNEL-CLI 指令集 ─────────────────────────────────');
@@ -1193,6 +1257,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           const orderId =
             (typeof (flags.order ?? flags.o) === 'string' ? String(flags.order ?? flags.o) : '') ||
             args.slice(1).find((a) => /^O\d+/i.test(a)) ||
+            cliCtxRef.current.orderId ||
             pendingOrders[0]?.id ||
             '';
           if (!orderId) {
@@ -1249,11 +1314,13 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           const orderId =
             (typeof (flags.order ?? flags.o) === 'string' ? String(flags.order ?? flags.o) : '') ||
             rest.find((a) => /^O\d+/i.test(a)) ||
+            cliCtxRef.current.orderId ||
             pendingOrders[0]?.id ||
             '';
           let droneId =
             (typeof (flags.drone ?? flags.d) === 'string' ? String(flags.drone ?? flags.d) : '') ||
             rest.find((a) => /^D\d+/i.test(a)) ||
+            cliCtxRef.current.droneId ||
             '';
           const modeRaw = String(flags.mode ?? flags.m ?? dispatchMode).toLowerCase();
           const effMode: 'auto' | 'confirm_b' = ['b', 'confirm_b', 'mode2'].includes(modeRaw) ? 'confirm_b' : 'auto';
@@ -1374,6 +1441,18 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
         }
         return;
       }
+      if (e.key === 'Enter' && readyCloseOnEnterRef.current && !busy) {
+        const target = e.target as HTMLElement | null;
+        if (target && target.tagName === 'INPUT' && (target as HTMLInputElement).value.trim()) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        readyCloseOnEnterRef.current = false;
+        setReadyCloseOnEnter(false);
+        closeAnimated();
+        return;
+      }
       if (modeKind !== 'interactive' || busy) return;
       if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
       const target = e.target as HTMLElement | null;
@@ -1416,6 +1495,12 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
   function handleInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter') {
       e.preventDefault();
+      if (!input.trim() && readyCloseOnEnterRef.current && !busy) {
+        readyCloseOnEnterRef.current = false;
+        setReadyCloseOnEnter(false);
+        closeAnimated();
+        return;
+      }
       void executeCommand(input);
       return;
     }
@@ -1773,7 +1858,11 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
                 disabled={busy}
                 spellCheck={false}
                 autoComplete="off"
-                placeholder="输入指令，如 mode manual b / split Oxxx 3 / fleet import / fleet rules"
+                placeholder={
+                  readyCloseOnEnter
+                    ? '五项校验已全部通过 · 直接按回车（Enter）即可关闭终端'
+                    : '输入指令，如 match / override / merge check / mode manual b / split Oxxx 3'
+                }
                 onChange={(e) => {
                   setInput(e.target.value);
                   if (soundOnRef.current) audioRef.current?.tick();

@@ -6,7 +6,7 @@
 export const PRICING_RULES = {
   lift: {
     label: '无人机吊运',
-    baseFee: 80,
+    baseFee: 50,
     minWeightKg: 5,
     weightStepFee: 5,
     freeKm: 3,
@@ -130,7 +130,7 @@ export function estimateOrderPricing({
     weightFee = Number((Math.max(0, safeKg - rule.minWeightKg) * rule.weightStepFee).toFixed(2));
     distFee = Number((Math.max(0, safeKm - rule.freeKm) * rule.kmStepFee).toFixed(2));
     urgentFee = includeUrgentForLift && priority === 'urgent' ? rule.urgentFee : 0;
-    desc = `起步¥${rule.baseFee} + 载重${safeKg}kg + 航距${safeKm.toFixed(1)}km`;
+    desc = `起步¥${rule.baseFee}(含${rule.minWeightKg}kg) + 载重${safeKg}kg + 航距${safeKm.toFixed(1)}km`;
   }
 
   if (urgentFee > 0) desc += ` + 加急¥${urgentFee}`;

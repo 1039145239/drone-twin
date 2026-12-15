@@ -320,8 +320,10 @@ export interface ModelCostItem {
   pilot_year: number;
   amort_years: number;
   battery_count: number;
+  annual_sorties?: number;
   depreciation: number;
   perTripBattery: number;
+  annualBattery?: number;
   annualFixed: number;
 }
 
@@ -350,12 +352,19 @@ export interface PlatformAnnualSummary {
   year: number;
   fleetCount: number;
   totalSorties: number;
+  actualDeliveredSorties?: number;
   totalRevenue: number;
   totalReceivable: number;
   totalFixedCost: number;
   totalBatteryCost: number;
+  annualBatteryDiff?: number;
   totalCost: number;
   totalProfit: number;
+  variableCostPerSortie?: number;
+  totalTripNetIncome?: number;
+  avgTripNetIncome?: number;
+  annualRealProfit?: number;
+  breakevenSorties?: number | null;
   avgUnitCost: number | null;
   monthFixedCost: number;
   monthBatteryCost: number;

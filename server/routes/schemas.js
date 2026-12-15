@@ -110,6 +110,7 @@ const postSchemas = {
     pilot_year: nonnegativeNumber,
     amort_years: positiveTinyInt,
     battery_count: positiveTinyInt,
+    annual_sorties: number.pipe(z.int().min(0).max(1000000)).nullish(),
   }),
   '/api/settle': z.object({ ...orderId, ...settlement }),
   '/api/d/settle-batch': z.object({ orderIds: z.array(id).min(1), ...settlement }),

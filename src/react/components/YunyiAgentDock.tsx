@@ -184,16 +184,38 @@ export function YunyiAgentDock() {
   }, []);
 
   const voiceOnRef = useRef(voiceOn);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const ttsCtxRef = useRef<AudioContext | null>(null);
+  const ttsSrcRef = useRef<AudioBufferSourceNode | null>(null);
+  const ttsTokenRef = useRef(0);
   useEffect(() => {
     voiceOnRef.current = voiceOn;
   }, [voiceOn]);
+
+  function stopLocalAudio() {
+    ttsTokenRef.current += 1;
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
+    if (ttsSrcRef.current) {
+      try { ttsSrcRef.current.stop(); } catch { /* ignore */ }
+      try { ttsSrcRef.current.disconnect(); } catch { /* ignore */ }
+      ttsSrcRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  }
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+      stopLocalAudio();
+      if (ttsCtxRef.current) {
+        ttsCtxRef.current.close().catch(() => {});
+        ttsCtxRef.current = null;
       }
       recogRef.current?.stop();
     };
@@ -203,9 +225,7 @@ export function YunyiAgentDock() {
   const authUserId = authUser?.id ?? null;
   useEffect(() => {
     if (!authUserId || authGateOpen) {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopLocalAudio();
       recogRef.current?.stop();
       setSpeaking(false);
       setListening(false);
@@ -216,9 +236,7 @@ export function YunyiAgentDock() {
 
   useEffect(() => {
     const onDemoHideAi = () => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopLocalAudio();
       recogRef.current?.stop();
       setSpeaking(false);
       setListening(false);
@@ -242,35 +260,143 @@ export function YunyiAgentDock() {
   const alertPulse = isMelt || awaitingCount > 0;
 
   function stopVoice() {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopLocalAudio();
     setSpeaking(false);
   }
 
-  function speakText(text: string, force = false) {
-    if (!force && !voiceOnRef.current) return;
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const content = cleanSpeechText(text);
-    if (!content) return;
+  function speakFallbackBrowser(content: string, token: number) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      if (mountedRef.current) setSpeaking(false);
+      return;
+    }
     try {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(content);
       utter.lang = 'zh-CN';
-      utter.rate = 1.08;
-      utter.pitch = 1.02;
+      utter.rate = 0.96;
+      utter.pitch = 1.0;
       const voices = window.speechSynthesis.getVoices();
       const zhVoice =
-        voices.find((v) => /zh[-_]?CN/i.test(v.lang) && /Xiaoxiao|Yunxi|Huihui|Natural|Online|Google/i.test(v.name)) ||
+        voices.find((v) => /zh[-_]?CN/i.test(v.lang) && /Yaoyao|Natural|Xiaoxiao|Xiaoyi|Yunxi/i.test(v.name) && !/Huihui/i.test(v.name)) ||
+        voices.find((v) => /zh[-_]?CN/i.test(v.lang) && !/Huihui/i.test(v.name)) ||
         voices.find((v) => /zh/i.test(v.lang));
       if (zhVoice) utter.voice = zhVoice;
-      utter.onstart = () => { if (mountedRef.current) setSpeaking(true); };
-      utter.onend = () => { if (mountedRef.current) setSpeaking(false); };
-      utter.onerror = () => { if (mountedRef.current) setSpeaking(false); };
+      utter.onstart = () => {
+        if (mountedRef.current && ttsTokenRef.current === token) setSpeaking(true);
+      };
+      utter.onend = () => {
+        if (mountedRef.current && ttsTokenRef.current === token) setSpeaking(false);
+      };
+      utter.onerror = () => {
+        if (mountedRef.current && ttsTokenRef.current === token) setSpeaking(false);
+      };
       window.speechSynthesis.speak(utter);
     } catch {
-      setSpeaking(false);
+      if (mountedRef.current) setSpeaking(false);
     }
+  }
+
+  function speakText(text: string, force = false) {
+    if (!force && !voiceOnRef.current) return;
+    if (typeof window === 'undefined') return;
+    const content = cleanSpeechText(text);
+    if (!content) return;
+
+    stopLocalAudio();
+    const token = ttsTokenRef.current;
+    const ctrl = new AbortController();
+    ttsAbortRef.current = ctrl;
+
+    // 纯离线本地语音：优先走本机 Windows OneCore Yaoyao + SSML 韵律 + 暖声去齿音 EQ；不可用时自动降级浏览器本地语音
+    void (async () => {
+      try {
+        const res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: content }),
+          signal: ctrl.signal,
+        });
+        if (token !== ttsTokenRef.current) return;
+        if (!res.ok || res.status === 204) {
+          speakFallbackBrowser(content, token);
+          return;
+        }
+        const wavData = await res.arrayBuffer();
+        if (token !== ttsTokenRef.current) return;
+        if (!wavData.byteLength) {
+          speakFallbackBrowser(content, token);
+          return;
+        }
+
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) {
+          speakFallbackBrowser(content, token);
+          return;
+        }
+        if (!ttsCtxRef.current || ttsCtxRef.current.state === 'closed') {
+          ttsCtxRef.current = new AudioCtx();
+        }
+        const ctx = ttsCtxRef.current;
+        if (ctx.state === 'suspended') {
+          await ctx.resume();
+        }
+        const audioBuffer = await ctx.decodeAudioData(wavData.slice(0));
+        if (token !== ttsTokenRef.current) return;
+
+        // 广播级人声暖化滤波链：消除合成高频机械刺耳感，提升中频人声清晰自然度
+        const src = ctx.createBufferSource();
+        src.buffer = audioBuffer;
+
+        const highpass = ctx.createBiquadFilter();
+        highpass.type = 'highpass';
+        highpass.frequency.value = 95;
+
+        const warmth = ctx.createBiquadFilter();
+        warmth.type = 'peaking';
+        warmth.frequency.value = 230;
+        warmth.Q.value = 1.0;
+        warmth.gain.value = 2.0;
+
+        const clarity = ctx.createBiquadFilter();
+        clarity.type = 'peaking';
+        clarity.frequency.value = 2400;
+        clarity.Q.value = 1.2;
+        clarity.gain.value = 1.6;
+
+        const deHarsh = ctx.createBiquadFilter();
+        deHarsh.type = 'highshelf';
+        deHarsh.frequency.value = 5000;
+        deHarsh.gain.value = -3.4;
+
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -18;
+        comp.knee.value = 12;
+        comp.ratio.value = 3;
+        comp.attack.value = 0.008;
+        comp.release.value = 0.16;
+
+        src.connect(highpass);
+        highpass.connect(warmth);
+        warmth.connect(clarity);
+        clarity.connect(deHarsh);
+        deHarsh.connect(comp);
+        comp.connect(ctx.destination);
+
+        ttsSrcRef.current = src;
+        if (mountedRef.current) setSpeaking(true);
+        src.onended = () => {
+          if (ttsSrcRef.current === src) ttsSrcRef.current = null;
+          if (mountedRef.current && ttsTokenRef.current === token) setSpeaking(false);
+        };
+        src.start(0);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (token !== ttsTokenRef.current) return;
+        speakFallbackBrowser(content, token);
+      }
+    })();
   }
 
   function toggleVoiceInput() {

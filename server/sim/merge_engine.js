@@ -3,7 +3,7 @@ const { AppError } = require('../lib/errors');
 const { evaluateCargoPurpose } = require('../../shared/compliance.mjs');
 const { orderQuote } = require('../order_pricing');
 const { checkBooking, checkRoster, checkProfilePermission } = require('../dispatch_policy');
-const { loadModelCostMap, resolveModelCostParam } = require('../model_costs');
+const { VARIABLE_COST_PER_SORTIE, loadModelCostMap, resolveModelCostParam } = require('../model_costs');
 const {
   state,
   DISTANCE_SCALE,
@@ -253,11 +253,19 @@ function evaluateCandidateChain(context, {
     ...[secondaryOrder,...additional].flatMap(o=>checkProfilePermission(prof,state.ports,portIds,o.extra?.serviceType||'lift')),
   ];
   const etaOk = !primaryTimeErr && !secondaryTimeErr && !permErrs.length;
-  const etaReason = primaryTimeErr || secondaryTimeErr || rosterErr || permErrs[0] || `预计 ${Math.max(2, Math.round(estDurationMs / 60000))} 分钟送达`;
+  const etaReason = primaryTimeErr || secondaryTimeErr || permErrs[0] || `预计 ${Math.max(2, Math.round(estDurationMs / 60000))} 分钟送达`;
 
-  // 4) 成本（增量毛利 >= 0）
+  // 4) 成本（增量毛利 >= 0，同时计算合单总营收对比 ¥100 变动成本门槛）
+  const primaryRevenue = primaryOrder ? Number(orderQuote(primaryOrder, state.ports) || 0) : 0;
   const secondaryRevenue = Number([secondaryOrder, ...additional]
     .reduce((sum, order) => sum + Number(orderQuote(order, state.ports) || 0), 0).toFixed(2));
+  const combinedRevenue = Number((primaryRevenue + secondaryRevenue).toFixed(2));
+  const combinedNetIncome = Number((combinedRevenue - VARIABLE_COST_PER_SORTIE).toFixed(2));
+  const rescuesSubThreshold = Boolean(
+    primaryOrder &&
+    (primaryRevenue < VARIABLE_COST_PER_SORTIE || Number(orderQuote(secondaryOrder, state.ports) || 0) < VARIABLE_COST_PER_SORTIE) &&
+    combinedRevenue >= VARIABLE_COST_PER_SORTIE
+  );
   const incrementalCost = estimateMarginalCostYuan(incrementalPhysicalDistM, prof.model || drone.model);
   const deltaMargin = Number((secondaryRevenue - incrementalCost).toFixed(2));
   const costOk = deltaMargin >= 0;
@@ -377,6 +385,9 @@ function evaluateCandidateChain(context, {
     metrics: {
       deltaMargin,
       secondaryRevenue,
+      combinedRevenue,
+      combinedNetIncome,
+      rescuesSubThreshold,
       incrementalCost,
       batteryReservePct,
       currentBatteryPct: Number(currentBat.toFixed(1)),
@@ -702,10 +713,17 @@ function computeMergeSuggestions(opts = {}) {
     }
   }
 
-  // 排序：可合并优先，其次按顺路场景优先级与增量毛利/满载率排序，最多返回 6 条避免撑爆右栏
+  // 排序：可合并优先，优先把不足 ¥100 的订单拼过门槛并尽可能拼满载，其次按多单数、满载率与增量毛利排序
   suggestions.sort((a, b) => {
     if (a.canMerge !== b.canMerge) return a.canMerge ? -1 : 1;
-    return b.additionalOrders.length-a.additionalOrders.length || (b.metrics.deltaMargin || 0) - (a.metrics.deltaMargin || 0);
+    if (Boolean(a.metrics.rescuesSubThreshold) !== Boolean(b.metrics.rescuesSubThreshold)) {
+      return a.metrics.rescuesSubThreshold ? -1 : 1;
+    }
+    return (
+      b.additionalOrders.length - a.additionalOrders.length ||
+      (b.metrics.loadFactorPct || 0) - (a.metrics.loadFactorPct || 0) ||
+      (b.metrics.deltaMargin || 0) - (a.metrics.deltaMargin || 0)
+    );
   });
 
   return {

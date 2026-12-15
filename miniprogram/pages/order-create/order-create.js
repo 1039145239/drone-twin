@@ -14,7 +14,7 @@ Page({
     payMode: 'wechat',
     priority: 'normal',
     remark: '',
-    estAmount: 255,
+    estAmount: 225,
     estDesc: '',
     canCredit: false,
     creditLimit: 2000,
@@ -169,8 +169,8 @@ Page({
     let amt = 0;
     let desc = '';
     if (serviceType === 'lift') {
-      amt = 80 + Math.max(0, weightKg - 5) * 5 + Math.max(0, km - 3) * 7 + (priority === 'urgent' ? 25 : 0);
-      desc = `起步¥80 + 载重${weightKg}kg + 航距${km.toFixed(1)}km`;
+      amt = 50 + Math.max(0, weightKg - 5) * 5 + Math.max(0, km - 3) * 7 + (priority === 'urgent' ? 25 : 0);
+      desc = `起步¥50(含5kg) + 载重${weightKg}kg + 航距${km.toFixed(1)}km`;
     } else if (serviceType === 'downlink') {
       const billedKg = Math.max(1, Math.min(15, weightKg || 5));
       amt = 15 + Math.max(0, billedKg - 3) * 2 + (priority === 'urgent' ? 15 : 0);

@@ -24,9 +24,13 @@ describe('Shared Pricing Rules (Single Source of Truth)', () => {
     );
     assert.equal(settleSpray.total, sprayEst.total);
 
+    const liftMinEst = estimateOrderPricing({ serviceType: 'lift', weightKg: 5, km: 2, priority: 'normal', includeUrgentForLift: false });
+    // 5kg 起步最低 50 元
+    assert.equal(liftMinEst.total, 50);
+
     const liftEst = estimateOrderPricing({ serviceType: 'lift', weightKg: 25, km: 5, priority: 'normal', includeUrgentForLift: false });
-    // 80 + (25-5)*5 + (5-3)*7 = 80 + 100 + 14 = 194
-    assert.equal(liftEst.total, 194);
+    // 50 + (25-5)*5 + (5-3)*7 = 50 + 100 + 14 = 164
+    assert.equal(liftEst.total, 164);
     assert.equal(
       orderQuote({ from_port: 'P04', to_port: 'P05', weight_kg: 25, priority: 'normal', extra: { serviceType: 'lift', km: 5 } }, portMap),
       liftEst.total

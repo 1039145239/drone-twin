@@ -57,29 +57,33 @@ describe('Monthly Analytics & Village Drilldown Consistency', () => {
 
   it('computes per-model dynamic drone cost starting from 0 real sorties across T100S, FlyCart 30, and XAG P150', () => {
     const t100 = calcDroneDynamicCost(resolveModelCostParam('DJI T100S'), 0);
+    // 设备年折旧 9800 + 保险 1000 + 维修 18000 + 电池年损耗 (5200*2/5 = 2080) = 30880
     assert.equal(t100.depreciation, 9800);
-    assert.equal(t100.perTripBattery, 34.67);
-    assert.equal(t100.annualFixed, 28800);
-    assert.equal(t100.annualTotalCost, 28800);
+    assert.equal(t100.annualBattery, 2080);
+    assert.equal(t100.annualFixed, 30880);
+    assert.equal(t100.annualTotalCost, 30880);
+    assert.equal(t100.annualBatteryDiff, 0);
     assert.equal(t100.perTripCost, null);
-    assert.equal(t100.nextSortieCost, 28834.67);
+    assert.equal(t100.nextSortieCost, 30880);
 
     const t100After100 = calcDroneDynamicCost(resolveModelCostParam('DJI T100S'), 100);
-    assert.equal(t100After100.annualBattery, 3466.67);
-    assert.equal(t100After100.annualTotalCost, 32266.67);
-    assert.equal(t100After100.perTripCost, 322.67);
+    assert.equal(t100After100.annualBattery, 2080);
+    assert.equal(t100After100.annualTotalCost, 30880);
+    assert.equal(t100After100.perTripCost, 308.8);
 
     const fc30 = calcDroneDynamicCost(resolveModelCostParam('DJI FlyCart30'), 0);
+    // 25000 + 2200 + 22000 + (7200*2/5 = 2880) = 52080
     assert.equal(fc30.depreciation, 25000);
-    assert.equal(fc30.perTripBattery, 48);
-    assert.equal(fc30.annualFixed, 49200);
-    assert.equal(fc30.nextSortieCost, 49248);
+    assert.equal(fc30.annualBattery, 2880);
+    assert.equal(fc30.annualFixed, 52080);
+    assert.equal(fc30.nextSortieCost, 52080);
 
     const p150 = calcDroneDynamicCost(resolveModelCostParam('XAG P150'), 0);
+    // 8800 + 900 + 17000 + (4800*2/5 = 1920) = 28620
     assert.equal(p150.depreciation, 8800);
-    assert.equal(p150.perTripBattery, 32);
-    assert.equal(p150.annualFixed, 26700);
-    assert.equal(p150.nextSortieCost, 26732);
+    assert.equal(p150.annualBattery, 1920);
+    assert.equal(p150.annualFixed, 28620);
+    assert.equal(p150.nextSortieCost, 28620);
     assert.equal(DEFAULT_MODEL_COSTS.length, 3);
   });
 
@@ -223,7 +227,8 @@ describe('Monthly Analytics & Village Drilldown Consistency', () => {
     const p150 = models.find((m) => m.model === 'XAG P150');
     assert.ok(p150);
     assert.equal(p150.purchase_price, 44000);
-    assert.equal(p150.annualFixed, 26700);
+    assert.equal(p150.annualFixed, 28620);
+    assert.equal(p150.annualBattery, 1920);
     assert.equal(p150.perTripBattery, 32);
 
     try {
@@ -236,7 +241,8 @@ describe('Monthly Analytics & Village Drilldown Consistency', () => {
       const updated = await upd.json();
       assert.equal(updated.ok, true);
       assert.equal(updated.model.depreciation, 9000);
-      assert.equal(updated.model.annualFixed, 27100);
+      assert.equal(updated.model.annualBattery, 1920);
+      assert.equal(updated.model.annualFixed, 29020);
     } finally {
       await fetch(`${API_BASE}/api/a/model-costs`, {
         method: 'POST',

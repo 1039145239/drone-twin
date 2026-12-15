@@ -135,14 +135,31 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
       // 浏览器禁用会话存储时仍可完成当前批次。
     }
     if (s.running && s.count < 34) {
-      const timer = setTimeout(() => update({ count: s.count + 1, running: s.count < 33 }), 165);
+      const timer = setTimeout(() => update({ count: s.count + 1, running: s.count < 33 }), 540);
       return () => clearTimeout(timer);
     }
     if (s.logs && s.logs < logs.length) {
-      const timer = setTimeout(() => update({ logs: s.logs + 1 }), 380);
+      const timer = setTimeout(() => update({ logs: s.logs + 1 }), 520);
       return () => clearTimeout(timer);
     }
   }, [s, logs.length]);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.shiftKey || e.key.toLowerCase() !== 'n') return;
+      const isNewBatchHotkey = ((e.ctrlKey || e.metaKey) && !e.altKey) || (e.altKey && !e.ctrlKey && !e.metaKey);
+      if (!isNewBatchHotkey) return;
+      if (busy) return;
+      e.preventDefault();
+      e.stopPropagation();
+      set({ ...initial(), cap: s.cap, sourceCap: s.cap });
+      select([]);
+      filterCrop('');
+      filterTier('');
+      msg('已开启新批次（Ctrl+N），历史交接保留');
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [busy, s.cap]);
   useEffect(() => {
     if (models.length && !models.some(([cap]) => cap === s.cap) && !s.count) update({ cap: models[0][0] });
   }, [models.length]);
@@ -199,22 +216,8 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
   const currentFlights = ready ? flights.length : 0;
   const waveCount = groups.filter((g) => g.length).length;
   const batch = String(s.seed).slice(-6);
-  const reset = (
-    <button
-      type="button"
-      className="dv-glow-btn ghost"
-      disabled={busy}
-      onClick={() => {
-        set({ ...initial(), cap: s.cap, sourceCap: s.cap });
-        select([]);
-        filterCrop('');
-        filterTier('');
-        msg('已开启新批次，历史交接保留');
-      }}
-    >
-      新批次
-    </button>
-  );
+  const selectedModelName = (models.find(([cap]) => cap === s.cap)?.[1] || 'DJI T100S').replace(/^DJI\s+/i, '');
+  const groupedSet = new Set(s.groups.flat());
   const transfer = (
     <button
       className="dv-glow-btn"
@@ -277,21 +280,17 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
       </div>
       {intake ? (
         <div className="dv-judge-split ops-columns">
-          <section className="dv-box ops-pane">
-            <BoxTitle
-              tools={
-                <div className="ops-tools">
-                  <span className="dv-box-meta">演示批次 · {batch}</span>
-                  {reset}
-                </div>
-              }
-            >
+          <section className="dv-box ops-pane ops-intake-panel">
+            <BoxTitle>
               多源接入
             </BoxTitle>
             <div className="ops-channels">
               {channels.map((v, i) => (
                 <div className="ops-source" key={v}>
-                  <span>{v}</span>
+                  <div className="ops-source-head">
+                    <i className="ops-source-dot" />
+                    <span>{v}</span>
+                  </div>
                   <strong>
                     {counts[i]} <small>单</small>
                   </strong>
@@ -303,19 +302,20 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
             </div>
             <div className="ops-tools ops-receive">
               <button
-                className="dv-glow-btn"
+                className="dv-glow-btn ops-hero-btn"
                 disabled={busy || !models.length || s.running || s.count === 34}
                 onClick={() => update({ running: true, sourceCap: s.cap })}
               >
-                {s.running ? '正在接收…' : s.count === 34 ? '接收完成' : '开始接收订单'}
+                <span className="ops-play-ico" aria-hidden="true">{s.running ? '◉' : s.count === 34 ? '✓' : '▶'}</span>
+                {s.running ? '正在接收实时订单…' : s.count === 34 ? '接收完成' : '开始接收订单'}
               </button>
-              <div className="dv-rank-track">
+              <div className="dv-rank-track ops-receive-track">
                 <i style={{ width: (100 * s.count) / 34 + '%' }} />
               </div>
               <b>{s.count} / 34 单</b>
             </div>
             <div className="ops-scroll">
-              <table className="wb-table wb-table-compact">
+              <table className="wb-table wb-table-compact ops-live-table">
                 <thead>
                   <tr>
                     {['订单号', '渠道', '重量 kg', '目的地', '时效档'].map((x) => (
@@ -327,13 +327,19 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                   {visible
                     .slice()
                     .reverse()
-                    .map((o) => (
-                      <tr key={o.n}>
-                        <td>{o.id}</td>
-                        <td>{o.channel}</td>
-                        <td>{o.kg ?? <span className="badge bad">缺失</span>}</td>
+                    .map((o, idx) => (
+                      <tr key={o.n} className={idx === 0 && s.running ? 'ops-row-enter ops-row-latest' : 'ops-row-enter'}>
+                        <td className="ops-ord-id">{o.id}</td>
+                        <td>
+                          <span className="ops-ch-pill">{o.channel}</span>
+                        </td>
+                        <td>{o.kg != null ? `${o.kg} kg` : <span className="badge bad">缺失</span>}</td>
                         <td>{o.dest}</td>
-                        <td>{o.wave === 2 ? '次日达' : '当日达'}</td>
+                        <td>
+                          <span className={o.wave === 2 ? 'ops-tier-next' : 'ops-tier-today'}>
+                            {o.wave === 2 ? '次日达' : '当日达'}
+                          </span>
+                        </td>
                       </tr>
                     ))}
                 </tbody>
@@ -418,7 +424,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
               <BoxTitle
                 tools={
                   <span className="dv-box-meta">
-                    已拆 {s.split.length} 单 / {splitCount} 架次　已合 {s.groups.length} 组
+                    已拆 {s.split.length} 单/{splitCount}架 · 已合 {s.groups.length} 组
                   </span>
                 }
               >
@@ -469,7 +475,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
               </div>
               <div className="ops-scroll">
                 {ready && (
-                  <table className="wb-table wb-table-compact">
+                  <table className="wb-table wb-table-compact ops-split-table">
                     <thead>
                       <tr>
                         <th>选择订单</th>
@@ -480,40 +486,142 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                       </tr>
                     </thead>
                     <tbody>
-                      {[...orders]
-                        .sort((a, b) => Number(b.kg > s.cap) - Number(a.kg > s.cap))
-                        .map((o) => {
+                      {(() => {
+                        const renderedGroups = new Set<number>();
+                        const sortedOrders = [...orders].sort((a, b) => {
+                          const rank = (o: typeof a) =>
+                            s.split.includes(o.n)
+                              ? 0
+                              : o.kg > s.cap
+                                ? 1
+                                : groupedSet.has(o.n)
+                                  ? 2
+                                  : orders.some((p) => p.n !== o.n && p.plot === o.plot && o.wave === p.wave)
+                                    ? 3
+                                    : 4;
+                          return rank(a) - rank(b) || a.n - b.n;
+                        });
+                        const tableRows: React.ReactNode[] = [];
+                        for (const o of sortedOrders) {
+                          // 1. 已合并订单组：整组聚合成直观的一行，显示绿色「已合并」框、NY001+NY002+NY003、15kg+15kg+20kg + 机型
+                          const groupIdx = s.groups.findIndex((g) => g.includes(o.n));
+                          if (groupIdx >= 0) {
+                            if (renderedGroups.has(groupIdx)) continue;
+                            renderedGroups.add(groupIdx);
+                            const members = s.groups[groupIdx]
+                              .map((id) => orders.find((x) => x.n === id))
+                              .filter((x): x is typeof o => Boolean(x));
+                            const mergedFlight = flights.find((f) => members.every((m) => f.ids.includes(m.id)));
+                            const mergedIds = members.map((m) => m.id).join('+');
+                            const mergedWeights = members.map((m) => `${m.kg}kg`).join('+');
+                            tableRows.push(
+                              <tr key={`merged-${groupIdx}`} className="ops-row-enter ops-row-merged">
+                                <td>
+                                  <span className="ops-ord-cell">
+                                    <span className="ops-tag-merged">已合并</span>
+                                    <b className="ops-merged-ids">{mergedIds}</b>
+                                  </span>
+                                </td>
+                                <td>{o.plot}</td>
+                                <td>
+                                  <span className={o.wave === 2 ? 'ops-tier-next' : 'ops-tier-today'}>
+                                    {o.wave === 2 ? '次日达' : '当日达'}
+                                  </span>
+                                </td>
+                                <td>
+                                  <span className="ops-weight-combo">
+                                    <b>{mergedWeights}</b>
+                                    <span className="ops-model-chip">{selectedModelName}</span>
+                                  </span>
+                                </td>
+                                <td className="green">
+                                  {mergedFlight ? `${mergedFlight.task.slice(-2)}号 ${mergedFlight.kg}kg` : '已合并'}
+                                </td>
+                              </tr>
+                            );
+                            continue;
+                          }
+
+                          // 2. 已拆分超重订单：清晰展示拆成 x 个子单，每个子单前显示黄色「已拆分」框
+                          if (s.split.includes(o.n)) {
+                            const subFlights = flights.filter((f) => f.ids.includes(o.id));
+                            tableRows.push(
+                              <tr key={`split-head-${o.n}`} className="ops-row-enter ops-row-split-head">
+                                <td colSpan={5}>
+                                  <div className="ops-split-banner">
+                                    <span className="ops-tag-split">已拆分</span>
+                                    <b>{o.id}</b>
+                                    <span>原重 {o.kg} kg（超 {s.cap} kg）</span>
+                                    <strong className="ops-split-count">→ 已拆成 {subFlights.length} 个子单</strong>
+                                    <span className="ops-model-chip">{selectedModelName}</span>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                            subFlights.forEach((sf, subIdx) => {
+                              tableRows.push(
+                                <tr key={`split-sub-${o.n}-${subIdx}`} className="ops-row-enter ops-row-split-sub">
+                                  <td>
+                                    <span className="ops-ord-cell ops-sub-indent">
+                                      <span className="ops-tag-split">已拆分</span>
+                                      <b>{o.id}-{subIdx + 1}</b>
+                                    </span>
+                                  </td>
+                                  <td>{o.plot}</td>
+                                  <td>
+                                    <span className={o.wave === 2 ? 'ops-tier-next' : 'ops-tier-today'}>
+                                      {o.wave === 2 ? '次日达' : '当日达'}
+                                    </span>
+                                  </td>
+                                  <td>
+                                    <span className="ops-weight-combo">
+                                      <b>{sf.kg} kg</b>
+                                      <span className="ops-model-chip">{selectedModelName}</span>
+                                    </span>
+                                  </td>
+                                  <td className="gold">
+                                    {sf.task.slice(-2)}号 {sf.kg}kg
+                                  </td>
+                                </tr>
+                              );
+                            });
+                            continue;
+                          }
+
+                          // 3. 普通待处理 / 可执行订单
                           const ff = flights.filter((f) => f.ids.includes(o.id));
-                          const done = s.split.includes(o.n) || s.groups.some((g) => g.includes(o.n));
-                          return (
-                            <tr key={o.n}>
+                          const canMergePeer = orders.some(
+                            (p) => p.n !== o.n && !groupedSet.has(p.n) && p.plot === o.plot && o.wave === p.wave,
+                          );
+                          tableRows.push(
+                            <tr key={o.n} className="ops-row-enter">
                               <td>
                                 <label>
                                   <input
                                     aria-label={o.id}
                                     type="checkbox"
-                                    disabled={busy || done || s.generated}
+                                    disabled={busy || s.generated}
                                     checked={checked.includes(o.n)}
                                     onChange={() => select(toggle(checked, o.n))}
                                   />
-                                  {o.id}
+                                  <span className="ops-ord-id">{o.id}</span>
                                 </label>
                               </td>
                               <td>{o.plot}</td>
-                              <td>{o.wave === 2 ? '次日' : '当日'}</td>
+                              <td>
+                                <span className={o.wave === 2 ? 'ops-tier-next' : 'ops-tier-today'}>
+                                  {o.wave === 2 ? '次日达' : '当日达'}
+                                </span>
+                              </td>
                               <td>{o.kg} kg</td>
-                              <td className={!ff.length ? 'gold' : done ? 'green' : ''}>
-                                {done
-                                  ? ff.map((f) => f.task.slice(-2) + '号 ' + f.kg + 'kg').join(' + ')
-                                  : !ff.length
-                                    ? '超重待拆'
-                                    : orders.some((p) => p.n !== o.n && p.plot === o.plot && o.wave === p.wave)
-                                      ? '可合并'
-                                      : '可执行'}
+                              <td className={!ff.length ? 'gold' : canMergePeer ? 'ops-can-merge' : ''}>
+                                {!ff.length ? '超重待拆' : canMergePeer ? '可合并' : '可执行'}
                               </td>
                             </tr>
                           );
-                        })}
+                        }
+                        return tableRows;
+                      })()}
                     </tbody>
                   </table>
                 )}
@@ -525,8 +633,8 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
         </div>
       ) : (
         <div className="dv-judge-split ops-columns ops-waves">
-          <section className="dv-box ops-pane">
-            <BoxTitle tools={reset}>分仓波次</BoxTitle>
+          <section className="dv-box ops-pane ops-waves-panel">
+            <BoxTitle>分仓波次</BoxTitle>
             <div className="ops-tools">
               <select aria-label="分仓规则" value={crop} onChange={(e) => filterCrop(e.target.value)}>
                 <option value="">全部分仓规则</option>
@@ -557,32 +665,50 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
             </div>
             {!complete && <p className="gold">请先完成订单接入、清洗及超重订单拆分。</p>}
             <div className="wave-cards">
-              {waves.map((v, i) => (
-                <article key={v}>
-                  <h4>
-                    {v}
-                    <b>{groups[i].length} 单</b>
-                  </h4>
-                  <div className="ops-wave-scroll">
-                    {!groups[i].length && <small>暂无订单</small>}
-                    {groups[i].map((o) => (
-                      <div key={o.n}>
-                        <strong>{o.id}</strong>
-                        <span>{o.dest}</span>
-                        <small>
-                          {i === 0 ? o.crop + ' · 当日达' : i === 1 ? '中心仓 · 当日达' : '次日 ' + s.hour + ':00'}
-                        </small>
-                      </div>
-                    ))}
-                  </div>
-                </article>
-              ))}
+              {waves.map((v, i) => {
+                const subtitles = ['产地直发 · 当日必达', '分仓调拨 · 高效周转', '预约配送 · 次日必达'];
+                return (
+                  <article key={v} className={`wave-card-holo wave-card-${i}`}>
+                    <h4>
+                      <span className="wave-card-title">
+                        <i className="wave-card-dot" />
+                        <span>
+                          {v}
+                          <em className="wave-card-sub">{subtitles[i]}</em>
+                        </span>
+                      </span>
+                      <b>
+                        {groups[i].length} <small>单</small>
+                      </b>
+                    </h4>
+                    <div className="ops-wave-scroll">
+                      {!groups[i].length && <small className="wave-empty">暂无订单</small>}
+                      {groups[i].map((o, rowIdx) => (
+                        <div key={o.n} className="ops-row-enter" style={{ animationDelay: `${Math.min(rowIdx * 30, 240)}ms` }}>
+                          <strong>{o.id}</strong>
+                          <span>{o.dest}</span>
+                          <small className={i === 2 ? 'ops-tier-next' : 'ops-tier-today'}>
+                            {i === 0 ? o.crop + ' · 当日达' : i === 1 ? '中心仓 · 当日达' : '次日 ' + s.hour + ':00'}
+                          </small>
+                        </div>
+                      ))}
+                    </div>
+                    <footer className="wave-card-foot">
+                      <span>{v.slice(0, 2)}合计</span>
+                      <strong>{groups[i].length} 单</strong>
+                    </footer>
+                  </article>
+                );
+              })}
             </div>
-            <div className="ops-wave-total">
+            <div className="ops-wave-total ops-wave-formula">
               {waves.map((v, i) => (
-                <span key={v}>
-                  {v} <b>{groups[i].length}</b>
-                </span>
+                <React.Fragment key={v}>
+                  {i > 0 && <em className="ops-wave-plus">+</em>}
+                  <span>
+                    {v} <b>{groups[i].length} 单</b>
+                  </span>
+                </React.Fragment>
               ))}
               <strong>合计 {s.planned.length} 单</strong>
             </div>
@@ -591,30 +717,63 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                 <i key={i} style={{ width: (100 * g.length) / orders.length + '%' }} />
               ))}
             </div>
-            <table className="wb-table wb-table-compact">
-              <thead>
-                <tr>
-                  <th>波次类型</th>
-                  <th>订单数</th>
-                  <th>预计架次</th>
-                  <th>状态</th>
-                </tr>
-              </thead>
-              <tbody>
-                {waves.map((v, i) => (
-                  <tr key={i}>
-                    <td>{v}</td>
-                    <td>{groups[i].length}</td>
-                    <td>{flights.filter((f) => f.wave === i && s.planned?.includes(f.n)).length}</td>
-                    <td>
-                      <span className={'badge ' + (!groups[i].length ? 'info' : s.sent ? 'ok' : 'warn')}>
-                        {!groups[i].length ? '待生成' : s.sent ? '已交接' : '待交接'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="ops-wave-3d" aria-label="波次类型 3D 条形图">
+              <div className="ops-wave-3d-head">
+                <span>波次类型 · 3D 能量条形图</span>
+                <span className="ops-wave-3d-legend">
+                  <i className="lg-orders" />订单数
+                  <i className="lg-sorties" />预计架次
+                </span>
+              </div>
+              <div className="ops-wave-3d-stage">
+                {(() => {
+                  const waveStats = waves.map((v, i) => ({
+                    name: v,
+                    orders: groups[i].length,
+                    sorties: flights.filter((f) => f.wave === i && s.planned?.includes(f.n)).length,
+                    statusText: !groups[i].length ? '待生成' : s.sent ? '已交接' : '待交接',
+                    statusCls: !groups[i].length ? 'info' : s.sent ? 'ok' : 'warn',
+                  }));
+                  const maxVal = Math.max(1, ...waveStats.map((w) => Math.max(w.orders, w.sorties)));
+                  return waveStats.map((w, i) => {
+                    const orderPct = w.orders ? Math.max(18, Math.round((w.orders / maxVal) * 100)) : 8;
+                    const sortiePct = w.sorties ? Math.max(16, Math.round((w.sorties / maxVal) * 100)) : 8;
+                    return (
+                      <div key={w.name} className={`ops-3d-group wave-tone-${i}`}>
+                        <div className="ops-3d-bars">
+                          <div className="ops-3d-col" title={`${w.name} 订单数：${w.orders} 单`}>
+                            <b className="ops-3d-num">{w.orders}</b>
+                            <div className="ops-3d-track">
+                              <div className="ops-3d-prism primary" style={{ height: `${orderPct}%` }}>
+                                <span className="ops-3d-top" />
+                                <span className="ops-3d-side" />
+                                <span className="ops-3d-front" />
+                              </div>
+                            </div>
+                            <small>订单</small>
+                          </div>
+                          <div className="ops-3d-col" title={`${w.name} 预计架次：${w.sorties} 架次`}>
+                            <b className="ops-3d-num sec">{w.sorties}</b>
+                            <div className="ops-3d-track">
+                              <div className="ops-3d-prism secondary" style={{ height: `${sortiePct}%` }}>
+                                <span className="ops-3d-top" />
+                                <span className="ops-3d-side" />
+                                <span className="ops-3d-front" />
+                              </div>
+                            </div>
+                            <small>架次</small>
+                          </div>
+                        </div>
+                        <div className="ops-3d-meta">
+                          <strong>{w.name}</strong>
+                          <span className={`badge ${w.statusCls}`}>{w.statusText}</span>
+                        </div>
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
+            </div>
           </section>
           <div className="dv-judge-col">
             <section className="dv-box ops-pane">

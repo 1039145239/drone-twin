@@ -14,6 +14,7 @@ const { initializeMiniappDemoAccounts, requireAuthUser, resolveAuthUser, liveMin
 const { initializeAdminAccounts, liveAdminSessionTokens } = require('./admin_auth');
 const { GET_ADMIN_PERMS, POST_ADMIN_PERMS, enforceAdminRoutePerm, requireAdminAuth } = require('./middleware/auth');
 const { createStreamHandlers } = require('./routes/stream');
+const { synthesizeSpeechWav, closeLocalTts } = require('./local_tts');
 const authRoutes = require('./routes/auth');
 const { createSimOpsRoutes } = require('./routes/sim_ops');
 const ordersRoutes = require('./routes/orders');
@@ -107,6 +108,18 @@ function registerRoutes(app) {
     return simOpsRoutes.handleDroneHealth(validateInput(droneHealthParams, { droneId: request.params['*'] }, 'params'));
   }));
 
+  app.post('/api/tts', track(async (request, reply) => {
+    const body = parseBody(request.body);
+    const text = typeof body?.text === 'string' ? body.text.trim() : '';
+    if (!text) return reply.code(400).send({ error: 'text required' });
+    const wav = await synthesizeSpeechWav(text);
+    if (!wav || !wav.length) return reply.code(204).send();
+    return reply
+      .header('Content-Type', 'audio/wav')
+      .header('Cache-Control', 'no-store')
+      .send(wav);
+  }));
+
   const streamOptions = { compress: false, exposeHeadRoute: false };
   app.get('/api/stream', streamOptions, track(async (request, reply) =>
     stream.handleAdminStream(request.raw, reply.raw, () => takeOverResponse(reply))));
@@ -176,6 +189,7 @@ async function shutdown(signal) {
     const simulationDrained = stopSimulation?.(requestsDrained);
     stream.stop();
     await Promise.all([startup, closed, simulationDrained, pruneTask, requestsDrained]);
+    closeLocalTts();
     closeRedis();
     await drainDatabase();
     await pool.end();

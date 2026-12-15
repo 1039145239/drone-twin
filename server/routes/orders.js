@@ -206,6 +206,7 @@ const getRoutes = {
         ...row,
         depreciation: calc.depreciation,
         perTripBattery: calc.perTripBattery,
+        annualBattery: calc.annualBattery,
         annualFixed: calc.annualFixed,
       };
     });
@@ -353,11 +354,12 @@ const postRoutes = {
       pilot_year: body.pilot_year != null ? Number(body.pilot_year) : current.pilot_year,
       amort_years: body.amort_years != null ? Number(body.amort_years) : current.amort_years,
       battery_count: body.battery_count != null ? Number(body.battery_count) : current.battery_count,
+      annual_sorties: body.annual_sorties != null ? Math.max(0, Math.round(Number(body.annual_sorties))) : current.annual_sorties,
     };
     await query(
       `INSERT INTO drone_model_cost
-       (model, purchase_price, battery_price, battery_cycles, insurance_year, pilot_year, amort_years, battery_count)
-       VALUES (?,?,?,?,?,?,?,?)
+       (model, purchase_price, battery_price, battery_cycles, insurance_year, pilot_year, amort_years, battery_count, annual_sorties)
+       VALUES (?,?,?,?,?,?,?,?,?)
        ON DUPLICATE KEY UPDATE
          purchase_price=VALUES(purchase_price),
          battery_price=VALUES(battery_price),
@@ -365,10 +367,11 @@ const postRoutes = {
          insurance_year=VALUES(insurance_year),
          pilot_year=VALUES(pilot_year),
          amort_years=VALUES(amort_years),
-         battery_count=VALUES(battery_count)`,
+         battery_count=VALUES(battery_count),
+         annual_sorties=VALUES(annual_sorties)`,
       [
         next.model, next.purchase_price, next.battery_price, next.battery_cycles,
-        next.insurance_year, next.pilot_year, next.amort_years, next.battery_count,
+        next.insurance_year, next.pilot_year, next.amort_years, next.battery_count, next.annual_sorties,
       ]
     );
     await sim.refreshDispatchCostModel();
@@ -378,7 +381,7 @@ const postRoutes = {
       actor: 'A岗运营',
       actionType: 'model_cost_update',
       targetId: next.model,
-      summary: `更新机型 ${next.model} 基础成本参数（购机 ¥${next.purchase_price} / 运维 ¥${next.pilot_year}）`,
+      summary: `更新机型 ${next.model} 基础成本参数（购机 ¥${next.purchase_price} / 维修 ¥${next.pilot_year} / 年架次基数 ${next.annual_sorties}）`,
     });
     const calc = calcDroneDynamicCost(next, 0);
     return {
@@ -387,6 +390,7 @@ const postRoutes = {
         ...next,
         depreciation: calc.depreciation,
         perTripBattery: calc.perTripBattery,
+        annualBattery: calc.annualBattery,
         annualFixed: calc.annualFixed,
       },
     };

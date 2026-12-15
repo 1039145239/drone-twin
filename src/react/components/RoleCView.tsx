@@ -368,10 +368,11 @@ export function RoleCView() {
   useEffect(() => {
     if (role !== 'C') return;
     const run = (ev: Event) => {
-      const { pair, report } = (ev as CustomEvent).detail;
+      const { pair, report, onDone } = (ev as CustomEvent).detail;
       const suggestion = pair ? suggestions?.find((item) => item.pairKey === pair) : activeSuggestion;
       if (!suggestion) {
         report('未找到有效拼载建议，请刷新后重试', false);
+        onDone?.(false);
         return;
       }
       for (const check of Object.values(suggestion.checks)) {
@@ -379,7 +380,11 @@ export function RoleCView() {
       }
       setSelectedPair(suggestion.pairKey);
       verifyPair(suggestion.pairKey + (suggestion.canMerge ? ':ok' : ':blocked'));
-      report(suggestion.canMerge ? '五项通过，请在建议卡确认派单' : '校验未通过，已拦截', suggestion.canMerge);
+      report(
+        suggestion.canMerge ? '五项通过，按回车可关闭终端并在建议卡确认派单' : '校验未通过，已拦截',
+        suggestion.canMerge
+      );
+      onDone?.(Boolean(suggestion.canMerge));
     };
     const zero = (e: KeyboardEvent) => {
       if (
@@ -387,7 +392,11 @@ export function RoleCView() {
         (e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable]')
       ) return;
       const key = activeSuggestion?.pairKey || '';
-      cliRef.current?.openInteractive({ autoFocus: true, prefill: 'yunyi merge check ' + key });
+      cliRef.current?.openInteractive({
+        autoFocus: true,
+        contextPairKey: key,
+        contextNote: '已激活拼载校验 · 请输入指令（如 merge check 或 yunyi merge check）执行五项校验',
+      });
     };
     window.addEventListener('ops:check', run);
     window.addEventListener('keydown', zero);
@@ -927,7 +936,11 @@ export function RoleCView() {
                 onCheck={(item) => {
                   setSelectedPair(item.pairKey);
                   verifyPair('');
-                  cliRef.current?.openInteractive({ autoFocus: true, prefill: 'yunyi merge check ' + item.pairKey });
+                  cliRef.current?.openInteractive({
+                    autoFocus: true,
+                    contextPairKey: item.pairKey,
+                    contextNote: `已选中拼载方案 ${item.droneId}（${item.sceneBadge}） · 请输入指令（如 merge check）执行五项校验`,
+                  });
                 }}
                 suggestions={suggestions || []}
                 proximityM={snap?.mergeProximityM ?? 500}
@@ -1104,10 +1117,6 @@ export function RoleCView() {
                       </div>
                     )}
 
-                    {st==='pending'&&<div className="c-order-actions" onClick={e=>e.stopPropagation()}>
-                      <button className="cmd tiny" onClick={()=>cliRef.current?.openInteractive({autoFocus:true,prefill:'yunyi '+(needsSplitConfirm?'split':'match')+' --order '+o.id})}>{needsSplitConfirm?'终端拆单':'终端撮合'}</button>
-                      {!needsSplitConfirm&&<button className="cmd tiny" onClick={()=>cliRef.current?.openInteractive({autoFocus:true,prefill:'yunyi dispatch override --order '+o.id+' --bypass gate5-margin --audit'})}>终端特批</button>}
-                    </div>}
                     {st === 'pending' && needsSplitConfirm && (
                       <div className="c-order-actions">
                         <button
@@ -1145,10 +1154,10 @@ export function RoleCView() {
                             onClick={(ev) => {
                               ev.stopPropagation();
                               if (manualMatching) {
-                                void openOrderMatch('/api/orders/confirm', {
-                                  method: 'POST',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ orderId: o.id, action: 'match', mode: cDispatchMode }),
+                                cliRef.current?.openInteractive({
+                                  autoFocus: true,
+                                  contextOrderId: o.id,
+                                  contextNote: `已锁定订单 ${o.id}（${fromTxt} → ${plotTxt}）· 请输入撮合指令（如 match 或 yunyi match --order ${o.id}）执行五约束亮灯撮合`,
                                 });
                               } else {
                                 void confirmForAutomaticMatching(o.id, needsPayment);
@@ -1165,10 +1174,11 @@ export function RoleCView() {
                                 className={`cmd tiny${!manualMatching && matchFailure ? ' warn' : ''}`}
                                 onClick={(ev) => {
                                   ev.stopPropagation();
-                                  void openOrderMatch(
-                                    '/api/orders/score?' + new URLSearchParams({ orderId: o.id, mode: cDispatchMode }),
-                                    { cache: 'no-store' }
-                                  );
+                                  cliRef.current?.openInteractive({
+                                    autoFocus: true,
+                                    contextOrderId: o.id,
+                                    contextNote: `已锁定订单 ${o.id}（${fromTxt} → ${plotTxt}）· 请输入撮合指令（如 match 或 yunyi match --order ${o.id}）执行五约束亮灯撮合`,
+                                  });
                                 }}
                               >
                                 {!manualMatching && matchFailure ? '五约束撮合 / 经营特批' : '五约束亮灯撮合'}
@@ -1881,21 +1891,14 @@ export function RoleCView() {
                                   className="cmd tiny warn business-override c-mt-override-btn c-mt-cta-glow"
                                   disabled={dispatchControlsBusy || isMelt || !matchVerified}
                                   title={matchVerified ? '前四项约束全部达标，点击可经营特批放行第⑤项毛利约束' : '正在同步最新五约束校核…'}
-                                  onClick={() =>
-                                    setOverrideConfirm({
-                                      orderId: pending.order.id,
-                                      fromPort: pendingFromName,
-                                      toPort: pendingToName,
-                                      weightKg: pending.order.weight_kg,
-                                      droneId: c.drone,
-                                      model: c.model || 'DJI T100S',
-                                      yearSorties: Number(c.year_sorties ?? 0),
-                                      estRevenue: c.est_revenue,
-                                      unitCost: c.unit_cost,
-                                      estMargin: c.est_margin,
-                                      mode: cDispatchMode,
-                                    })
-                                  }
+                                  onClick={() => {
+                                    cliRef.current?.openInteractive({
+                                      autoFocus: true,
+                                      contextOrderId: pending.order.id,
+                                      contextDroneId: c.drone,
+                                      contextNote: `已锁定经营特批 ${pending.order.id} → ${c.drone}（${(c.model || 'DJI T100S').replace(/^DJI\s+/i, '')}）· 请输入特批指令（如 override 或 yunyi dispatch override --order ${pending.order.id} --drone ${c.drone}）`,
+                                    });
+                                  }}
                                 >
                                   经营特批派单
                                 </button>
@@ -2112,24 +2115,24 @@ export function RoleCView() {
                 <small>{overrideConfirm.mode === 'confirm_b' ? '模式二 · 派给 D 岗安检' : '模式一 · 指令自动飞行'}</small>
               </div>
               <div className="c-override-cell">
-                <span>报价 / 动态单次成本</span>
+                <span>报价 / 变动成本门槛</span>
                 <b>
                   {Number.isFinite(overrideConfirm.estRevenue) ? `¥${Number(overrideConfirm.estRevenue).toFixed(2)}` : '—'}
                   {' / '}
                   <em style={{ fontStyle: 'normal', color: '#ffd27a' }}>
-                    {Number.isFinite(overrideConfirm.unitCost) ? `¥${Number(overrideConfirm.unitCost).toFixed(2)}` : '—'}
+                    {Number.isFinite(overrideConfirm.unitCost) ? `¥${Number(overrideConfirm.unitCost).toFixed(2)}` : '¥100.00'}
                   </em>
                 </b>
-                <small>本年 {overrideConfirm.yearSorties}+1 架次动态摊薄</small>
+                <small>电费20 + 飞手30 + 装卸30 + 电池20 = ¥100</small>
               </div>
               <div className="c-override-cell">
-                <span>预计单次毛利</span>
+                <span>预计单趟净收</span>
                 <b style={{ color: '#ff7b88' }}>
                   {Number.isFinite(overrideConfirm.estMargin)
                     ? `${Number(overrideConfirm.estMargin) < 0 ? '−' : ''}¥${Math.abs(Number(overrideConfirm.estMargin)).toFixed(2)}`
                     : '—'}
                 </b>
-                <small>单次成本高于当前订单报价</small>
+                <small>订单报价低于 ¥100 变动成本门槛</small>
               </div>
             </div>
 

@@ -4,7 +4,13 @@ const { AppError } = require('../lib/errors');
 const { logger } = require('../lib/logger');
 const { invalidateReports } = require('../lib/report_cache');
 const { calcCostModel } = require('../analytics');
-const { loadModelCostMap, loadYearSortiesByDrone, resolveModelCostParam, calcDroneDynamicCost } = require('../model_costs');
+const {
+  VARIABLE_COST_PER_SORTIE,
+  loadModelCostMap,
+  loadYearSortiesByDrone,
+  resolveModelCostParam,
+  calcDroneDynamicCost,
+} = require('../model_costs');
 const { getOrderGroup, parseOrderExtra, summarizeFulfillment, deliveryDueAt } = require('../order_fulfillment');
 const { checkBooking, checkRoster, checkProfilePermission } = require('../dispatch_policy');
 const { orderQuote, allocateSortieRevenue } = require('../order_pricing');
@@ -99,7 +105,8 @@ function scoreCandidates(order, {
     const modelParam = resolveModelCostParam(prof.model || d.model, modelCosts);
     const yearSorties = Math.max(0, Number(droneYearSorties?.get?.(d.id) || 0));
     const dynCost = calcDroneDynamicCost(modelParam, yearSorties);
-    const unitCost = dynCost.nextSortieCost;
+    // C岗第⑤关门槛：每趟变动成本固定 ¥100（电费20 + 飞手30 + 装卸30 + 电池循环20），先过门槛再按边际成本+Dijkstra路径择优
+    const unitCost = VARIABLE_COST_PER_SORTIE;
     const hasCost = Number.isFinite(unitCost) && unitCost >= 0;
     const estMargin = hasQuote && hasCost ? Number((estRevenue - unitCost).toFixed(2)) : null;
     const g5Ok = estMargin != null && estMargin >= 0 && minGroupRevenue >= unitCost;
@@ -230,7 +237,7 @@ function scoreCandidates(order, {
       radius_km: prof.radiusKm,
       unit_cost: unitCost,
       marginal_cost: marginalCost,
-      year_sorties: yearSorties,
+      year_sorties: dynCost.sorties,
       annual_total_cost: dynCost.annualTotalCost,
       per_trip_battery: dynCost.perTripBattery,
       group_quote: split ? order.extra.groupQuote ?? null : estRevenue,
@@ -277,8 +284,8 @@ function scoreCandidates(order, {
         payload: { ok: g2Ok, label: '机型载荷', detail: `${weightKg}/${prof.maxPayloadKg}kg` },
         battery: { ok: g3Ok, label: '电池电量', detail: `${Math.round(d.battery)}% (需${Math.round(minNeed)}%)` },
         schedule: { ok: g4Ok, label: '档期冲突', detail: scheduleReason },
-        cost: { ok: g5Ok, label: '综合成本', detail: hasCost && hasQuote
-          ? `边际成本 ¥${marginalCost.toFixed(2)} (权重0.6) · Dijkstra${detoured ? '绕飞' : '最短'} ${(incrementalDistM / 1000).toFixed(2)}km${isDownlinkPiggyback ? '·回程顺路搭载' : isPiggyback ? '·顺路叠加' : ''} (权重0.4) · 核算毛利 ¥${estMargin.toFixed(2)}${estMargin >= 0 && !g5Ok ? ' · 同组存在亏损架次' : ''}`
+        cost: { ok: g5Ok, label: '变动成本门槛', detail: hasCost && hasQuote
+          ? `变动成本 ¥${unitCost}（电20+飞手30+装卸30+电池20）· 单趟净收 ${estMargin >= 0 ? '+' : ''}¥${estMargin.toFixed(2)} · 边际成本 ¥${marginalCost.toFixed(2)}(0.6) + Dijkstra${detoured ? '绕飞' : '最短'} ${(incrementalDistM / 1000).toFixed(2)}km(0.4)${isDownlinkPiggyback ? '·回程顺路' : isPiggyback ? '·顺路叠加' : ''}${estMargin >= 0 && !g5Ok ? ' · 同组存在低于门槛架次' : ''}`
           : hasCost ? '缺少整单报价或架次分摊' : '机型成本模型未就绪' },
       },
     });

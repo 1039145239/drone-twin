@@ -17,7 +17,7 @@ export function receive(seed, cap, ports) {
         ? 86 + (seed % 14)
         : group
           ? [0, Math.floor(cap * 0.3), Math.floor(cap * 0.3), cap - 2 * Math.floor(cap * 0.3)][n]
-          : 4 + (n % 9);
+          : Math.min(cap, 20 + ((Math.imul((seed ^ (n * 2654435761)) >>> 0, 1597334677) >>> 0) % 11));
     const row = {
       n,
       id: 'NY' + String(n).padStart(3, '0'),
