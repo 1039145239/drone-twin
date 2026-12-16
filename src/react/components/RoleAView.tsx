@@ -76,6 +76,7 @@ export function RoleAView() {
   const [confirmedMaintIds, setConfirmedMaintIds] = useState<Record<string, boolean>>({});
   const [profitTopMode, setProfitTopMode] = useState<'pricing' | 'compare' | 'models'>('pricing');
   const [profitBottomMode, setProfitBottomMode] = useState<'task4d' | 'baseline'>('task4d');
+  const [verifyingProfit, setVerifyingProfit] = useState(false);
   const [farmerProfitPeriod, setFarmerProfitPeriod] = useState<'7d' | '30d' | 'all'>('7d');
   const [farmerProfit, setFarmerProfit] = useState<FarmerProfitPayload | null>(null);
 
@@ -1210,12 +1211,35 @@ export function RoleAView() {
           <div className="dv-judge-shell">
             <div className="dv-flip-grid dv-judge-flips" id="a-monthly-result">
               <DigitalFlipCounter
-                label="年度真实亏盈"
-                value={pas?.annualRealProfit ?? pas?.totalProfit ?? ms.profit ?? 0}
+                label={verifyingProfit ? '年度真实亏盈' : '年度固定成本'}
+                headerRight={verifyingProfit ? '已验算 · 累计净收 − 固定成本' : '全年养机成本 · 待覆盖'}
+                value={verifyingProfit ? (pas?.annualRealProfit ?? pas?.totalProfit ?? 0) : (pas?.totalFixedCost ?? 0)}
                 prefix="¥"
+                duration={1400}
                 minDigits={5}
-                tone={(pas?.annualRealProfit ?? pas?.totalProfit ?? ms.profit ?? 0) >= 0 ? 'green' : 'bad'}
-                sub={`年度净利 ¥${fmt(pas?.annualRealProfit ?? 0, 0)} · 保本 ${pas?.breakevenSorties != null ? `${pas.breakevenSorties}架次` : '—'} · 年架次 ${pas?.totalSorties ?? 0}次`}
+                tone={
+                  verifyingProfit
+                    ? ((pas?.annualRealProfit ?? pas?.totalProfit ?? 0) >= 0 ? 'green' : 'bad')
+                    : 'amber'
+                }
+                action={
+                  <button
+                    type="button"
+                    className={`a-verify-btn${verifyingProfit ? ' is-open' : ''}`}
+                    id="a-verify-profit-btn"
+                    onClick={() => setVerifyingProfit((v) => !v)}
+                  >
+                    {verifyingProfit ? '收起验算' : '验算盈亏'}
+                  </button>
+                }
+              />
+              <DigitalFlipCounter
+                label="累计单趟净收"
+                value={pas?.totalTripNetIncome ?? 0}
+                prefix="¥"
+                minDigits={4}
+                tone={(pas?.totalTripNetIncome ?? 0) >= 0 ? 'green' : 'bad'}
+                sub={`均单净收 ¥${fmt(pas?.avgTripNetIncome ?? 0, 1)} · 报价 − 核算成本`}
               />
               <DigitalFlipCounter
                 label="平台累计总营收"
@@ -1224,14 +1248,6 @@ export function RoleAView() {
                 minDigits={4}
                 tone="cyan"
                 sub={`当月实收 ¥${fmt(ms.settledRevenue, 0)} · 应收 ¥${fmt(pas?.totalReceivable ?? ms.receivable, 0)}`}
-              />
-              <DigitalFlipCounter
-                label="单趟净收"
-                value={pas?.avgTripNetIncome ?? 0}
-                prefix="¥"
-                minDigits={3}
-                tone={(pas?.avgTripNetIncome ?? 0) >= 0 ? 'amber' : 'bad'}
-                sub={`每单净收 ¥${fmt(pas?.avgTripNetIncome ?? 0, 0)} · 累计净收 ¥${fmt(pas?.totalTripNetIncome ?? 0, 0)}（标准变动 ¥100）`}
               />
               <DigitalFlipCounter
                 label={`农户${farmerProfitPeriod === '7d' ? '近7日' : farmerProfitPeriod === '30d' ? '近30日' : '累计'}净收益`}
@@ -1456,9 +1472,9 @@ export function RoleAView() {
                           <th>批次/航线</th>
                           <th>作业时长</th>
                           <th>电池损耗</th>
-                          <th>维保/人工</th>
+                          <th>飞手/装卸</th>
                           <th>核算成本</th>
-                          <th>单趟净收 = 报价−100</th>
+                          <th>报价（单趟净收）</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1474,19 +1490,18 @@ export function RoleAView() {
                             </td>
                             <td>
                               ¥{fmt(b.batteryWearCost, 1)}
-                              <div className="muted" style={{ fontSize: 10 }}>变动 20–40浮动</div>
                             </td>
                             <td>
                               ¥{fmt(b.maintFreqCost + b.manualCost, 1)}
-                              <div className="muted" style={{ fontSize: 10.5 }}>飞手¥{fmt(b.manualCost, 0)} · 装卸¥{fmt(b.maintFreqCost, 0)}</div>
+                              <div className="muted" style={{ fontSize: 10.5 }}>飞手¥{fmt(b.manualCost, 1)} · 装卸¥{fmt(b.maintFreqCost, 1)}</div>
                             </td>
                             <td>
-                              <b style={{ color: '#fde047' }}>¥100</b>
+                              <b style={{ color: '#fde047' }}>¥{fmt(b.totalTaskCost, 1)}</b>
                             </td>
                             <td style={{ whiteSpace: 'nowrap' }}>
-                              <span>¥{fmt(b.actualPrice, 0)}</span>{' '}
+                              <span>¥{fmt(b.actualPrice, 2)}</span>{' '}
                               <b style={{ color: b.margin >= 0 ? '#34d399' : '#fb7185' }}>
-                                ({b.margin >= 0 ? '+' : ''}¥{fmt(b.margin, 0)})
+                                ({b.margin >= 0 ? '+' : ''}¥{fmt(b.margin, 2)})
                               </b>
                             </td>
                           </tr>
@@ -1706,7 +1721,7 @@ export function RoleAView() {
                     机型基础成本参数配置（独立表 drone_model_cost）
                   </h3>
                   <div className="muted small" style={{ marginTop: 2 }}>
-                    年固定成本 = 设备年折旧 + 保险 + 维修 + 电池年损耗（电池单价×块数÷折旧年限）；每趟变动成本标准 ¥100（电/飞手/装卸/电池按工作程度 ¥20–¥40 浮动）
+                    年固定成本 = 设备年折旧 + 保险 + 维修 + 电池年损耗（电池单价×块数÷折旧年限）
                   </div>
                 </div>
                 <button
@@ -1735,10 +1750,10 @@ export function RoleAView() {
                 ))}
               </div>
 
-              <div className="a-profit-kpis" style={{ gridTemplateColumns: 'repeat(4, 1fr)', marginBottom: 10 }}>
+              <div className="a-profit-kpis" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginBottom: 10 }}>
                 <div className="a-mini-kpi">
                   <span>设备年折旧</span>
-                  <b style={{ color: '#28d7ff' }}>
+                  <b style={{ color: '#28d7ff', whiteSpace: 'nowrap' }}>
                     ¥{fmt(editingModelCost.purchase_price / Math.max(1, editingModelCost.amort_years || 5), 2)}
                   </b>
                 </div>
@@ -1751,7 +1766,7 @@ export function RoleAView() {
                         Math.max(1, editingModelCost.amort_years || 5),
                       2
                     )}
-                    <small style={{ fontSize: 10.5, fontWeight: 500, marginLeft: 2 }}>/年</small>
+                    <small style={{ display: 'inline', fontSize: 10.5, fontWeight: 500, marginLeft: 2 }}>/年</small>
                   </b>
                 </div>
                 <div className="a-mini-kpi">
@@ -1767,10 +1782,6 @@ export function RoleAView() {
                       2
                     )}
                   </b>
-                </div>
-                <div className="a-mini-kpi">
-                  <span>每趟变动成本</span>
-                  <b style={{ color: '#34d399' }}>¥100.00</b>
                 </div>
               </div>
 

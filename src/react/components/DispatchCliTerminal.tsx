@@ -55,7 +55,6 @@ export interface OverrideSequenceOpts {
 
 export interface DispatchCliHandle {
   openInteractive: (opts?: {
-    prefill?: string;
     splitContext?: SplitCliContext | null;
     autoFocus?: boolean;
     contextOrderId?: string;
@@ -728,7 +727,6 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
   // --- Interactive CLI Open ---
   const openInteractive = useCallback(
     (opts?: {
-      prefill?: string;
       splitContext?: SplitCliContext | null;
       autoFocus?: boolean;
       contextOrderId?: string;
@@ -754,41 +752,22 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       };
       setOpen(true);
       // 需求：自动弹出终端时输入框留空，不预填已写好的指令
-      const nextInput = opts?.prefill ?? '';
-      setInput(nextInput);
-      if (opts?.contextNote) {
-        setLines([
-          {
-            id: `cli-${++lineSeqRef.current}`,
-            ts: fmtNowMs(),
-            tag: 'KERNEL',
-            kind: 'kernel',
-            text: opts.contextNote,
-          },
-        ]);
-      } else {
-        setLines((prev) =>
-          prev.length
-            ? prev
-            : [
-                {
-                  id: `cli-${++lineSeqRef.current}`,
-                  ts: fmtNowMs(),
-                  tag: 'KERNEL',
-                  kind: 'kernel',
-                  text: `YUNYI-KERNEL-CLI v2.9 ready · 策略: ${autoConfirm ? '自动确认+撮合' : '人工审单'} / ${
-                    dispatchMode === 'confirm_b' ? '模式二·派给D岗' : '模式一·自动飞行'
-                  } · 调度内核就绪。`,
-                },
-              ]
-        );
-      }
+      setInput('');
+      setLines([{
+        id: `cli-${++lineSeqRef.current}`,
+        ts: fmtNowMs(),
+        tag: 'KERNEL',
+        kind: 'kernel',
+        text: opts?.contextNote || `调度内核就绪 · ${autoConfirm ? '自动确认+撮合' : '人工审单'} · ${
+          dispatchMode === 'confirm_b' ? '派给D岗' : '自动飞行'
+        }`,
+      }]);
       if (opts?.autoFocus !== false) {
         window.setTimeout(() => {
           const el = inputRef.current;
           if (el) {
             el.focus();
-            el.setSelectionRange(nextInput.length, nextInput.length);
+            el.setSelectionRange(0, 0);
           }
         }, 50);
       } else {
@@ -1766,7 +1745,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
               FLEET <b>{idleDroneCount} IDLE / {flyingDroneCount} AIR</b>
             </span>
             <span>
-              LINK <b>127.0.0.1:5180</b>
+              LINK <b>{window.location.host}</b>
             </span>
           </div>
         </div>
@@ -1861,7 +1840,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
                 placeholder={
                   readyCloseOnEnter
                     ? '五项校验已全部通过 · 直接按回车（Enter）即可关闭终端'
-                    : '输入指令，如 match / override / merge check / mode manual b / split Oxxx 3'
+                    : '请输入指令，按 Enter 执行'
                 }
                 onChange={(e) => {
                   setInput(e.target.value);

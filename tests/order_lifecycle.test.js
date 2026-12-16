@@ -49,11 +49,18 @@ async function loginMiniapp(phone, password) {
 
 describe('Order Pricing, Dispatch Scoring & Settlement Lifecycle', () => {
   const cleanupOrderIds = [];
+  const heldOrders = new Map();
   const cleanupAuditTargets = [];
   const adminCookies = [];
   const miniappTokens = [];
 
   after(async () => {
+    // Remove held fixtures from the live suggestion pool before deleting their rows.
+    for (const [orderId, cookie] of heldOrders) {
+      const cancelled = await apiFetch('/api/orders/cancel', { method: 'POST', headers: { Cookie: cookie }, body: { orderId } });
+      assert.equal(cancelled.status, 200);
+      cleanupAuditTargets.push(orderId);
+    }
     for (const orderId of cleanupOrderIds) {
       await query('DELETE FROM settlement WHERE order_id = ?', [orderId]).catch(() => {});
       await query('DELETE FROM miniapp_refund WHERE order_id = ?', [orderId]).catch(() => {});
@@ -132,6 +139,7 @@ describe('Order Pricing, Dispatch Scoring & Settlement Lifecycle', () => {
     assert.ok(created.data.order?.id, 'expected created order id');
     const orderId = created.data.order.id;
     cleanupOrderIds.push(orderId);
+    heldOrders.set(orderId, cCookie);
 
     const scored = await apiFetch(`/api/orders/score?orderId=${encodeURIComponent(orderId)}`, {
       headers: { Cookie: cCookie },
@@ -152,6 +160,7 @@ describe('Order Pricing, Dispatch Scoring & Settlement Lifecycle', () => {
     assert.equal(created.status, 200);
     const order = created.data.order;
     cleanupOrderIds.push(order.id);
+    heldOrders.set(order.id, cCookie);
     const [stored] = await query(`SELECT status, dispatch_hold, extra->>'$.source' AS source
       FROM delivery_order WHERE id=?`, [order.id]);
     assert.deepEqual(stored, { status: 'pending', dispatch_hold: 1, source: 'c_demo' });

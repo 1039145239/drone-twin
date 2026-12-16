@@ -13,9 +13,11 @@ const {
   VARIABLE_BATTERY_PER_SORTIE,
   loadModelCostMap,
   resolveModelCostParam,
-  calcVariableCostByWorkload,
+  sortieWorkload,
   calcDroneDynamicCost,
 } = require('./model_costs');
+const { orderQuote } = require('./order_pricing');
+const { planSafePath, haversine } = require('../shared/nofly_path.mjs');
 const { DISTANCE_SCALE } = require('../shared/pricing.mjs');
 const { FULL_BATTERY_RANGE_KM } = require('./sim/state');
 const { AppError } = require('./lib/errors');
@@ -175,6 +177,24 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
   const villages = await query('SELECT id, name, lon, lat, level FROM village');
   const portById = await getPortsMap(query);
   const orders = await getBillingOrders(query, portById);
+  // 优先使用派单时的机型与航距，历史订单缺少快照时按航线估算。
+  const routeKm = new Map();
+  function workload(row, extra) {
+    let km = extra.workloadKm;
+    if (km == null || !Number.isFinite(Number(km))) {
+      const key = JSON.stringify([row.from_port, row.to_port]);
+      const from = portById.get(row.from_port);
+      const to = portById.get(row.to_port);
+      if (from && to && !routeKm.has(key)) {
+        const path = planSafePath(from, to, simState?.noflyZones || [], { allowStartInside: false });
+        const meters = path.ok ? path.distM : haversine(from.lat, from.lon, to.lat, to.lon);
+        routeKm.set(key, Number((meters * DISTANCE_SCALE / 1000).toFixed(2)));
+      }
+      km = routeKm.get(key) ?? (Number(extra.km) || 1.8);
+    }
+    const model = extra.workloadModel || fleetMap.get(row.task_drone_id)?.model || extra.droneModel || 'DJI T100S';
+    return sortieWorkload(Number(row.weight_kg || 20), Number(km), model);
+  }
   const today = dayKey(new Date());
   const yearFrom = `${today.slice(0, 4)}-01-01`;
   const monthFrom = `${today.slice(0, 7)}-01`;
@@ -185,6 +205,8 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
   const monthSortiesByDrone = new Map();
   const yearRevenueByDrone = new Map();
   const yearReceivableByDrone = new Map();
+  let variableCostCents = 0;
+  let actualDeliveredSorties = 0;
   let unattributedYearRevenue = 0;
   let unattributedYearReceivable = 0;
 
@@ -198,8 +220,10 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
     for (const member of members) {
       if (member.status !== 'delivered' || !member.actual_arrive) continue;
       const droneId = member.task_drone_id;
-      if (inRange(member.actual_arrive, yearFrom, today) && droneId) {
-        yearSortiesByDrone.set(droneId, (yearSortiesByDrone.get(droneId) || 0) + 1);
+      if (inRange(member.actual_arrive, yearFrom, today)) {
+        actualDeliveredSorties++;
+        variableCostCents += Math.round(workload(member, member.extra || {}).breakdown.floatingTotal * 100);
+        if (droneId) yearSortiesByDrone.set(droneId, (yearSortiesByDrone.get(droneId) || 0) + 1);
       }
       if (inRange(member.actual_arrive, monthFrom, today) && droneId) {
         monthSortiesByDrone.set(droneId, (monthSortiesByDrone.get(droneId) || 0) + 1);
@@ -279,7 +303,6 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
   droneEconomics.sort((a, b) => b.yearSorties - a.yearSorties || a.droneId.localeCompare(b.droneId));
 
   const totalSorties = droneEconomics.reduce((sum, d) => sum + d.yearSorties, 0);
-  const actualDeliveredSorties = droneEconomics.reduce((sum, d) => sum + d.actualYearSorties, 0);
   // 固定成本账 = 设备年折旧 + 保险 + 维修 + 电池年损耗（不再另算年末电池补差）
   const totalFixedCost = Number(droneEconomics.reduce((sum, d) => sum + d.annualFixed, 0).toFixed(2));
   const totalBatteryCost = Number(droneEconomics.reduce((sum, d) => sum + d.annualBattery, 0).toFixed(2));
@@ -294,9 +317,8 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
   const totalAnnualProfit = Number((totalAnnualRevenue - totalAnnualCost).toFixed(2));
   const annualAvgUnitCost = totalSorties > 0 ? Number((totalAnnualCost / totalSorties).toFixed(2)) : null;
 
-  // 两本账口径：
-  // 1. 决策账（单趟净收）：每单报价 − 变动成本(标准 ¥100 = 电20 + 飞手30 + 装卸30 + 电池20，各项按工作程度 20–40 浮动)
-  const totalTripNetIncome = Number((totalAnnualRevenue - actualDeliveredSorties * VARIABLE_COST_PER_SORTIE).toFixed(2));
+  const effectiveVariableCostTotal = variableCostCents / 100;
+  const totalTripNetIncome = Number((totalAnnualRevenue - effectiveVariableCostTotal).toFixed(2));
   const avgTripNetIncome = actualDeliveredSorties > 0
     ? Number((totalTripNetIncome / actualDeliveredSorties).toFixed(2))
     : Number((baseModel.revenueTrip - VARIABLE_COST_PER_SORTIE).toFixed(2));
@@ -369,7 +391,7 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
     annualBatteryDiff,
     totalCost: totalAnnualCost,
     totalProfit: totalAnnualProfit,
-    variableCostPerSortie: VARIABLE_COST_PER_SORTIE,
+    variableCostPerSortie: actualDeliveredSorties ? Number((effectiveVariableCostTotal / actualDeliveredSorties).toFixed(2)) : 0,
     totalTripNetIncome,
     avgTripNetIncome,
     annualRealProfit,
@@ -472,7 +494,8 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
   const [telCountRow, recentOrdersRows, recentAnomalyEvents] = await Promise.all([
     query('SELECT COUNT(*) AS cnt FROM telemetry_1s WHERE ts >= CURDATE()').catch(() => [{ cnt: 0 }]),
     query(
-      `SELECT o.id, o.from_port, o.to_port, o.weight_kg, o.status, o.extra, o.created_at,
+      `SELECT o.id, o.from_port, o.to_port, o.weight_kg, o.priority, o.status, o.extra, o.created_at,
+              (SELECT t.drone_id FROM task t WHERE t.order_id=o.id ORDER BY t.planned_depart DESC, t.id DESC LIMIT 1) AS task_drone_id,
               vp1.name AS from_name, vp2.name AS to_name
        FROM delivery_order o
        LEFT JOIN vertiport vp1 ON vp1.id = o.from_port
@@ -601,20 +624,15 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
   ]).map((r, idx) => {
     let ex = {};
     try { ex = typeof r.extra === 'string' ? JSON.parse(r.extra) : (r.extra || {}); } catch { ex = {}; }
-    const kg = Number(r.weight_kg || 25);
-    const km = Number(ex.km || (1.2 + idx * 0.35));
-    const durationMin = Number((km * 3.8 + 4.5).toFixed(1));
-    const modelName = String(ex.droneModel || r.model || (idx % 3 === 1 ? 'DJI FlyCart 30' : idx % 3 === 2 ? 'XAG P150' : 'DJI T100S'));
-    // 四维成本表新口径：变动成本四项（电费、飞手、装卸、电池）按机型与作业工作程度在 ¥20~¥40 区间浮动；
-    // 核算成本列固定写 ¥100；实收/毛利列改名「单趟净收 = 报价 − 100」；电池损耗列显示变动成本里的浮动电池损耗（¥20~¥40）
-    const varBreakdown = calcVariableCostByWorkload({ weightKg: kg, km, durationMin, model: modelName });
+    const { durationMin, breakdown: varBreakdown } = workload(r, ex);
     const durationCost = varBreakdown.electricity;
     const batteryWearCost = varBreakdown.battery;
     const maintFreqCost = varBreakdown.handling;
     const manualInterveneMin = Number((1.5 + (idx % 3) * 0.8).toFixed(1));
     const manualCost = varBreakdown.pilot;
-    const totalTaskCost = VARIABLE_COST_PER_SORTIE;
-    const actualPrice = Number(ex.amount || Math.round(145 + kg * 2.4));
+    // 核算成本 = 变动成本四项（电费 + 电池损耗 + 飞手 + 装卸）实际相加，不再写死 100
+    const totalTaskCost = varBreakdown.floatingTotal;
+    const actualPrice = Number(ex.sortieAmount ?? orderQuote(r, portById));
     const suggestedPrice = Math.round(totalTaskCost * 1.42);
     return {
       batchId: r.id,
@@ -629,7 +647,7 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
       totalTaskCost,
       actualPrice,
       suggestedPrice,
-      margin: Number((actualPrice - totalTaskCost).toFixed(1)),
+      margin: Number((actualPrice - totalTaskCost).toFixed(2)),
     };
   });
 

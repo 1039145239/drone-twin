@@ -202,6 +202,20 @@ npm run dev
 ```
 
 #### 方式 B：Windows 一键脚本
+
+**局域网访问**
+
+双击 `启动大屏.bat` 后，正常启动和临时演示都会显示局域网地址。其他电脑连接同一可信网络，在浏览器输入启动窗口显示的完整地址，例如 `http://192.168.1.20:5180/`。多张网卡时请选择与客户端同网段的地址。切换网络后重启脚本。网页、API 和实时推送共用该端口，数据库无需对外开放。
+
+- 仅限同一 IPv4 子网的私有地址。使用 HTTP 时请在可信网络中操作，先修改演示账号默认密码。访客 Wi-Fi 或开启客户端隔离的网络可能禁止互访。
+- 只需本机使用时运行 `.\启动大屏.bat -LocalOnly`。手动运行 `npm.cmd start` 默认也仅限本机，使用 `npm.cmd start -- --lan` 启用局域网访问。
+- 如果其他电脑无法连接，请检查 Windows 防火墙。可在部署电脑的管理员 PowerShell 中执行下列命令，仅允许专用或域网络中本地子网访问大屏端口。若修改过端口，请替换 5180。请先确认网络可信，公用网络配置不会匹配这条规则。
+
+```powershell
+New-NetFirewallRule -DisplayName "Drone Twin LAN 5180" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 5180 -RemoteAddress LocalSubnet -Profile Private,Domain
+```
+
+**首次启动与运行环境**
 - 当前源码中的 [启动大屏.bat](启动大屏.bat) 可直接双击。首次运行需要联网。脚本查找可用的 Node.js 和 MySQL，缺少便携环境时从官方地址下载并校验 SHA-256，然后自动安装服务端依赖。源码缺少 `dist/` 时会自动构建前端。
 - 本机需要补装 MySQL 所依赖的 Microsoft Visual C++ x64 运行库时，脚本会校验安装包签名并打开 Windows 授权窗口。
 - 如果创建新的项目本地 MySQL，脚本将运行环境、数据库和日志保存在 `.runtime/`。项目缺少 `.env` 时会生成带随机数据库密码的本地配置。演示模式会为新建库初始化点位、机队和配置。已有数据库使用当前 `.env` 的参数验证连接。

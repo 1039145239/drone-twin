@@ -1,6 +1,7 @@
 import React, { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';
 import { useTwinSelector } from './store/twinStore';
 import { cPoolStore } from './store/cPoolStage';
+import { showAlert } from './utils/dialog';
 import { AuthGate } from './components/AuthGate';
 import { UserBar } from './components/UserBar';
 import { PasswordModal } from './components/PasswordModal';
@@ -81,6 +82,11 @@ const DEMO_HIDE_CLASSES = ['demo-hide-fleet', 'demo-hide-orders', 'demo-hide-ai'
  * - Alt+3：单独显隐 AI 功能（云翼智脑悬浮光球与抽屉）
  */
 function PresentationHotkeys() {
+  const role = useTwinSelector((s) => s.role);
+  const importedIds = useTwinSelector((s) => s.snapshot?.importedDroneIds);
+  useEffect(() => {
+    if (importedIds) cPoolStore.syncImportedDrones(importedIds);
+  }, [importedIds]);
   const authUser = useTwinSelector((s) => s.authUser);
   const authGateOpen = useTwinSelector((s) => s.authGateOpen);
 
@@ -140,9 +146,9 @@ function PresentationHotkeys() {
         return;
       }
 
-      if (e.code === 'KeyR') {
+      if (e.code === 'KeyR' && role === 'C' && !e.repeat) {
         e.preventDefault();
-        cPoolStore.resetToEmpty();
+        void cPoolStore.updateImport([]).catch(() => showAlert('运力池重置失败，请重试'));
       }
     };
 
@@ -150,7 +156,7 @@ function PresentationHotkeys() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [authUser, authGateOpen]);
+  }, [authUser, authGateOpen, role]);
 
   return null;
 }

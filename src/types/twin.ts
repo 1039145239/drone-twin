@@ -900,6 +900,7 @@ export interface MergeSuggestionItem {
 
 export interface TwinSnapshot {
   ts: number;
+  importedDroneIds?: string[];
   timeScale: number;
   cruiseMps: number;
   autoConfirmOrders?: boolean;

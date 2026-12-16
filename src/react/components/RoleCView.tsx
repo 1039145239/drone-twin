@@ -159,7 +159,6 @@ export function RoleCView() {
   const [drillNotice, setDrillNotice] = useState<{ text: string; targetTab?: RoleCTab } | null>(null);
   const [pendingPreflightIds, setPendingPreflightIds] = useState<string[]>([]);
   const [splitPreview, setSplitPreview] = useState<SplitOptimizationPlan | null>(null);
-  const [splitLoadingId, setSplitLoadingId] = useState<string | null>(null);
   const [splitConfirming, setSplitConfirming] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importDevices, setImportDevices] = useState<LedgerDevice[]>([]);
@@ -733,14 +732,25 @@ export function RoleCView() {
   }
 
   async function toggleWeatherMeltdown() {
-    await fetch('/api/weather/meltdown', {
+    const activating = !isMelt;
+    const prevScale = Number(snap?.timeScale ?? 1);
+    const res = await fetch('/api/weather/meltdown', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ active: !isMelt }),
-    }).catch(() => {});
+      body: JSON.stringify({ active: activating }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    if (!res?.ok || res.active !== activating) {
+      setDrillNotice({ text: '气象状态切换未成功，请核对当前状态后重试。' });
+      return;
+    }
+    const autoSpedUp = activating && prevScale < 3 && Number(res.timeScale) === 3;
     setDrillNotice({
-      text: !isMelt ? '已触发全场气象熔断，在飞任务转返航并启动陆运兜底。' : '已解除气象熔断，空域恢复通航。',
-      targetTab: !isMelt ? 'alerts' : undefined,
+      text: activating
+        ? `已触发全场气象熔断${autoSpedUp ? '，飞行速度已自动切至 3x 备降' : ''}，在飞任务就近备降并启动陆运兜底。`
+        : '已解除气象熔断，空域恢复通航。',
+      targetTab: activating ? 'alerts' : undefined,
     });
     await refreshOrdersAndSnap();
   }
@@ -798,8 +808,18 @@ export function RoleCView() {
       {createPortal(
         <FleetPool
           stagedForC
-          onTriggerImport={() => cliRef.current?.openInteractive({autoFocus:true,prefill:'yunyi fleet import'})}
-          onTriggerRuleBase={() => cliRef.current?.openInteractive({autoFocus:true,prefill:'yunyi fleet rules'})}
+          onTriggerImport={() =>
+            cliRef.current?.openInteractive({
+              autoFocus: true,
+              contextNote: '已激活设备建档导入 · 请输入指令（如 fleet import 或 yunyi fleet import）导入 A 岗设备建档与绑定',
+            })
+          }
+          onTriggerRuleBase={() =>
+            cliRef.current?.openInteractive({
+              autoFocus: true,
+              contextNote: '已激活规则底座 · 请输入指令（如 fleet rules 或 yunyi fleet rules）执行五道闸五色分级',
+            })
+          }
         />,
         leftEl
       )}
@@ -870,7 +890,12 @@ export function RoleCView() {
                       type="button"
                       className={autoConfirm === val ? 'on' : ''}
                       disabled={dispatchControlsBusy}
-                      onClick={() => cliRef.current?.openInteractive({autoFocus:true,prefill:'yunyi policy --confirm '+(val?'auto':'manual')+' --mode '+(dispatchToB?'d':'auto')})}
+                      onClick={() =>
+                        cliRef.current?.openInteractive({
+                          autoFocus: true,
+                          contextNote: `已进入审单策略配置 · 请输入指令（如 mode ${val ? 'auto' : 'manual'} ${dispatchToB ? 'd' : 'fly'}）切换策略`,
+                        })
+                      }
                     >
                       {lbl}
                     </button>
@@ -887,7 +912,12 @@ export function RoleCView() {
                       type="button"
                       className={cDispatchMode === m ? 'on' : ''}
                       disabled={dispatchControlsBusy}
-                      onClick={() => cliRef.current?.openInteractive({autoFocus:true,prefill:'yunyi policy --confirm '+(autoConfirm?'auto':'manual')+' --mode '+(m==='confirm_b'?'d':'auto')})}
+                      onClick={() =>
+                        cliRef.current?.openInteractive({
+                          autoFocus: true,
+                          contextNote: `已进入派单模式配置 · 请输入指令（如 mode ${autoConfirm ? 'auto' : 'manual'} ${m === 'confirm_b' ? 'd' : 'fly'}）切换模式`,
+                        })
+                      }
                     >
                       {lbl}
                     </button>
@@ -1122,24 +1152,27 @@ export function RoleCView() {
                         <button
                           type="button"
                           className="cmd tiny warn"
-                          disabled={dispatchControlsBusy || splitLoadingId === o.id}
-                          onClick={async (ev) => {
+                          disabled={dispatchControlsBusy}
+                          onClick={(ev) => {
                             ev.stopPropagation();
-                            setSplitLoadingId(o.id);
-                            try {
-                              const plan = await fetchSplitPreviewPlan(o.id);
-                              setSplitPreview(plan);
-                            } catch (err) {
-                              await showAlert(err instanceof Error ? err.message : '拆单组合寻优失败', {
-                                title: '超载拆单预览失败',
-                                tone: 'bad',
-                              });
-                            } finally {
-                              setSplitLoadingId(null);
-                            }
+                            const maxCapKg = Math.max(
+                              30,
+                              Number(mem.maxPayloadCap || o.maxPayloadCap || 30)
+                            );
+                            const weightKg = Number(mem.weight_kg ?? o.weight_kg ?? 0);
+                            const minBatches = Math.max(2, Math.ceil(weightKg / Math.max(1, maxCapKg)));
+                            cliRef.current?.openSplitInteractive({
+                              orderId: o.id,
+                              fromName: fromTxt,
+                              toName: plotTxt,
+                              weightKg,
+                              maxCapKg,
+                              minBatches,
+                              suggestedBatches: Math.max(minBatches, suggestedBatches),
+                            });
                           }}
                         >
-                          {splitLoadingId === o.id ? '四约束组合寻优中…' : `✓ 确认拆合为 ${suggestedBatches} 批次 (四约束寻优)`}
+                          {`✓ 确认拆合为 ${suggestedBatches} 批次 (四约束寻优)`}
                         </button>
                       </div>
                     )}
@@ -1848,7 +1881,7 @@ export function RoleCView() {
                                 边际 {mcTxt} <span style={{ color: '#7ef9ff', fontSize: 11 }}>({c.cost_score ?? '—'}分)</span>
                               </div>
                               <div style={{ fontSize: 11, color: '#9ee8c5' }}>
-                                路径分 {c.path_score ?? '—'} · 摊薄 {costTxt}
+                                路径分 {c.path_score ?? '—'} · 核算 {costTxt}
                               </div>
                               <div style={{ fontSize: 10.5, color: hasMargin && marginNum >= 0 ? '#34d399' : '#fb7185' }}>
                                 毛利 {hasMargin ? `${marginNum < 0 ? '−' : '+'}¥${Math.abs(marginNum).toFixed(2)}` : '—'}
@@ -2115,15 +2148,15 @@ export function RoleCView() {
                 <small>{overrideConfirm.mode === 'confirm_b' ? '模式二 · 派给 D 岗安检' : '模式一 · 指令自动飞行'}</small>
               </div>
               <div className="c-override-cell">
-                <span>报价 / 变动成本门槛</span>
+                <span>报价 / 核算成本</span>
                 <b>
                   {Number.isFinite(overrideConfirm.estRevenue) ? `¥${Number(overrideConfirm.estRevenue).toFixed(2)}` : '—'}
                   {' / '}
                   <em style={{ fontStyle: 'normal', color: '#ffd27a' }}>
-                    {Number.isFinite(overrideConfirm.unitCost) ? `¥${Number(overrideConfirm.unitCost).toFixed(2)}` : '¥100.00'}
+                    {Number.isFinite(overrideConfirm.unitCost) ? `¥${Number(overrideConfirm.unitCost).toFixed(2)}` : '—'}
                   </em>
                 </b>
-                <small>电费20 + 飞手30 + 装卸30 + 电池20 = ¥100</small>
+                <small>电费 + 飞手 + 装卸 + 电池（按作业程度核算）</small>
               </div>
               <div className="c-override-cell">
                 <span>预计单趟净收</span>
@@ -2132,7 +2165,7 @@ export function RoleCView() {
                     ? `${Number(overrideConfirm.estMargin) < 0 ? '−' : ''}¥${Math.abs(Number(overrideConfirm.estMargin)).toFixed(2)}`
                     : '—'}
                 </b>
-                <small>订单报价低于 ¥100 变动成本门槛</small>
+                <small>订单报价低于本次核算成本</small>
               </div>
             </div>
 
@@ -2240,8 +2273,13 @@ export function RoleCView() {
         devices={importDevices}
         alreadyImportedIds={cPool.importedIds}
         onClose={() => setImportModalOpen(false)}
-        onConfirmImport={(ids) => {
-          cPoolStore.placeImportedDrones(ids);
+        onConfirmImport={async (ids) => {
+          try {
+            await cPoolStore.updateImport(ids);
+          } catch (error) {
+            await showAlert(error instanceof Error ? error.message : '请重试', { title: '设备建档导入失败', tone: 'bad' });
+            return;
+          }
           setImportModalOpen(false);
           setCDispatchNotice(`✓ 已置入 ${ids.length} 架 A 岗建档无人机，请点击运力池「规则底座」完成五道闸五色分级`);
         }}

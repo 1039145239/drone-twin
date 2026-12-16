@@ -2,6 +2,9 @@ const { loadDotEnvFallback, readEnv } = require('./lib/env');
 
 loadDotEnvFallback();
 const environment = readEnv();
+const { lanNetworks, allowLanPeer } = require('./lib/lan');
+const networks = process.argv.includes('--lan') ? lanNetworks() : new Map();
+const listenHost = networks.size ? '0.0.0.0' : '127.0.0.1';
 
 const { pool, query, testConnection, drainDatabase } = require('./db');
 const { logger } = require('./lib/logger');
@@ -165,9 +168,14 @@ async function start() {
 
   void startRedis();
   stream.startSseBroadcast();
-  await app.listen({ port: environment.port, host: '127.0.0.1' });
+  if (networks.size) {
+    app.server.prependListener('connection', socket => {
+      if (!allowLanPeer(networks, socket.localAddress, socket.remoteAddress)) socket.destroy();
+    });
+  }
+  await app.listen({ port: environment.port, host: listenHost });
   if (shuttingDown) return;
-  log.info({ host: '127.0.0.1', port: app.server.address().port }, 'drone-twin ready');
+  log.info({ host: listenHost, port: app.server.address().port }, 'drone-twin ready');
   schedulePrune();
   pruneTimer = setInterval(schedulePrune, 3600 * 1000);
 }

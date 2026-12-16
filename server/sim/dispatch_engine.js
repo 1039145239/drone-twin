@@ -5,10 +5,10 @@ const { logger } = require('../lib/logger');
 const { invalidateReports } = require('../lib/report_cache');
 const { calcCostModel } = require('../analytics');
 const {
-  VARIABLE_COST_PER_SORTIE,
   loadModelCostMap,
   loadYearSortiesByDrone,
   resolveModelCostParam,
+  sortieWorkload,
   calcDroneDynamicCost,
 } = require('../model_costs');
 const { getOrderGroup, parseOrderExtra, summarizeFulfillment, deliveryDueAt } = require('../order_fulfillment');
@@ -82,6 +82,7 @@ function scoreCandidates(order, {
   const deliveryPlan = planSafePath(from, to, { allowStartInside: false });
   const rawLegDist = deliveryPlan.ok ? deliveryPlan.distM : haversine(from.lat, from.lon, to.lat, to.lon);
   const legDist = rawLegDist * DISTANCE_SCALE;
+  const legKm = Number((legDist / 1000).toFixed(2));
   const weightKg = Number(order.weight_kg || 20);
   const split = Boolean(order.extra?.splitGroupId);
   const estRevenue = split ? order.extra.sortieAmount ?? null : orderQuote(order, state.ports);
@@ -105,8 +106,9 @@ function scoreCandidates(order, {
     const modelParam = resolveModelCostParam(prof.model || d.model, modelCosts);
     const yearSorties = Math.max(0, Number(droneYearSorties?.get?.(d.id) || 0));
     const dynCost = calcDroneDynamicCost(modelParam, yearSorties);
-    // C岗第⑤关门槛：每趟变动成本固定 ¥100（电费20 + 飞手30 + 装卸30 + 电池循环20），先过门槛再按边际成本+Dijkstra路径择优
-    const unitCost = VARIABLE_COST_PER_SORTIE;
+    // C岗第⑤关核算成本与 A 岗四维表同源：按机型、载重、航距、时长计算四项（电费+飞手+装卸+电池，各项20~40浮动）实际之和
+    const { breakdown: varCost } = sortieWorkload(weightKg, legKm, prof.model || d.model);
+    const unitCost = varCost.floatingTotal;
     const hasCost = Number.isFinite(unitCost) && unitCost >= 0;
     const estMargin = hasQuote && hasCost ? Number((estRevenue - unitCost).toFixed(2)) : null;
     const g5Ok = estMargin != null && estMargin >= 0 && minGroupRevenue >= unitCost;
@@ -235,6 +237,7 @@ function scoreCandidates(order, {
       model: prof.model,
       max_kg: prof.maxPayloadKg,
       radius_km: prof.radiusKm,
+      workloadKm: legKm,
       unit_cost: unitCost,
       marginal_cost: marginalCost,
       year_sorties: dynCost.sorties,
@@ -284,8 +287,8 @@ function scoreCandidates(order, {
         payload: { ok: g2Ok, label: '机型载荷', detail: `${weightKg}/${prof.maxPayloadKg}kg` },
         battery: { ok: g3Ok, label: '电池电量', detail: `${Math.round(d.battery)}% (需${Math.round(minNeed)}%)` },
         schedule: { ok: g4Ok, label: '档期冲突', detail: scheduleReason },
-        cost: { ok: g5Ok, label: '变动成本门槛', detail: hasCost && hasQuote
-          ? `变动成本 ¥${unitCost}（电20+飞手30+装卸30+电池20）· 单趟净收 ${estMargin >= 0 ? '+' : ''}¥${estMargin.toFixed(2)} · 边际成本 ¥${marginalCost.toFixed(2)}(0.6) + Dijkstra${detoured ? '绕飞' : '最短'} ${(incrementalDistM / 1000).toFixed(2)}km(0.4)${isDownlinkPiggyback ? '·回程顺路' : isPiggyback ? '·顺路叠加' : ''}${estMargin >= 0 && !g5Ok ? ' · 同组存在低于门槛架次' : ''}`
+        cost: { ok: g5Ok, label: '核算成本门槛', detail: hasCost && hasQuote
+          ? `核算成本 ¥${unitCost.toFixed(1)}（电${varCost.electricity}+飞手${varCost.pilot}+装卸${varCost.handling}+电池${varCost.battery}）· 单趟净收 ${estMargin >= 0 ? '+' : ''}¥${estMargin.toFixed(2)} · 边际成本 ¥${marginalCost.toFixed(2)}(0.6) + Dijkstra${detoured ? '绕飞' : '最短'} ${(incrementalDistM / 1000).toFixed(2)}km(0.4)${isDownlinkPiggyback ? '·回程顺路' : isPiggyback ? '·顺路叠加' : ''}${estMargin >= 0 && !g5Ok ? ' · 同组存在低于门槛架次' : ''}`
           : hasCost ? '缺少整单报价或架次分摊' : '机型成本模型未就绪' },
       },
     });
@@ -515,9 +518,10 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
       reason = `距离 ${chosen.dist_m} m，电量 ${chosen.battery}%，预计耗电 ${chosen.need_pct}%${chosen.is_aged ? '（老年机）' : ''}`;
       if (businessOverride) reason = `经营特批 · ${chosen.reject} · 预计毛利 ¥${chosen.est_margin.toFixed(2)} · ${reason}`;
       const updated = await tx(
-        `UPDATE delivery_order SET status='assigned', dispatch_hold=0, dispatch_mode=?
+        `UPDATE delivery_order SET status='assigned', dispatch_hold=0, dispatch_mode=?,
+         extra=JSON_SET(COALESCE(extra, JSON_OBJECT()), '$.workloadKm', ?, '$.workloadModel', ?)
          WHERE id=? AND status='pending' AND confirm_status='confirmed'`,
-        [mode, order.id]
+        [mode, chosen.workloadKm, chosen.model || d.model || 'DJI T100S', order.id]
       );
       if (!updated.affectedRows) throw dispatchConflict('订单状态已变化，当前不可派单');
       // DB compare-and-swap rejects a drone claimed since this simulation last observed it.
@@ -561,6 +565,7 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
   order.confirmStatus = 'confirmed';
   order.dispatchMode = mode;
   order.assignedDrone = d.id;
+  order.extra = { ...order.extra, workloadKm: chosen.workloadKm, workloadModel: chosen.model || d.model || 'DJI T100S' };
   order.etaTargetAt = deliveryDueAt(order, plannedArrival);
   order.etaAlerted = false;
   order.bConfirmed = false;

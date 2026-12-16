@@ -42,24 +42,25 @@ export const cPoolStore = {
   getState() {
     return state;
   },
-  resetToEmpty() {
-    clearRevealTimer();
-    state = {
-      stage: 'empty',
-      importedIds: [],
-      revealCount: 0,
-      revealing: false,
-      ruleRunSeq: state.ruleRunSeq,
-    };
-    emit();
+  async updateImport(ids: string[]) {
+    const response = await fetch('/api/c/import-pool', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok || !Array.isArray(data.importedDroneIds)) {
+      throw new Error(data.error || '运力池同步失败，请重试');
+    }
+    cPoolStore.syncImportedDrones(data.importedDroneIds);
   },
-  placeImportedDrones(ids: string[]) {
+  syncImportedDrones(ids: string[]) {
+    if (ids.length === state.importedIds.length && ids.every((id, i) => id === state.importedIds[i])) return;
     clearRevealTimer();
-    const merged = Array.from(new Set([...state.importedIds, ...ids.filter(Boolean)]));
     state = {
-      stage: 'raw',
-      importedIds: merged,
-      revealCount: merged.length,
+      stage: ids.length ? 'raw' : 'empty',
+      importedIds: [...ids],
+      revealCount: ids.length,
       revealing: false,
       ruleRunSeq: state.ruleRunSeq,
     };

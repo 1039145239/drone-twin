@@ -42,6 +42,7 @@ const {
 const {
   start,
   snapshot,
+  importPoolDrones,
   setConfirmMode,
   refreshDispatchCostModel,
   createDroneProfile,
@@ -56,6 +57,7 @@ module.exports = {
   snapshot,
   state,
   setTimeScale,
+  importPoolDrones,
   setConfirmMode,
   refreshDispatchCostModel,
   confirmOrder,

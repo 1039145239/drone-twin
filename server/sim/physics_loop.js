@@ -1665,6 +1665,10 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
   }
 
   state.weatherMeltdown.startedAt = Date.now();
+  // C岗注入气象突变后，若当前飞行倍速为 1x 或 2x，自动调至 3x 加速飞往附近备降点降落
+  if (Number(state.timeScale || 1) < 3) {
+    state.timeScale = 3;
+  }
   // Wait for assignments already committing so they can be recalled with the rest of the fleet.
   const assignments = [...state.drones.values()].map((d) => d._assigning).filter(Boolean);
   if (assignments.length) {
@@ -1675,7 +1679,8 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
   const writes = [];
   for (const d of state.drones.values()) {
     if(d.loadedStops?.length)releaseRemainingStops(d);
-        if (!['enroute', 'takeoff', 'loading', 'awaiting_b', 'awaiting_takeoff', 'manual', 'hovering'].includes(d.phase)) continue;
+    const normalReturn = d.phase === 'returning' && !d.faultFrozen && !d.faultIncidentId;
+    if (!normalReturn && !['enroute', 'takeoff', 'loading', 'awaiting_b', 'awaiting_takeoff', 'manual', 'hovering'].includes(d.phase)) continue;
     const { taskId } = d;
     d.orderId = null;
     d.taskId = null;
@@ -1794,7 +1799,7 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
     null,
     null
   );
-  return { ok: true, active: true, recalled, liftAffected: liftAffected.length, agriAffected: agriAffected.length, landRoutes };
+  return { ok: true, active: true, timeScale: state.timeScale, recalled, liftAffected: liftAffected.length, agriAffected: agriAffected.length, landRoutes };
 }
 
 function setFleetPolicy(patch = {}) {

@@ -66,6 +66,7 @@ function buildStateFrame(snap) {
   return {
     type: 'state',
     ts: snap.ts,
+    importedDroneIds: snap.importedDroneIds,
     autoConfirmOrders: snap.autoConfirmOrders,
     defaultDispatchMode: snap.defaultDispatchMode,
     fleetPolicy: snap.fleetPolicy,

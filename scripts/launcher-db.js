@@ -79,6 +79,7 @@ async function main() {
   if (action === 'config') {
     console.log(JSON.stringify({
       appPort: config.port,
+      lanAddresses: [...require('../server/lib/lan').lanNetworks().keys()],
       dbHost: connectionOptions.host,
       dbPort: connectionOptions.port,
       localMySql: ['127.0.0.1', 'localhost'].includes(connectionOptions.host),

@@ -133,9 +133,12 @@ export function DigitalFlipCounter({
   unit = '',
   decimals = 0,
   instant = false,
+  duration = 850,
   minDigits = 4,
   tone = 'cyan',
   sub,
+  headerRight,
+  action,
 }: {
   label: string;
   value: number;
@@ -143,35 +146,43 @@ export function DigitalFlipCounter({
   unit?: string;
   decimals?: number;
   instant?: boolean;
+  duration?: number;
   minDigits?: number;
   tone?: 'cyan' | 'green' | 'amber' | 'violet' | 'bad';
   sub?: string;
+  headerRight?: React.ReactNode;
+  action?: React.ReactNode;
 }) {
   const [display, setDisplay] = useState(0);
-  const prevRef = useRef(0);
+  const displayRef = useRef(0);
 
   useEffect(() => {
     const target = Number.isFinite(value) ? value : 0;
-    if (instant) return;
-    const from = prevRef.current;
+    if (instant) {
+      displayRef.current = target;
+      return;
+    }
+    const from = displayRef.current;
     const start = performance.now();
-    const duration = 850;
+    const ms = Math.max(120, duration);
     let raf = 0;
 
     const tick = (t: number) => {
-      const p = Math.min(1, (t - start) / duration);
+      const p = Math.min(1, (t - start) / ms);
       const eased = 1 - Math.pow(1 - p, 3);
       const cur = from + (target - from) * eased;
+      displayRef.current = cur;
       setDisplay(cur);
       if (p < 1) {
         raf = requestAnimationFrame(tick);
       } else {
-        prevRef.current = target;
+        displayRef.current = target;
+        setDisplay(target);
       }
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [value, instant]);
+  }, [value, instant, duration]);
 
   const current = instant && Number.isFinite(value) ? value : display;
   const isNeg = current < -0.0001;
@@ -186,6 +197,7 @@ export function DigitalFlipCounter({
       <div className="dv-flip-head">
         <span className="dv-flip-dot" />
         <span className="dv-flip-lbl">{label}</span>
+        {headerRight && <span className="dv-flip-head-right">{headerRight}</span>}
       </div>
       <div className="dv-flip-row">
         {isNeg && <span className="dv-flip-sign">−</span>}
@@ -204,6 +216,7 @@ export function DigitalFlipCounter({
         {unit && <span className="dv-flip-unit">{unit}</span>}
       </div>
       {sub && <div className="dv-flip-sub">{sub}</div>}
+      {action && <div className="dv-flip-action">{action}</div>}
     </div>
   );
 }

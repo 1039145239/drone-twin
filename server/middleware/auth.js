@@ -60,6 +60,7 @@ const POST_ADMIN_PERMS = {
   '/api/orders/new': ['C'],
   '/api/orders/dispatch': ['C'],
   '/api/orders/confirm': ['C'],
+  '/api/c/import-pool': ['C'],
   '/api/orders/confirm-mode': ['C'],
   '/api/orders/release': ['C'],
   '/api/orders/redispatch': ['C'],

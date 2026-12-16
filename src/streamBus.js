@@ -63,6 +63,7 @@
       drones: snap.drones || [],
     };
     latestState = {
+      importedDroneIds: snap.importedDroneIds,
       autoConfirmOrders: snap.autoConfirmOrders,
       defaultDispatchMode: snap.defaultDispatchMode,
       fleetPolicy: snap.fleetPolicy,

@@ -817,6 +817,40 @@ body[data-role="B"] .vignette {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.dv-flip-head-right {
+  margin-left: auto;
+  font-size: 10px;
+  color: #79b8de;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dv-flip-action {
+  margin-top: 5px;
+  display: flex;
+  align-items: center;
+}
+.a-verify-btn {
+  padding: 2px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(251, 191, 36, 0.58);
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.22), rgba(56, 189, 248, 0.16));
+  color: #fde68a;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.a-verify-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(125, 243, 255, 0.8);
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.35);
+}
+.a-verify-btn.is-open {
+  border-color: rgba(56, 224, 255, 0.65);
+  background: rgba(14, 116, 144, 0.35);
+  color: #a5f3fc;
+}
 
 /* ==================== 6. CENTER HOLOGRAPHIC STAGE (DRONE / MAP) ==================== */
 .dv-stage-box {

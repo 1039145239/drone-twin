@@ -3,7 +3,7 @@ const { AppError } = require('../lib/errors');
 const { evaluateCargoPurpose } = require('../../shared/compliance.mjs');
 const { orderQuote } = require('../order_pricing');
 const { checkBooking, checkRoster, checkProfilePermission } = require('../dispatch_policy');
-const { VARIABLE_COST_PER_SORTIE, loadModelCostMap, resolveModelCostParam } = require('../model_costs');
+const { sortieWorkload, loadModelCostMap, resolveModelCostParam } = require('../model_costs');
 const {
   state,
   DISTANCE_SCALE,
@@ -255,17 +255,24 @@ function evaluateCandidateChain(context, {
   const etaOk = !primaryTimeErr && !secondaryTimeErr && !permErrs.length;
   const etaReason = primaryTimeErr || secondaryTimeErr || permErrs[0] || `预计 ${Math.max(2, Math.round(estDurationMs / 60000))} 分钟送达`;
 
-  // 4) 成本（增量毛利 >= 0，同时计算合单总营收对比 ¥100 变动成本门槛）
+  // 4) 成本（增量毛利 >= 0，同时计算合单总营收对比 合单核算成本）
   const primaryRevenue = primaryOrder ? Number(orderQuote(primaryOrder, state.ports) || 0) : 0;
   const secondaryRevenue = Number([secondaryOrder, ...additional]
     .reduce((sum, order) => sum + Number(orderQuote(order, state.ports) || 0), 0).toFixed(2));
   const combinedRevenue = Number((primaryRevenue + secondaryRevenue).toFixed(2));
-  const combinedNetIncome = Number((combinedRevenue - VARIABLE_COST_PER_SORTIE).toFixed(2));
-  const rescuesSubThreshold = Boolean(
-    primaryOrder &&
-    (primaryRevenue < VARIABLE_COST_PER_SORTIE || Number(orderQuote(secondaryOrder, state.ports) || 0) < VARIABLE_COST_PER_SORTIE) &&
-    combinedRevenue >= VARIABLE_COST_PER_SORTIE
-  );
+  const model = prof.model || drone.model;
+  const combinedCost = sortieWorkload(combinedWeightKg, totalLogicalKm, model).breakdown.floatingTotal;
+  const combinedNetIncome = Number((combinedRevenue - combinedCost).toFixed(2));
+  const rescuesSubThreshold = Boolean(primaryOrder && combinedNetIncome >= 0 &&
+    [primaryOrder, secondaryOrder, ...additional].some(order => {
+      const from = state.ports.get(order.from_port);
+      const to = state.ports.get(order.to_port);
+      if (!from || !to) return false;
+      const leg = context.segment(from, to, false);
+      if (!leg.ok) return false;
+      const km = Number((leg.distM * DISTANCE_SCALE / 1000).toFixed(2));
+      return orderQuote(order, state.ports) < sortieWorkload(order.weight_kg, km, model).breakdown.floatingTotal;
+    }));
   const incrementalCost = estimateMarginalCostYuan(incrementalPhysicalDistM, prof.model || drone.model);
   const deltaMargin = Number((secondaryRevenue - incrementalCost).toFixed(2));
   const costOk = deltaMargin >= 0;
@@ -713,7 +720,7 @@ function computeMergeSuggestions(opts = {}) {
     }
   }
 
-  // 排序：可合并优先，优先把不足 ¥100 的订单拼过门槛并尽可能拼满载，其次按多单数、满载率与增量毛利排序
+  // 排序：可合并优先，优先把低于核算成本 的订单拼过门槛并尽可能拼满载，其次按多单数、满载率与增量毛利排序
   suggestions.sort((a, b) => {
     if (a.canMerge !== b.canMerge) return a.canMerge ? -1 : 1;
     if (Boolean(a.metrics.rescuesSubThreshold) !== Boolean(b.metrics.rescuesSubThreshold)) {

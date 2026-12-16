@@ -120,7 +120,7 @@ test('a persisted drone claim unseen by the simulation rolls back dispatch and l
   assert.equal((await query('SELECT id FROM task WHERE order_id=?', [order.id])).length, 0);
 });
 
-test('C-role Gate 5 uses ¥100 variable cost threshold and allows business override only when gates 1-4 pass', async (t) => {
+test('C-role Gate 5 uses real 4-item workload cost sum and allows business override only when gates 1-4 pass', async (t) => {
   const { order, droneId: t100Id } = await dispatchFixture(t, { extra: { amount: 80 } });
   const fc30Id = fixtureId('D');
   const from = sim.state.ports.get('P04');
@@ -143,20 +143,20 @@ test('C-role Gate 5 uses ¥100 variable cost threshold and allows business overr
     serviceTypes: 'lift', weeklySlots: '全周 全天', airspaceZone: '全区适飞走廊', unitCost: 1,
   });
 
-  // C-role Gate 5 uses unified ¥100 variable cost threshold (电20 + 飞手30 + 装卸30 + 电池20)
-  // Order quote ¥80 < ¥100 -> Gate 5 fails, businessOverrideEligible is true when gates 1-4 pass
+  // C-role Gate 5 uses real 4-item workload cost sum (电费+飞手+装卸+电池, each 20~40 -> total 80~160, varies by model/workload)
+  // Order quote ¥80 < unit_cost -> Gate 5 fails, businessOverrideEligible is true when gates 1-4 pass
   const { candidates } = await sim.scoreForOrder(order.id, 'auto');
   const t100 = candidates.find((c) => c.drone === t100Id);
   const fc30 = candidates.find((c) => c.drone === fc30Id);
-  assert.equal(t100.unit_cost, 100);
-  assert.equal(t100.est_margin, -20);
+  assert.ok(t100.unit_cost > 80 && t100.unit_cost <= 160, `unexpected t100 unit_cost: ${t100.unit_cost}`);
+  assert.ok(fc30.unit_cost > t100.unit_cost && fc30.unit_cost <= 160, `expected FlyCart 30 cost (${fc30.unit_cost}) > T100S (${t100.unit_cost})`);
+  assert.equal(t100.est_margin, Number((80 - t100.unit_cost).toFixed(2)));
   assert.equal(t100.gates.cost.ok, false);
   assert.equal(t100.businessOverrideEligible, true);
-  assert.equal(fc30.unit_cost, 100);
   assert.equal(fc30.gates.cost.ok, false);
   assert.equal(fc30.businessOverrideEligible, true);
 
-  // Completing 1 real sortie this year increments year_sorties while Gate 5 threshold remains ¥100
+  // Completing 1 real sortie this year increments year_sorties while Gate 5 uses same workload cost
   await query(
     "INSERT INTO delivery_order (id, from_port, to_port, weight_kg, status, confirm_status, dispatch_hold, dispatch_mode) VALUES (?, 'P04', 'P05', 20, 'delivered', 'confirmed', 0, 'auto')",
     [prevOrderId]
@@ -166,7 +166,7 @@ test('C-role Gate 5 uses ¥100 variable cost threshold and allows business overr
     [prevTaskId, prevOrderId, t100Id]
   );
   const { candidates: afterOne } = await sim.scoreForOrder(order.id, 'auto');
-  assert.equal(afterOne.find((c) => c.drone === t100Id).unit_cost, 100);
+  assert.equal(afterOne.find((c) => c.drone === t100Id).unit_cost, t100.unit_cost);
   assert.equal(afterOne.find((c) => c.drone === t100Id).year_sorties >= 1, true);
 
   // Normal dispatch rejects margin failure
@@ -186,6 +186,12 @@ test('C-role Gate 5 uses ¥100 variable cost threshold and allows business overr
   assert.equal(order.status, 'assigned');
   const [decision] = await query('SELECT reason FROM dispatch_decision WHERE order_id=? ORDER BY id DESC LIMIT 1', [order.id]);
   assert.match(decision.reason, /经营特批/);
+  const { getFullAnalytics } = require('../server/analytics');
+  const report = await getFullAnalytics({ query, simState: sim.state });
+  const row = report.extendedInsights.taskCostBatches.find(b => b.batchId === order.id);
+  assert.equal(row.totalTaskCost, t100.unit_cost);
+  assert.equal(row.margin, t100.est_margin);
+  assert.equal(row.totalTaskCost, Number((row.durationCost + row.batteryWearCost + row.manualCost + row.maintFreqCost).toFixed(1)));
 });
 
 test('a drone waiting for B takeoff release stays assigned and visible until it is released', async (t) => {
@@ -275,10 +281,13 @@ test('weather grounding cancels a pending takeoff and releases its task and dron
   step(drone, 4);
   assert.equal(drone.phase, 'awaiting_takeoff');
 
+  const scale = sim.state.timeScale;
+  t.after(() => sim.setTimeScale(scale));
+  sim.setTimeScale(1);
   const grounding = sim.setWeatherMeltdown(true);
   sim.setFleetPolicy({ manualTakeoffGate: false });
   await assert.rejects(sim.droneCommand(droneId, 'takeoff', { source: 'B' }), { statusCode: 409, message: /气象熔断/ });
-  await grounding;
+  assert.equal((await grounding).timeScale, 3);
   assert.throws(() => sim.manualControl(droneId, { on: true }), { statusCode: 409, message: /气象熔断/ });
   step(drone, 6);
   assert.equal(drone.phase, 'idle');
@@ -311,7 +320,11 @@ test('weather recall sends a paused airborne drone home without restarting its d
   assert.ok(drone.alt > 2);
   await sim.fleetBatchCommand('pause_all');
 
+  const scale = sim.state.timeScale;
+  t.after(() => sim.setTimeScale(scale));
+  sim.setTimeScale(2);
   await sim.setWeatherMeltdown(true);
+  assert.equal(sim.state.timeScale, 3);
   assert.equal(drone.phase, 'returning');
   assert.equal(drone.paused, false);
   assert.equal(drone.toId, drone.home.id);
@@ -589,13 +602,13 @@ test('overweight split preview and confirm support custom batch counts with payl
   order.weight_kg = 110;
   order.dispatchMode = 'auto';
   await query('UPDATE delivery_order SET weight_kg=110 WHERE id=?', [order.id]);
+  const childIds = [];
   const extraIds = [fixtureId('S1'), fixtureId('S2'), fixtureId('S3')];
   t.after(async () => {
     for (const id of extraIds) {
       sim.state.drones.delete(id);
       sim.state.profiles.delete(id);
     }
-    const childIds = sim.state.orders.filter((o) => o.id.startsWith(`${order.id}-`)).map((o) => o.id);
     sim.state.orders = sim.state.orders.filter((o) => !o.id.startsWith(`${order.id}-`));
     if (childIds.length) {
       await query(`DELETE FROM delivery_order WHERE id IN (${childIds.map(() => '?').join(',')})`, childIds);
@@ -630,6 +643,7 @@ test('overweight split preview and confirm support custom batch counts with payl
 
   // Confirming split with batches=4 creates 4 sub-orders (primary + 3 children) in MySQL
   const confirmed = await sim.confirmSplitOrder(order.id, 4);
+  childIds.push(...sim.state.orders.filter(o => o.id.startsWith(order.id + '-')).map(o => o.id));
   assert.equal(confirmed.ok, true);
   assert.equal(confirmed.sorties, 4);
   const rows = await query('SELECT id, weight_kg FROM delivery_order WHERE id=? OR id LIKE ?', [order.id, `${order.id}-%`]);
@@ -743,3 +757,39 @@ test('拼载先复核档期，三单只装载一次并逐站签收，不被脱�
   assert.equal(counts.get(droneId),1)
   assert.equal((await query("SELECT id FROM task WHERE drone_id=? AND status='done'",[droneId])).length,3)
 })
+
+test('weather diverts an ordinary return flight to the nearest port and keeps it grounded', async (t) => {
+  const { droneId } = await dispatchFixture(t);
+  const drone = sim.state.drones.get(droneId);
+  const { weatherMeltdown, timeScale } = sim.state;
+  t.after(() => Object.assign(sim.state, { weatherMeltdown, timeScale }));
+  sim.state.weatherMeltdown = { ...weatherMeltdown, active: false };
+  const near = sim.state.ports.get('P05');
+  Object.assign(drone, { lat: near.lat + 0.0001, lon: near.lon, alt: 30, phase: 'returning', toId: drone.home.id });
+  sim.setTimeScale(2);
+  await sim.setWeatherMeltdown(true);
+  assert.equal(sim.state.timeScale, 3);
+  assert.equal(drone.toId, near.id);
+  for (let i = 0; i < 300; i++) step(drone, 0.1);
+  assert.equal(drone.phase, 'idle');
+  assert.equal(drone.alt, 0);
+  assert.equal(drone.parkPort.id, near.id);
+});
+
+test('A uses the split share including cents and deducts the same workload cost annually', async (t) => {
+  const { getFullAnalytics } = require('../server/analytics');
+  const report = () => getFullAnalytics({ query, simState: sim.state });
+  const before = (await report()).platformAnnualSummary;
+  const id = fixtureId('O');
+  await insertOrder(t, { id, status: 'delivered', extra: {
+    splitGroupId: id, amount: 450, sortieAmount: 125.37, workloadModel: 'DJI FlyCart 30', workloadKm: 2.75,
+  } });
+  await query("INSERT INTO task (id, order_id, drone_id, status, actual_arrive) VALUES (?, ?, 'D01', 'arrived', NOW())", [fixtureId('T'), id]);
+  const after = await report();
+  const row = after.extendedInsights.taskCostBatches.find(b => b.batchId === id);
+  assert.equal(row.actualPrice, 125.37);
+  assert.equal(row.margin, Number((125.37 - row.totalTaskCost).toFixed(2)));
+  const summary = after.platformAnnualSummary;
+  assert.equal(Number((before.totalTripNetIncome - summary.totalTripNetIncome).toFixed(2)), row.totalTaskCost);
+  assert.equal(summary.annualRealProfit, Number((summary.totalTripNetIncome - summary.totalFixedCost).toFixed(2)));
+});

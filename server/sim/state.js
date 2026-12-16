@@ -27,6 +27,7 @@ const CONFLICT_H = 50;
 const CONFLICT_V = 30;
 
 const state = {
+  importedDroneIds: [],
   timeScale: DEFAULT_TIME_SCALE,
   autoConfirmOrders: true,      // C 岗订单确认闸门：默认自动确认并撮合，可切手动确认
   defaultDispatchMode: 'confirm_b', // 默认走 D 岗七项出库翻牌板确认 + 右侧放行起飞闭环

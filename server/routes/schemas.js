@@ -114,6 +114,7 @@ const postSchemas = {
   }),
   '/api/settle': z.object({ ...orderId, ...settlement }),
   '/api/d/settle-batch': z.object({ orderIds: z.array(id).min(1), ...settlement }),
+  '/api/c/import-pool': z.object({ ids: z.array(id) }),
   '/api/orders/confirm-mode': z.object({ autoConfirm: z.boolean().optional(), defaultDispatchMode: mode }),
   '/api/orders/confirm': z.object({ ...dispatch, action: z.enum(['match', 'to_b', 'auto_dispatch']).optional() }),
   '/api/orders/new': z.object({

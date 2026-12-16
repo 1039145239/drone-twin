@@ -105,6 +105,7 @@ describe('SSE High/Low Frequency Separation', () => {
     window.DroneStreamBus.subscribe((snapshot) => { latest = snapshot; });
     const full = {
       ...sim.snapshot(),
+      importedDroneIds: ['D01'],
       faultIncidents: [{ id: 'FLT-test', step: 'c_frozen' }],
       bConflictNotices: [{ key: 'D01|D02' }],
     };
@@ -113,12 +114,14 @@ describe('SSE High/Low Frequency Separation', () => {
     try {
       source.onmessage(new MessageEvent('message', { data: JSON.stringify(full) }));
       deliver('telemetry', buildTelemetryFrame(full));
+      assert.equal(latest.importedDroneIds?.[0], 'D01');
       assert.equal(latest.faultIncidents?.[0]?.id, 'FLT-test');
       assert.equal(latest.bConflictNotices?.[0]?.key, 'D01|D02');
 
-      deliver('state', buildStateFrame({ ...full, faultIncidents: [{ id: 'FLT-test', step: 'b_landed' }], bConflictNotices: [] }));
+      deliver('state', buildStateFrame({ ...full, importedDroneIds: [], faultIncidents: [{ id: 'FLT-test', step: 'b_landed' }], bConflictNotices: [] }));
       deliver('telemetry', buildTelemetryFrame(full));
       assert.equal(latest.faultIncidents?.[0]?.step, 'b_landed');
+      assert.equal(latest.importedDroneIds?.length, 0);
       assert.equal(latest.bConflictNotices?.length, 0);
     } finally {
       window.DroneStreamBus.disconnect();

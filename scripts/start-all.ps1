@@ -1,5 +1,6 @@
 ﻿param(
   [ValidateSet('Normal', 'Temporary')][string]$Mode,
+  [switch]$LocalOnly,
   [switch]$NoBrowser
 )
 
@@ -172,6 +173,9 @@ function Has-LoopbackPort([int]$Port) {
 
 function Wait-OwnedPort($Process, [int]$Port, [string]$Label, [string]$Log) {
   $endpoint = [regex]::Escape("127.0.0.1:$Port")
+  if ($Label -eq '大屏应用' -and -not $LocalOnly) {
+    $endpoint = "(?:$endpoint|0\.0\.0\.0:$Port)"
+  }
   for ($attempt = 0; $attempt -lt 90; $attempt++) {
     if (Has-LoopbackPort $Port) {
       $listeners = @(& "$env:SystemRoot\System32\netstat.exe" -ano -p tcp | ForEach-Object {
@@ -332,10 +336,22 @@ try {
 
   $appLog = Join-Path $dbRuntime 'app.log'
   Write-Host "正在启动大屏（$baseUrl）…" -ForegroundColor Cyan
-  $app = $job.Start($Node, @('server/index.js'), $Root, $appLog)
+  $appArgs = @('server/index.js')
+  if (-not $LocalOnly) { $appArgs += '--lan' }
+  $app = $job.Start($Node, $appArgs, $Root, $appLog)
   $null = Wait-OwnedPort $app $config.appPort '大屏应用' $appLog
   Test-Application $baseUrl
   Write-Host "大屏已就绪：$baseUrl/" -ForegroundColor Green
+  if (-not $LocalOnly) {
+    foreach ($ip in $config.lanAddresses) {
+      Write-Host ("同网段电脑访问：http://{0}:{1}/" -f $ip, $config.appPort) -ForegroundColor Green
+    }
+    if (-not $config.lanAddresses.Count) {
+      Write-Warning '未找到局域网 IPv4 地址，当前仅本机访问。连接网络后请重启。'
+    } else {
+      Write-Host '请仅在可信网络使用，修改默认密码。如被防火墙拦截，请查看 README.md 的局域网说明。'
+    }
+  }
   Write-Host "关闭本窗口或按 Ctrl+C，会停止本次启动的服务。运行日志：$dbRuntime"
   if (-not $NoBrowser) { Start-Process "$baseUrl/" }
   while (-not $app.HasExited -and (-not $dbListener -or $job.OwnsRunningProcess($dbListener))) { Start-Sleep -Seconds 1 }

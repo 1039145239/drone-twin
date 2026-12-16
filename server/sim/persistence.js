@@ -100,9 +100,23 @@ async function setConfirmMode(autoConfirm, defaultDispatchMode) {
   };
 }
 
+async function importPoolDrones(ids) {
+  const write = dispatchControlWrite.then(async () => {
+    if (ids.some(id => state.profiles.get(id)?.reviewStatus !== 'approved')) {
+      throw new AppError('所选设备未通过审核，请刷新档案后重试');
+    }
+    const importedDroneIds = ids.length ? [...new Set([...state.importedDroneIds, ...ids])] : [];
+    await saveDispatchControl({ importedDroneIds });
+    return { ok: true, importedDroneIds };
+  });
+  dispatchControlWrite = write.catch(() => {});
+  return write;
+}
+
 async function loadDispatchControl() {
   const [row] = await query('SELECT value FROM config WHERE `key`=?', [DISPATCH_CONFIG_KEY]);
   const config = typeof row?.value === 'string' ? JSON.parse(row.value) : row?.value;
+  state.importedDroneIds = Array.isArray(config?.importedDroneIds) ? config.importedDroneIds : [];
   if (typeof config?.autoConfirmOrders === 'boolean') state.autoConfirmOrders = config.autoConfirmOrders;
   if (['auto', 'confirm_b'].includes(config?.defaultDispatchMode)) state.defaultDispatchMode = config.defaultDispatchMode;
 }
@@ -713,6 +727,7 @@ function snapshot() {
   const mergePack = computeMergeSuggestions();
   return {
     ts: Date.now(),
+    importedDroneIds: state.importedDroneIds,
     timeScale: state.timeScale,
     cruiseMps: getFleetCruiseMps(),
     autoConfirmOrders: state.autoConfirmOrders,
@@ -1136,6 +1151,7 @@ async function start() {
 }
 
 module.exports = {
+  importPoolDrones,
   setConfirmMode,
   loadDispatchControl,
   loadZones,

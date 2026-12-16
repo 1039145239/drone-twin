@@ -7,7 +7,7 @@ const pathfinding = require('../server/sim/pathfinding');
 const persistence = require('../server/sim/persistence');
 
 const EXPECTED_EXPORTS = [
-  'start', 'snapshot', 'state', 'setTimeScale', 'setConfirmMode', 'refreshDispatchCostModel',
+  'start', 'snapshot', 'state', 'setTimeScale', 'importPoolDrones', 'setConfirmMode', 'refreshDispatchCostModel',
   'confirmOrder', 'previewSplitOrder', 'confirmSplitOrder', 'addManualOrder', 'releaseOrderHold', 'cancelOrder', 'markPaymentSucceeded',
   'scoreForOrder', 'dispatchManual', 'confirmByB', 'switchToAuto', 'createSplitOrder',
   'injectFault', 'handleFaultCAction', 'handleFaultBAction', 'setWeatherMeltdown', 'setFleetPolicy', 'fleetBatchCommand',
@@ -25,7 +25,7 @@ describe('Sim Modular Architecture & Facade Compatibility', () => {
     await pool.end();
   });
 
-  it('preserves all 35 expected facade exports and shares the single state container', () => {
+  it('preserves all expected facade exports and shares the single state container', () => {
     assert.deepEqual(Object.keys(sim).sort(), [...EXPECTED_EXPORTS].sort());
     assert.strictEqual(sim.state, state);
     assert.strictEqual(sim.planSafePath, pathfinding.planSafePath);

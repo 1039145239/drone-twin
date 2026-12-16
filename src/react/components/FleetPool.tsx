@@ -305,8 +305,10 @@ export function FleetPool({
     );
   }
 
-  // D 岗常规全量运力池视图（不受 C 岗三层演示态影响）
-  const list = approvedList;
+  // D 岗运力池视图：与 C 岗导入状态同步；C 岗未导入 A 岗设备建档时显示为空且无导入按钮，C 岗导入后自动同步
+  const importedSetForD = new Set(cPool.importedIds);
+  const syncedForD = cPool.stage !== 'empty' && cPool.importedIds.length > 0;
+  const list = syncedForD ? approvedList.filter((d) => importedSetForD.has(d.id)) : [];
   const buckets: Record<BucketKey, number> = { green: 0, blue: 0, gray: 0, yellow: 0, red: 0 };
   for (const d of list) buckets[isMeltdown ? 'red' : classifyPoolBucket(d)]++;
   const total = Math.max(1, list.length);
@@ -314,10 +316,19 @@ export function FleetPool({
   return (
     <>
       <h3 className="panel-title">
-        运力池 · 当前接入 {list.length} 架{pendingReviewCnt > 0 ? ` (${pendingReviewCnt}待审)` : ''}
+        运力池 · {syncedForD ? `当前接入 ${list.length} 架` : '等待 C 岗建池同步'}
+        {pendingReviewCnt > 0 ? ` (${pendingReviewCnt}待审)` : ''}
       </h3>
       {!list.length ? (
-        <div className="muted small">暂无运力</div>
+        <div className="c-pool-stage-card">
+          <div className="c-pool-stage-icon" aria-hidden="true">
+            <span className="dv-pulse-orb cyan" />
+            <b>运力池暂空 · 等待同步</b>
+          </div>
+          <p className="c-pool-stage-desc">
+            C 岗尚未导入 A 岗设备建档，当前运力池为空。待 C 岗完成设备建档导入后，D 岗运力池将自动同步显示。
+          </p>
+        </div>
       ) : (
         <>
           <div className="pool-summary">

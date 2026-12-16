@@ -4,13 +4,13 @@
  *   设备年折旧 = 购机价 ÷ 折旧年限
  *   电池年损耗 = 电池单价 × 配套电池数量 ÷ 折旧年限
  *   单机年固定成本（固定成本账） = 设备年折旧 + 保险 + 维修 + 电池年损耗
- *   每趟变动成本标准（C岗第⑤关） = 电费(20) + 飞手(30) + 装卸(30) + 电池循环(20) = ¥100（各项按作业工作程度在 ¥20~¥40 区间浮动）
+ *   单趟核算成本 = 电费 + 飞手 + 装卸 + 电池循环，各项按作业程度在 ¥20~¥40 区间浮动
  *   年度真实亏盈 = 全年单趟净收总额 − 固定成本账（不再单独补年末电池差额）
  */
 
 const { dayKey } = require('./order_reporting');
 
-// 统一每趟变动成本口径（三台统一 · C岗第⑤关决策门槛）
+// 未发生作业时的基准测算参数
 const VARIABLE_COST_BREAKDOWN = Object.freeze({
   electricity: 20,
   pilot: 30,
@@ -141,6 +141,12 @@ function calcVariableCostByWorkload({ weightKg = 25, km = 1.8, durationMin = 12,
   };
 }
 
+function sortieWorkload(weightKg, km, model) {
+  const durationMin = Number((km * 3.8 + 4.5).toFixed(1));
+  const breakdown = calcVariableCostByWorkload({ weightKg, km, durationMin, model });
+  return { durationMin, breakdown };
+}
+
 function calcDroneDynamicCost(param, yearSorties = 0) {
   const p = normalizeModelCostRow(param) || DEFAULT_MODEL_COSTS[0];
   const baseSorties = Math.max(0, Math.round(Number(p.annual_sorties || 0)));
@@ -232,6 +238,7 @@ async function loadYearSortiesByDrone(read, today = dayKey(new Date())) {
 }
 
 module.exports = {
+  sortieWorkload,
   VARIABLE_COST_BREAKDOWN,
   VARIABLE_COST_PER_SORTIE,
   VARIABLE_BATTERY_PER_SORTIE,
