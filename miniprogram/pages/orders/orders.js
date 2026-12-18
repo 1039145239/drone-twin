@@ -40,6 +40,7 @@ Page({
         let badgeCls = 'st-d';
         let badgeTxt = '已完成';
         if (o.status === 'land_transfer' || o.isLandTransfer) { badgeCls = 'st-c'; badgeTxt = '🚚 转陆运接驳中'; }
+        else if (o.status === 'weather_postponed') { badgeCls = 'st-p'; badgeTxt = '气象停飞 · 等待调度安排'; }
         else if (o.status === 'pending') { badgeCls = 'st-p'; badgeTxt = o.canPay && o.payMode === 'wechat' ? '等待付款' : '待飞手接单'; }
         else if (o.status === 'assigned' || o.status === 'in_flight') { badgeCls = 'st-f'; badgeTxt = '无人机作业中'; }
         else if (o.status === 'cancelled') { badgeCls = 'st-d'; badgeTxt = '已取消'; }

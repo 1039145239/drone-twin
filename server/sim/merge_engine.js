@@ -41,6 +41,8 @@ function ensureMergeState() {
   if (!Number.isFinite(Number(state.mergeProximityM))) {
     state.mergeProximityM = DEFAULT_PROXIMITY_M;
   }
+  state.mergeMinBatteryPct ??= SAFETY_BATTERY_MARGIN_PCT;
+  state.mergeMaxOrders ??= 8;
   return state;
 }
 
@@ -219,7 +221,7 @@ function evaluateCandidateChain(context, {
   const needPct = Math.ceil(totalPhysicalM * BATTERY_PER_M * 1.25);
   const currentBat = Number(drone.battery || 0);
   const batteryReservePct = Number((currentBat - needPct).toFixed(1));
-  const batteryOk = batteryReservePct >= SAFETY_BATTERY_MARGIN_PCT;
+  const batteryOk = batteryReservePct >= state.mergeMinBatteryPct;
 
   // 2) 作业半径校验（按机直线作业半径圈）
   const maxRadiusM = Number(prof.radiusKm || 12) * 1000;
@@ -229,7 +231,9 @@ function evaluateCandidateChain(context, {
     const dM = haversine(Number(drone.home.lat), Number(drone.home.lon), Number(pt.lat), Number(pt.lon)) * DISTANCE_SCALE;
     if (dM > maxEndpointLogicalM) maxEndpointLogicalM = dM;
   }
-  const radiusOk = maxEndpointLogicalM <= maxRadiusM;
+  const requiredRadiusKm = Math.max(...[primaryOrder, secondaryOrder, ...additional]
+    .map(order => Number(order?.extra?.operationRadiusKm || 0)));
+  const radiusOk = Math.max(maxEndpointLogicalM, requiredRadiusKm * 1000) <= maxRadiusM;
 
   // 3) 载荷 & 时效 & 空域服务权限校验
   const maxPayloadKg = Number(prof.maxPayloadKg || 50);
@@ -297,8 +301,8 @@ function evaluateCandidateChain(context, {
         ok: batteryOk,
         label: '电量续航',
         detail: batteryOk
-          ? `总程 ${totalLogicalKm}km · 余量 ${batteryReservePct}% (≥20%)`
-          : `余量仅 ${batteryReservePct}% (<20%安全线)`,
+          ? `总程 ${totalLogicalKm}km · 余量 ${batteryReservePct}% (≥${state.mergeMinBatteryPct}%)`
+          : `余量仅 ${batteryReservePct}% (<${state.mergeMinBatteryPct}%安全线)`,
       },
       radius: {
         ok: radiusOk,
@@ -335,13 +339,14 @@ function evaluateCandidateChain(context, {
         ok: batteryOk,
         label: '电量余量',
         detail: batteryOk
-          ? `余量 ${batteryReservePct}% (≥20%安全线)`
-          : `余量 ${batteryReservePct}% (<20%安全线)`,
+          ? `余量 ${batteryReservePct}% (≥${state.mergeMinBatteryPct}%安全线)`
+          : `余量 ${batteryReservePct}% (<${state.mergeMinBatteryPct}%安全线)`,
       },
       path: {
-        ok: pathOk,
+        ok: pathOk && corridorPass && sameDir,
         label: '路径绕飞',
-        detail: pathOk ? (pathDetoured ? '禁飞区绕飞可行' : '适飞走廊净空') : (pathBlocker || '航线受阻'),
+        detail: !pathOk ? (pathBlocker || '航线受阻') : !sameDir ? '方向逆行绕远'
+          : !corridorPass ? corridorNote : pathDetoured ? '禁飞区绕飞可行' : '适飞走廊净空',
       },
       etaPayload: {
         ok: payloadEtaOk,
@@ -349,7 +354,7 @@ function evaluateCandidateChain(context, {
         detail: !payloadOk
           ? `叠加超载 ${combinedWeightKg}/${maxPayloadKg}kg`
           : !radiusOk
-            ? `超出作业半径 ${Number(prof.radiusKm || 12).toFixed(1)}km`
+            ? `任务需 ${Math.max(maxEndpointLogicalM / 1000, requiredRadiusKm).toFixed(1)}km，机体半径 ${Number(prof.radiusKm || 12)}km`
             : etaOk
               ? `${combinedWeightKg}/${maxPayloadKg}kg · ${etaReason}`
               : etaReason,
@@ -409,7 +414,7 @@ function evaluateCandidateChain(context, {
   };
 }
 
-function pickBestIdleDroneForMerge(context, requiredWeightKg, anchorPort) {
+function pickBestIdleDroneForMerge(context, requiredWeightKg, anchorPort, requiredRadiusKm = 0) {
   let best = null;
   let bestScore = -Infinity;
   for (const d of state.drones.values()) {
@@ -419,7 +424,8 @@ function pickBestIdleDroneForMerge(context, requiredWeightKg, anchorPort) {
     if (Number(prof.maxPayloadKg || 50) < requiredWeightKg) continue;
     if (Number(prof.healthScore || 0) < B_MIN_HEALTH) continue;
     const dist = anchorPort ? haversine(Number(d.lat), Number(d.lon), Number(anchorPort.lat), Number(anchorPort.lon)) : 0;
-    const score = (context.roster(prof, 90000)?-100000:0) + Number(d.battery || 0) * 2 - dist * 0.04 - (Number(prof.batteryCycles || 0) > 180 ? 35 : 0);
+    const radiusPenalty = Number(prof.radiusKm || 12) < requiredRadiusKm ? 100000 : 0;
+    const score = (context.roster(prof, 90000)?-100000:0) - radiusPenalty + Number(d.battery || 0) * 2 - dist * 0.04 - (Number(prof.batteryCycles || 0) > 180 ? 35 : 0);
     if (score > bestScore) {
       bestScore = score;
       best = { drone: d, prof };
@@ -472,7 +478,7 @@ function computeMergeSuggestions(opts = {}) {
       continue;
     }
     if (!drone) {
-      const picked = pickBestIdleDroneForMerge(context, Number(work.weight_kg || 10), wFrom);
+      const picked = pickBestIdleDroneForMerge(context, Number(work.weight_kg || 10), wFrom, work.extra?.operationRadiusKm);
       if (!picked) continue;
       drone = picked.drone;
       prof = picked.prof;
@@ -694,7 +700,7 @@ function computeMergeSuggestions(opts = {}) {
         suggestions.push(item);
       }
       // 同一取货点沿已选走廊继续装货。保留双单候选，额外订单必须逐单展示并确认。
-      if(sameOrigin && item.canMerge && !expanded.has(first.id)){
+      if(state.mergeMaxOrders > 2 && sameOrigin && item.canMerge && !expanded.has(first.id)){
         const additional=[];
         let load=combinedWeight;
         for(const other of scatterOrders){
@@ -705,7 +711,7 @@ function computeMergeSuggestions(opts = {}) {
           if(!dest||!isSameDirection(firstFrom,secondTo,firstFrom,dest))continue;
           load+=Number(other.weight_kg);
           additional.push(other);
-          if(additional.length===6)break;
+          if(additional.length + 2 >= state.mergeMaxOrders)break;
         }
         if(additional.length){
           expanded.add(first.id);
@@ -746,11 +752,15 @@ function ignoreMergeSuggestion(pairKey) {
   return { ok: true, pairKey: String(pairKey) };
 }
 
-function setMergeProximity(proximityM) {
-  ensureMergeState();
-  const next = Math.max(100, Math.min(2000, Math.round(Number(proximityM || DEFAULT_PROXIMITY_M))));
-  state.mergeProximityM = next;
-  return computeMergeSuggestions({ proximityM: next });
+// Keep the stream compact. Fetch full checks only for the selected combination.
+function mergeGroups(suggestions) {
+  const groups = new Map();
+  for (const item of suggestions) {
+    const ids = [item.primaryOrder?.id, item.secondaryOrder.id, ...item.additionalOrders.map(o => o.id)].filter(Boolean).sort();
+    const key = JSON.stringify(ids);
+    if (!groups.has(key)) groups.set(key, { ids, pairKey: item.pairKey, canMerge: item.canMerge });
+  }
+  return [...groups.values()];
 }
 
 async function executeMergedDispatch({ pairKey, primaryOrderId, secondaryOrderId, droneId, mergeType, mode = 'auto' }) {
@@ -890,7 +900,7 @@ async function dispatchNextChainedOrder(d) {
 module.exports = {
   computeMergeSuggestions,
   ignoreMergeSuggestion,
-  setMergeProximity,
+  mergeGroups,
   executeMergedDispatch,
   dispatchNextChainedOrder,
 };

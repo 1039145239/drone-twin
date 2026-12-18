@@ -1,7 +1,8 @@
+import { AgentOrb } from './AgentOrb';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
-import type { AdminRole, MatchCandidate, SplitOptimizationPlan } from '../../types/twin';
+import type { AdminRole, OrderMatchPending, SplitOptimizationPlan } from '../../types/twin';
 
 type SubAgentKey = 'dispatch' | 'weather' | 'inspect' | 'analytics';
 
@@ -49,7 +50,7 @@ const QUICK_PROMPTS: Array<{ id: string; badge: string; label: string; prompt: s
   { id: 'diag', badge: '态势', label: '全域运力一键诊断', prompt: '汇报当前彭城坝全域运力与订单态势' },
   { id: 'match', badge: '算法', label: 'Dijkstra 6:4 智能撮合', prompt: '用 Dijkstra 和 6:4 成本算法撮合当前待派单' },
   { id: 'split', badge: '拆单', label: '超载单四约束组合寻优', prompt: '检查并拆解当前超载批量订单' },
-  { id: 'weather', badge: '应急', label: '8级大风气象熔断推演', prompt: '模拟 8 级大风启动气象熔断应急预案' },
+  { id: 'weather', badge: '应急', label: '12 米/秒阵风气象熔断推演', prompt: '模拟 12 米/秒阵风启动气象熔断应急预案' },
   { id: 'roleb', badge: '巡检', label: 'D岗出库核验与遥测巡检', prompt: '协助 D 岗检查待检机体与机载遥测状态' },
   { id: 'tour', badge: '导览', label: '3D 沙盘起降点导览', prompt: '带我导览彭城坝 3D 沙盘与核心起降点' },
 ];
@@ -729,21 +730,26 @@ export function YunyiAgentDock() {
       // 3) 大风 / 气象熔断 / 橙色陆运线应急推演
       if (/大风|气象|熔断|暴雨|陆运|应急/.test(q)) {
         const flyingCnt = liveSnap?.moving ?? 0;
-        const activeOrderCnt = orders.filter((o) => ['pending', 'assigned', 'in_flight', 'awaiting_b'].includes(o.status)).length;
+        const activeOrderCnt = orders.filter(o => ['assigned', 'in_flight', 'awaiting_b'].includes(o.status)).length;
+        const melt = liveSnap?.weatherMeltdown;
+        const transferText = !melt?.freightCount ? '暂无需转陆运的配送任务' :
+          melt.stage === 'published' ? `${melt.freightCount} 单陆运时效已同步` :
+          melt.stage === 'planned' ? '路线已规划，等待 D 岗同步时效' :
+          melt.stage === 'issued' ? '工单已下发，等待 D 岗规划路线' : '等待 C 岗下发降级工单';
         await streamReply(msgId, {
           activeAgent: 'weather',
           thinking: meltdownOn
             ? '检测到当前正处于全场气象熔断状态，评估风速恢复窗口与运力解封条件。'
-            : `感知模拟 8 级阵风 (17.5 m/s) 告警：当前在飞 ${flyingCnt} 架、待履约订单 ${activeOrderCnt} 单，生成“全机队红锁 + 就近降落 + 沿公路橙色陆运兜底 + 小程序时效承诺推送”应急预案，等待人工确认审批。`,
+            : `感知模拟 阵风 (12 m/s) 告警：当前在飞 ${flyingCnt} 架、待履约订单 ${activeOrderCnt} 单，生成“全机队红锁 + 就近降落 + 沿公路橙色陆运兜底 + 小程序时效承诺推送”应急预案，等待人工确认审批。`,
           tools: [
             {
               id: 't1',
               agent: 'weather',
               agentLabel: '气象应急 Agent',
               toolName: 'assess_wind_meltdown_risk',
-              argsSummary: '{ windMps: 17.5, thresholdMps: 10.7 }',
+              argsSummary: '{ windMps: 12, thresholdMps: 10 }',
               status: meltdownOn ? 'warn' : 'done',
-              resultText: meltdownOn ? '当前已熔断 · 橙色公路陆运线运行中' : `风速超限 63% · 需召回 ${flyingCnt} 架就近降落`,
+              resultText: meltdownOn ? transferText : `风速超限 20% · 需召回 ${flyingCnt} 架就近降落`,
               ms: 14,
             },
             {
@@ -751,21 +757,21 @@ export function YunyiAgentDock() {
               agent: 'weather',
               agentLabel: '气象应急 Agent',
               toolName: 'plan_orange_road_transfer',
-              argsSummary: `{ affectedOrders: ${activeOrderCnt}, notifyMiniapp: true }`,
+              argsSummary: `{ affectedOrders: ${activeOrderCnt}, notifyMiniapp: false }`,
               status: 'done',
-              resultText: '已沿彭城坝村道规划橙色陆运接驳线，预计 25 分钟送达',
+              resultText: meltdownOn ? transferText : '按已派配送任务的实际起终点安排接驳',
               ms: 19,
             },
           ],
           fullText: meltdownOn
-            ? `当前系统正处于 **全场气象熔断红锁状态**，3D 地图已点亮彭城坝橙色公路陆运线，客户小程序已同步收到时效承诺推送。\n如需演练恢复低空通航，请点击下方审批按钮解除熔断：`
-            : `⛈ **8 级大风应急处置方案已生成（待人工审批执行）**：\n` +
+            ? `当前系统正处于 **全场气象熔断红锁状态**，${transferText}。\n如需演练恢复低空通航，请点击下方审批按钮解除熔断：`
+            : `⛈ **12 米/秒阵风应急处置方案已生成（待人工审批执行）**：\n` +
               `1. **运力红锁**：立即将 12 架运力图标置红锁定，暂停新单起飞；\n` +
               `2. **就近降落**：在飞 ${flyingCnt} 架机立即改航返回最近起降/备降点（含 P10 王家山）；\n` +
-              `3. **货流转陆运**：3D 地图沿彭城坝公路亮起**橙色流光陆运路线**，现有订单持续保留不取消，并将陆运时效承诺同步推送客户小程序。`,
+              `3. **货流转陆运**：C 岗下发降级工单后，D 岗按班次规划路线，再同步时效承诺。`,
           speechText: meltdownOn
-            ? '当前处于气象熔断状态，橙色公路陆运线正在运行。如需恢复低空通航，请点击下方按钮解除熔断。'
-            : '大风气象应急预案已生成。批准后将立即红锁全部运力，召回在飞机就近降落，并沿彭城坝公路点亮橙色陆运路线，同步推送时效承诺至客户小程序。',
+            ? `当前处于气象熔断状态，${transferText}。如需恢复低空通航，请点击下方按钮解除熔断。`
+            : '大风气象应急预案已生成。批准后将立即红锁全部运力，召回在飞机就近降落，并按已派配送任务安排接驳。',
           actions: [
             meltdownOn
               ? {
@@ -790,7 +796,7 @@ export function YunyiAgentDock() {
                 }
               : {
                   id: 'exec-melt',
-                  label: '⛈ 批准执行全场气象熔断（亮橙色公路线）',
+                  label: '⛈ 批准执行全场气象熔断（待下发降级工单）',
                   tone: 'danger',
                   doneLabel: '✓ 已触发熔断 · 运力红锁与橙色公路线已生效',
                   run: async () => {
@@ -798,14 +804,14 @@ export function YunyiAgentDock() {
                     const res = await fetch('/api/weather/meltdown', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ active: true, reason: '云翼智脑 AI Agent · 8级大风应急熔断' }),
+                      body: JSON.stringify({ active: true, reason: '云翼智脑 AI Agent · 12 米/秒阵风应急熔断' }),
                     });
                     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
                     if (!res.ok || data.ok === false) {
                       throw new Error(data.error || `触发熔断失败（HTTP ${res.status}，需要 C 岗权限）`);
                     }
                     window.dispatchEvent(new CustomEvent('twin:refresh-panel'));
-                    return '已执行全场气象熔断，全机队红锁，橙色公路陆运线已点亮，时效承诺已同步推送小程序。';
+                    return '已执行全场气象熔断，全机队红锁，陆运接驳情况请查看应急面板。';
                   },
                 },
           ],
@@ -984,15 +990,14 @@ export function YunyiAgentDock() {
         }
         if (targetOrder) {
           const t0 = performance.now();
-          const sr = await fetch(`/api/orders/score?orderId=${encodeURIComponent(targetOrder.id)}&mode=confirm_b`, { cache: 'no-store' });
-          const scored = (await sr.json().catch(() => null)) as { order: { id: string; from_port: string; to_port: string; weight_kg: number }; candidates: MatchCandidate[] } | null;
-          const elapsed = Math.max(1, Math.round(performance.now() - t0));
-          const top = scored?.candidates?.[0];
-          const second = scored?.candidates?.[1];
-          if (scored && top) {
-            window.dispatchEvent(new CustomEvent('twin:agent-open-match', { detail: { pending: scored } }));
+          const sr = await fetch(`/api/orders/score?orderId=${encodeURIComponent(targetOrder.id)}&phase=compliance`, { cache: 'no-store' });
+          const pending = (await sr.json().catch(() => null)) as OrderMatchPending | null;
+          const gate = pending?.complianceSummary;
+          const onScored = async (scored: OrderMatchPending, mode: 'auto' | 'confirm_b', elapsed: number) => {
+            if (!mountedRef.current) return;
+            const [top, second] = scored.candidates;
             const legKm = top.leg_m ? (top.leg_m / 1000).toFixed(2) : '8.40';
-            await streamReply(msgId, {
+            await streamReply(msgId + '-scores', {
               activeAgent: 'dispatch',
               thinking: `对订单 ${targetOrder.id} 先执行 4 项硬约束过滤，再用 Dijkstra 绕禁飞区最短路计算路径顺路分(0.4)与边际增量成本分(0.6)，自动排优并呼出五约束指挥舱。`,
               tools: [
@@ -1035,11 +1040,10 @@ export function YunyiAgentDock() {
                 (second ? `• 对比次优 **${second.drone}**：综合分 ${second.total_score_100 ?? (second.score * 100).toFixed(1)}，边际成本 ¥${second.marginal_cost?.toFixed(2) ?? '—'}。` : ''),
               speechText: `已完成订单 ${targetOrder.id} 的五约束与 Dijkstra 六四加权寻优，排名第一的最优目标是 ${top.drone}，边际成本${top.marginal_cost?.toFixed(0) ?? ''}元，综合评分${top.total_score_100 ?? ''}分，已在主屏弹出撮合指挥舱。`,
               actions: [
-                {
+                ...(!top.reject || top.businessOverrideEligible ? [{
                   id: 'dispatch-top-' + targetOrder.id,
-                  label: `✓ 批准指派 ${top.drone}（发往 D 岗七项翻牌核验）`,
-                  tone: 'go',
-                  doneLabel: `✓ 已派给 ${top.drone} · 等待 D 岗出库翻牌`,
+                  label: `✓ 批准指派 ${top.drone}（${mode === 'auto' ? '自动飞行' : 'D 岗核验'}）`,
+                  tone: 'go' as const,
                   run: async () => {
                     const useOverride = Boolean(top.businessOverrideEligible);
                     const res = await fetch('/api/orders/dispatch', {
@@ -1048,19 +1052,32 @@ export function YunyiAgentDock() {
                       body: JSON.stringify({
                         orderId: targetOrder!.id,
                         droneId: top.drone,
-                        mode: 'confirm_b',
+                        mode,
                         ...(useOverride ? { businessOverride: true } : {}),
                       }),
                     });
                     const data = (await res.json()) as { ok?: boolean; error?: string };
                     if (!res.ok || !data.ok) throw new Error(data.error || '派单失败');
                     window.dispatchEvent(new CustomEvent('twin:agent-close-match'));
-                    switchRoleViaTab('D');
+                    if (mode === 'confirm_b') switchRoleViaTab('D');
                     window.dispatchEvent(new CustomEvent('twin:refresh-panel'));
-                    return `已派单给 ${top.drone}，并已切换至 D 岗弹出七项翻牌出库检查板。`;
+                    return `已派单给 ${top.drone}，${mode === 'auto' ? '自动飞行' : '等待 D 岗核验'}。`;
                   },
-                },
+                }] : []),
               ],
+            });
+          };
+          if (sr.ok && gate) {
+            window.dispatchEvent(new CustomEvent('twin:agent-open-match', { detail: { pending, onScored } }));
+            await streamReply(msgId, {
+              activeAgent: 'dispatch',
+              thinking: '先核验货物用途、适飞空域与机体实名持证情况。',
+              tools: [{ id: 'admission', agent: 'dispatch', agentLabel: '调度撮合 Agent',
+                toolName: 'check_admission', argsSummary: targetOrder.id,
+                status: gate.ok ? 'done' : 'warn', resultText: gate.ok ? '合规闸门通过' : '合规闸门已拦截',
+                ms: Math.round(performance.now() - t0) }],
+              fullText: gate.ok ? '已通过合规闸门，请在指挥舱按回车开始五约束撮合。' :
+                '合规闸门已拦截，未启动五约束撮合。请点击用途清单查看原因。',
             });
             return;
           }
@@ -1293,18 +1310,7 @@ export function YunyiAgentDock() {
           aria-label="打开云翼智脑 AI Agent（支持拖动移动位置）"
           title="拖动可自由移动位置 · 点击唤醒「云翼智脑 · AI Agent」"
         >
-          <span className="ya-orb-globe" aria-hidden="true">
-            <span className="ya-orb-halo" />
-            <span className="ya-orb-ring outer" />
-            <span className="ya-orb-ring inner" />
-            <span className="ya-orb-core">
-              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 2a4 4 0 0 1 4 4v1a3 3 0 0 1 2 5.24A4 4 0 0 1 16 19h-1v2a1 1 0 0 1-2 0v-2h-2v2a1 1 0 0 1-2 0v-2H8a4 4 0 0 1-2-6.76A3 3 0 0 1 8 7V6a4 4 0 0 1 4-4Z" />
-                <circle cx="9.5" cy="11.5" r="1" fill="currentColor" />
-                <circle cx="14.5" cy="11.5" r="1" fill="currentColor" />
-              </svg>
-            </span>
-          </span>
+          <AgentOrb />
           <span className="ya-orb-tag">
             <b>云翼智脑</b>
             <small>AI Agent</small>
@@ -1488,7 +1494,7 @@ export function YunyiAgentDock() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={listening ? '请说出指令，如“查看 D01 电量”...' : '输入指令，如“D01 状态 / 撮合派单 / 8级大风”...'}
+              placeholder={listening ? '请说出指令，如“查看 D01 电量”...' : '输入指令，如“D01 状态 / 撮合派单 / 12 米/秒阵风”...'}
               disabled={busy}
             />
             <button type="submit" className="ya-send-btn" disabled={busy || !input.trim()}>

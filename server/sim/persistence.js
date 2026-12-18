@@ -24,7 +24,7 @@ const {
 const { haversine, polygonMetrics, serializeZoneRow } = require('./pathfinding');
 const { readDispatchCostModel, preflightChecks, getMaxApprovedPayloadKg, tryDispatch, maybeNewOrder } = require('./dispatch_engine');
 const { step, checkOperationalTimers, detectConflicts, drainPendingRecoveries } = require('./physics_loop');
-const { computeMergeSuggestions } = require('./merge_engine');
+const { computeMergeSuggestions, mergeGroups } = require('./merge_engine');
 
 const log = logger.child({ module: 'simulation' });
 let dispatchControlWrite = Promise.resolve();
@@ -100,6 +100,16 @@ async function setConfirmMode(autoConfirm, defaultDispatchMode) {
   };
 }
 
+async function setMergeRules({ proximityM, minBatteryPct, maxOrders }) {
+  const changes = { mergeProximityM: proximityM };
+  if (minBatteryPct !== undefined) changes.mergeMinBatteryPct = minBatteryPct;
+  if (maxOrders !== undefined) changes.mergeMaxOrders = maxOrders;
+  const write = dispatchControlWrite.then(() => saveDispatchControl(changes));
+  dispatchControlWrite = write.catch(() => {});
+  await write;
+  return { ok: true, ...computeMergeSuggestions() };
+}
+
 async function importPoolDrones(ids) {
   const write = dispatchControlWrite.then(async () => {
     if (ids.some(id => state.profiles.get(id)?.reviewStatus !== 'approved')) {
@@ -117,6 +127,9 @@ async function loadDispatchControl() {
   const [row] = await query('SELECT value FROM config WHERE `key`=?', [DISPATCH_CONFIG_KEY]);
   const config = typeof row?.value === 'string' ? JSON.parse(row.value) : row?.value;
   state.importedDroneIds = Array.isArray(config?.importedDroneIds) ? config.importedDroneIds : [];
+  state.mergeProximityM = config?.mergeProximityM ?? 500;
+  state.mergeMinBatteryPct = config?.mergeMinBatteryPct ?? 20;
+  state.mergeMaxOrders = config?.mergeMaxOrders ?? 8;
   if (typeof config?.autoConfirmOrders === 'boolean') state.autoConfirmOrders = config.autoConfirmOrders;
   if (['auto', 'confirm_b'].includes(config?.defaultDispatchMode)) state.defaultDispatchMode = config.defaultDispatchMode;
 }
@@ -216,7 +229,7 @@ async function refreshDispatchCostModel() {
   state.droneYearSorties = droneYearSorties;
 }
 
-async function loadStatic() {
+async function loadStatic({ recoverOrphans = false } = {}) {
   await loadZones();
 
   await refreshDispatchCostModel();
@@ -369,13 +382,20 @@ async function loadStatic() {
       state.profiles.delete(id);
     }
   }
-  // 把库里未完成的订单载入内存（含 pending / assigned / in_flight），孤立单自动复位重派
+  await refreshOpenOrders(recoverOrphans);
+  state.loadedAt = Date.now();
+}
+
+async function refreshOpenOrders(recoverOrphans = false) {
+  // 只有服务启动时才能将上次运行遗留的任务复位。定时刷新仅补入新待派单，
+  // 不能因当前内存里暂时没有订单，就把数据库里的在途任务退回订单池。
   try {
     const open = await query(
       `SELECT o.id, o.from_port, o.to_port, o.weight_kg, o.status, o.priority, o.extra, o.created_at, o.deadline,
               o.confirm_status, o.dispatch_hold, o.dispatch_mode, p.status AS payment_status
        FROM delivery_order o LEFT JOIN miniapp_payment p ON p.order_id=SUBSTRING_INDEX(o.id,'-',1)
-       WHERE o.status IN ('pending','assigned','in_flight') ORDER BY o.created_at DESC`
+       WHERE o.status='pending' OR (? AND o.status IN ('assigned','in_flight'))
+       ORDER BY o.created_at DESC`, [recoverOrphans]
     );
     for (const o of open) {
       if (state.orders.some((order) => order.id === o.id)) continue;
@@ -420,7 +440,6 @@ async function loadStatic() {
   } catch (e) {
     log.warn({ err: e }, 'pending order refresh failed');
   }
-  state.loadedAt = Date.now();
 }
 
 // ---------------- 遥测录制（用于回放） ----------------
@@ -702,7 +721,7 @@ function snapshot() {
     let chainStage = '待确认';
     if (o.status === 'delivered') chainStage = '已回单';
     else if (o.status === 'land_transfer') chainStage = '陆运接驳中（订单有效）';
-    else if (o.status === 'weather_postponed') chainStage = '气象顺延（待复飞）';
+    else if (o.status === 'weather_postponed') chainStage = o.reason || '气象顺延（待复飞）';
     else if (o.status === 'fault_pending') chainStage = '异常待处置';
     else if (state.drones.get(o.assignedDrone)?.mergeIds?.includes(o.id)) chainStage='拼单作业中';
     else if (o.status === 'in_flight') chainStage = '作业中';
@@ -724,7 +743,7 @@ function snapshot() {
     };
   });
 
-  const mergePack = computeMergeSuggestions();
+  const mergePack = computeMergeSuggestions({ includeAll: true });
   return {
     ts: Date.now(),
     importedDroneIds: state.importedDroneIds,
@@ -733,8 +752,12 @@ function snapshot() {
     autoConfirmOrders: state.autoConfirmOrders,
     defaultDispatchMode: state.defaultDispatchMode,
     fleetPolicy: { ...state.fleetPolicy },
+    orderPoolOpen: state.orderPoolOpen,
     mergeProximityM: mergePack.proximityM,
-    mergeSuggestions: mergePack.suggestions,
+    mergeMinBatteryPct: state.mergeMinBatteryPct,
+    mergeMaxOrders: state.mergeMaxOrders,
+    mergeGroups: mergeGroups(mergePack.suggestions),
+    mergeSuggestions: mergePack.suggestions.slice(0, 6),
     count: drones.length,
     moving: drones.filter((x) => x.status === 'enroute' || x.status === 'returning' || x.status === 'manual').length,
     dispatched: state.stats.dispatched,
@@ -1104,7 +1127,7 @@ function getLedger() {
 
 async function start() {
   await loadDispatchControl();
-  await loadStatic();
+  await loadStatic({ recoverOrphans: true });
   log.info({ ports: state.ports.size, drones: state.drones.size }, 'simulation loaded');
 
   let last = Date.now();
@@ -1153,10 +1176,12 @@ async function start() {
 module.exports = {
   importPoolDrones,
   setConfirmMode,
+  setMergeRules,
   loadDispatchControl,
   loadZones,
   refreshDispatchCostModel,
   loadStatic,
+  refreshOpenOrders,
   recordTelemetry,
   persist,
   snapshot,

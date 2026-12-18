@@ -46,6 +46,8 @@ describe('D岗确认接单修复 & C岗顺路合并/散单拼满载 & 导入建�
     const adminCookie = await login('admin', 'admin123');
     const bCookie = await login('role_d', 'demo123');
     const cCookie = await login('role_c', 'demo123');
+    const opened = await apiFetch('/api/orders/open-pool', { method: 'POST', headers: { Cookie: cCookie }, body: { command: 'pool open' } });
+    assert.equal(opened.data.message, '订单池已通');
     createdCookies.push(adminCookie, bCookie, cCookie);
 
     const created = await apiFetch('/api/orders/new', {
@@ -104,6 +106,8 @@ describe('D岗确认接单修复 & C岗顺路合并/散单拼满载 & 导入建�
   it('C岗导入A岗建档接口 /api/c/import-ledger 与智能合单/散单拼满载识别及执行正常', async () => {
     const bCookie = await login('role_d', 'demo123');
     const cCookie = await login('role_c', 'demo123');
+    const opened = await apiFetch('/api/orders/open-pool', { method: 'POST', headers: { Cookie: cCookie }, body: { command: 'pool open' } });
+    assert.equal(opened.data.message, '订单池已通');
     createdCookies.push(bCookie, cCookie);
 
     const bDeny = await apiFetch('/api/c/import-ledger', { headers: { Cookie: bCookie } });
@@ -122,12 +126,18 @@ describe('D岗确认接单修复 & C岗顺路合并/散单拼满载 & 导入建�
         from_port: 'P04',
         to_port: 'P05',
         weight_kg: 12,
+        source: 'c_demo',
         serviceType: 'patrol',
         cargoName: '果园病虫害巡检',
         hold: true,
       },
     });
     assert.equal(patrolRes.status, 200);
+    assert.equal(patrolRes.data.order.extra.operationRadiusKm, 10);
+    const invalid = await apiFetch('/api/orders/merge-config', {
+      method: 'POST', headers: { Cookie: cCookie }, body: { proximityM: 600, minBatteryPct: 5 },
+    });
+    assert.equal(invalid.status, 400);
 
     const parcelRes = await apiFetch('/api/orders/new', {
       method: 'POST',
@@ -154,10 +164,16 @@ describe('D岗确认接单修复 & C岗顺路合并/散单拼满载 & 导入建�
     const sug = await apiFetch('/api/orders/merge-suggestions', { headers: { Cookie: cCookie } });
     assert.equal(sug.status, 200);
     assert.ok(Array.isArray(sug.data.suggestions) && sug.data.suggestions.length > 0, 'expected merge suggestions');
-    const piggy = sug.data.suggestions.find(
-      (s) => s.mergeType === 'pre_work_piggyback' || s.mergeType === 'scatter_consolidation'
-    );
-    assert.ok(piggy, 'expected pre_work_piggyback or scatter_consolidation suggestion');
+    // The list is capped at six. Resolve this test's group even when older orders rank higher.
+    const snapshot = await apiFetch('/api/snapshot', { headers: { Cookie: cCookie } });
+    const group = snapshot.data.mergeGroups.find(g =>
+      g.ids.length === 2 && g.ids.includes(patrolRes.data.order.id) && g.ids.includes(parcelRes.data.order.id));
+    assert.ok(group, 'expected a suggestion for the patrol and parcel created by this test');
+    const check = key => apiFetch('/api/orders/merge-suggestions?pairKey=' + encodeURIComponent(key), { headers: { Cookie: cCookie } });
+    const piggy = (await check(group.pairKey)).data.item;
+    assert.equal(piggy.pairKey, group.pairKey);
+    assert.equal(piggy.mergeType, 'pre_work_piggyback');
+    assert.equal((await check('stale-key')).status, 409);
 
     // 验证五道校验明细结构完整
     assert.ok(Object.keys(piggy.checks || {}).length === 5);

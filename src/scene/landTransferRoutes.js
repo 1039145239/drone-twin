@@ -6,7 +6,7 @@ import * as THREE from 'three';
  * 依据彭城坝实景卫星底图村道与 G212 沿江公路走向，定义相邻起降点间的公路折线拓扑图。
  * 气象熔断激活时：
  *   - 若有受影响转陆运订单，沿公路路网用 Dijkstra 精准高亮对应起终点的橙色陆运线；
- *   - 若当前暂无订单，高亮彭城坝主干村道接驳环线。
+ *   - 无转运任务或路网不可达时不绘制。
  */
 
 // 相邻站点之间的公路折点（[lon, lat]，贴合彭城坝江岸道路与村道走向）
@@ -372,24 +372,7 @@ export function createLandTransferRoutes(scene, vertiports, terrain) {
         const geoPts = findRoadPath(r.fromPort, r.toPort);
         if (geoPts && geoPts.length >= 2) {
           polylines.push(geoPts);
-        } else {
-          const pa = portMap.get(r.fromPort);
-          const pb = portMap.get(r.toPort);
-          if (pa && pb) polylines.push([[Number(pa.lon), Number(pa.lat)], [Number(pb.lon), Number(pb.lat)]]);
         }
-      }
-    }
-
-    // 若当前无活跃受影响订单，亮起覆盖全坝相邻站点的主要村道陆运接驳网
-    if (!polylines.length) {
-      const defaultSpine = [
-        ['P03', 'P01'],
-        ['P04', 'P09'],
-        ['P06', 'P01'],
-      ];
-      for (const [a, b] of defaultSpine) {
-        const geoPts = findRoadPath(a, b);
-        if (geoPts && geoPts.length >= 2) polylines.push(geoPts);
       }
     }
 

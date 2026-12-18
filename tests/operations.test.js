@@ -113,7 +113,21 @@ test('multi-order suggestions count all added revenue, travel distance and actua
     const overloaded = computeMergeSuggestions().suggestions.find((s) => s.metrics.combinedWeightKg === 60);
     assert.equal(overloaded.canMerge, false);
     assert.equal(overloaded.metrics.loadFactorPct, 120);
+    state.mergeMaxOrders = 2;
+    state.mergeMinBatteryPct = 20;
+    state.orders = Array.from({ length: 5 }, (_, i) => ({ ...orders[0], id: 'X' + i, weight_kg: 4 }));
+    const pairs = computeMergeSuggestions({ includeAll: true }).suggestions;
+    assert.equal(pairs.length, 10);
+    assert.ok(pairs.every(s => s.canMerge && !s.additionalOrders.length));
+    state.mergeMinBatteryPct = 100;
+    const all = computeMergeSuggestions({ includeAll: true }).suggestions;
+    assert.ok(all.every(s => !s.canMerge && !s.checks.battery.ok));
+    const groups = require('../server/sim/merge_engine').mergeGroups(all);
+    assert.equal(groups.length, 10);
+    assert.ok(groups.every(g => g.ids.length === 2));
   } finally {
+    delete state.mergeMinBatteryPct;
+    delete state.mergeMaxOrders;
     Object.assign(state, backup);
   }
 });

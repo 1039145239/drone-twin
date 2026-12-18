@@ -1,6 +1,6 @@
 const { isDeepStrictEqual } = require('node:util');
 const { query, orderTransaction } = require('./db');
-const { state, pushAlert } = require('./sim/state');
+const { state, pushAlert, requireOrderPool } = require('./sim/state');
 const { planBatch, waves } = require('../shared/operations.mjs');
 const { writeAuditLog } = require('./d_service');
 const { invalidateReports } = require('./lib/report_cache');
@@ -26,6 +26,7 @@ async function latest() {
   };
 }
 async function save({ action, config }) {
+  if (action === 'transfer') requireOrderPool();
   const ports = [...state.ports.values()]
     .filter((p) => p.role !== 'standby')
     .sort((a, b) => a.id.localeCompare(b.id));

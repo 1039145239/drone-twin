@@ -14,6 +14,7 @@ import { RoleAView } from './components/RoleAView';
 import { RoleDView } from './components/RoleDView';
 import { DroneProfileModal } from './components/DroneProfileModal';
 import { AppDialogHost } from './components/AppDialogHost';
+import { AgentLinkDialog } from './components/AgentLinkDialog';
 import { YunyiAgentDock } from './components/YunyiAgentDock';
 
 interface BoundaryState {
@@ -79,9 +80,11 @@ const DEMO_HIDE_CLASSES = ['demo-hide-fleet', 'demo-hide-orders', 'demo-hide-ai'
  * - Alt+H：一键隐藏/恢复全部三项（运力池 + 订单池 + AI 功能）
  * - Alt+1：单独显隐 运力池（#panel-left）
  * - Alt+2：单独显隐 订单池（C 岗 #panel-right）
- * - Alt+3：单独显隐 AI 功能（云翼智脑悬浮光球与抽屉）
+ * - Alt+3：打开或收起 B 岗 AI 置入演示窗口
  */
 function PresentationHotkeys() {
+  const [linkOpen, setLinkOpen] = React.useState(false);
+  const [demoLink, setDemoLink] = React.useState('');
   const role = useTwinSelector((s) => s.role);
   const importedIds = useTwinSelector((s) => s.snapshot?.importedDroneIds);
   useEffect(() => {
@@ -93,6 +96,8 @@ function PresentationHotkeys() {
   useEffect(() => {
     if (typeof document === 'undefined') return;
     if (!authUser || authGateOpen) {
+      setLinkOpen(false);
+      setDemoLink('');
       document.body.classList.remove(...DEMO_HIDE_CLASSES);
       return;
     }
@@ -102,10 +107,16 @@ function PresentationHotkeys() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat) return;
+      const linkShortcut = e.code === 'Digit3' || e.code === 'Numpad3';
+      if (linkOpen && (linkShortcut || e.code === 'KeyH')) {
+        e.preventDefault();
+        setLinkOpen(false);
+        if (linkShortcut) return;
+      }
       const target = e.target as HTMLElement | null;
       if (
-        target &&
+        !linkOpen && target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
@@ -139,14 +150,13 @@ function PresentationHotkeys() {
         return;
       }
 
-      if (e.code === 'Digit3' || e.code === 'Numpad3') {
+      if (linkShortcut) {
         e.preventDefault();
-        const nowHidden = cls.toggle('demo-hide-ai');
-        if (nowHidden) notifyHideAi();
+        setLinkOpen(true);
         return;
       }
 
-      if (e.code === 'KeyR' && role === 'C' && !e.repeat) {
+      if (e.code === 'KeyR' && role === 'C') {
         e.preventDefault();
         void cPoolStore.updateImport([]).catch(() => showAlert('运力池重置失败，请重试'));
       }
@@ -156,9 +166,19 @@ function PresentationHotkeys() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [authUser, authGateOpen, role]);
+  }, [authUser, authGateOpen, role, linkOpen]);
 
-  return null;
+  if (!authUser || authGateOpen || !linkOpen) return null;
+  return <AgentLinkDialog link={demoLink} onClose={() => setLinkOpen(false)}
+    onConfirm={url => {
+      setDemoLink(url);
+      document.body.classList.remove('demo-hide-ai');
+    }}
+    onHide={() => {
+      document.body.classList.add('demo-hide-ai');
+      window.dispatchEvent(new CustomEvent('twin:demo-hide-ai'));
+      setLinkOpen(false);
+    }} />;
 }
 
 export function App() {

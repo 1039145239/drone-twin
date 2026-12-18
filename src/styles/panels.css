@@ -1807,6 +1807,17 @@
     visibility: hidden;
     transition: opacity 0.26s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.3s;
   }
+  .meltdown-banner > span {
+    position: absolute;
+    top: calc(100% + 5px);
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 5px 12px;
+    border-radius: 6px;
+    color: #ffe1c2;
+    background: rgba(68, 13, 18, .95);
+    font-size: 12px;
+  }
   .meltdown-banner.on {
     opacity: 1;
     visibility: visible;

@@ -148,6 +148,10 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
       if (e.shiftKey || e.key.toLowerCase() !== 'n') return;
       const isNewBatchHotkey = ((e.ctrlKey || e.metaKey) && !e.altKey) || (e.altKey && !e.ctrlKey && !e.metaKey);
       if (!isNewBatchHotkey) return;
+      if (e.target instanceof Element && e.target.closest('dialog[open]')) {
+        e.preventDefault();
+        return;
+      }
       if (busy) return;
       e.preventDefault();
       e.stopPropagation();

@@ -7,7 +7,7 @@ const pathfinding = require('../server/sim/pathfinding');
 const persistence = require('../server/sim/persistence');
 
 const EXPECTED_EXPORTS = [
-  'start', 'snapshot', 'state', 'setTimeScale', 'importPoolDrones', 'setConfirmMode', 'refreshDispatchCostModel',
+  'start', 'snapshot', 'state', 'setTimeScale', 'importPoolDrones', 'setConfirmMode', 'setMergeRules', 'refreshDispatchCostModel',
   'confirmOrder', 'previewSplitOrder', 'confirmSplitOrder', 'addManualOrder', 'releaseOrderHold', 'cancelOrder', 'markPaymentSucceeded',
   'scoreForOrder', 'dispatchManual', 'confirmByB', 'switchToAuto', 'createSplitOrder',
   'injectFault', 'handleFaultCAction', 'handleFaultBAction', 'setWeatherMeltdown', 'setFleetPolicy', 'fleetBatchCommand',
@@ -30,6 +30,7 @@ describe('Sim Modular Architecture & Facade Compatibility', () => {
     assert.strictEqual(sim.state, state);
     assert.strictEqual(sim.planSafePath, pathfinding.planSafePath);
     assert.strictEqual(sim.snapshot, persistence.snapshot);
+    assert.strictEqual(sim.setMergeRules, persistence.setMergeRules);
   });
 
   it('updates global fleetPolicy battery return, threshold, and cruise speed modes', () => {

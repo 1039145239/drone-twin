@@ -35,7 +35,7 @@ const MINIAPP_SESSION_ROUTES = new Set([
   '/api/pilot/register',
 ]);
 const REPORT_WRITES = new Set([
-  '/api/orders/new', '/api/orders/split-demo', '/api/miniapp/order',
+  '/api/orders/demo-pair', '/api/orders/new', '/api/orders/split-demo', '/api/miniapp/order',
   '/api/orders/dispatch', '/api/orders/redispatch', '/api/orders/confirm',
   '/api/orders/release', '/api/orders/cancel', '/api/b/confirm', '/api/miniapp/order/cancel',
   '/api/miniapp/payment/confirm', '/api/settle', '/api/d/settle-batch',

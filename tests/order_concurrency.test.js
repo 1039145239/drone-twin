@@ -12,6 +12,22 @@ const { checkOperationalTimers, step } = require('../server/sim/physics_loop');
 
 after(() => pool.end());
 
+test('orders created in a single millisecond keep unique IDs and active transfers survive pool trimming', t => {
+  const { nextOrderId, addPoolOrders } = require('../server/sim/state');
+  const original = sim.state.orders;
+  t.after(() => { sim.state.orders = original; });
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const ids = Array.from({ length: 100 }, () => nextOrderId());
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(ids.every(id => /^O\d+$/.test(id) && (id + '-8').length <= 24));
+  const active = { id: ids[0], status: 'land_transfer' };
+  sim.state.orders = [active];
+  addPoolOrders(...ids.slice(1).map(id => ({ id, status: 'pending' })));
+  assert.equal(sim.state.orders.length, ids.length);
+  assert.ok(sim.state.orders.includes(active));
+});
+
 function fixtureId(prefix) {
   return prefix + randomUUID().replaceAll('-', '').slice(0, 10);
 }
@@ -194,6 +210,20 @@ test('C-role Gate 5 uses real 4-item workload cost sum and allows business overr
   assert.equal(row.totalTaskCost, Number((row.durationCost + row.batteryWearCost + row.manualCost + row.maintFreqCost).toFixed(1)));
 });
 
+test('auto dispatch requires no manual launch command despite the D gate', async t => {
+  const { order, droneId } = await dispatchFixture(t);
+  const d = sim.state.drones.get(droneId);
+  const saved = sim.state.fleetPolicy.manualTakeoffGate;
+  t.after(() => { sim.state.fleetPolicy.manualTakeoffGate = saved; });
+  sim.state.fleetPolicy.manualTakeoffGate = true;
+  await sim.dispatchManual(order.id, droneId, 'auto');
+  step(d, 5);
+  assert.equal(d.phase, 'takeoff');
+  step(d, 6);
+  assert.equal(order.status, 'in_flight');
+  assert.equal(d.phase, 'enroute');
+});
+
 test('a drone waiting for B takeoff release stays assigned and visible until it is released', async (t) => {
   const { order, droneId } = await dispatchFixture(t);
   const drone = sim.state.drones.get(droneId);
@@ -231,7 +261,8 @@ test('a drone waits for cargo release at the pickup site and reports its return 
   const away = sim.state.ports.get(order.to_port);
   Object.assign(drone, { parkPort: away, lat: away.lat, lon: away.lon });
 
-  await sim.dispatchManual(order.id, droneId, 'auto');
+  const { taskId } = await sim.dispatchManual(order.id, droneId, 'confirm_b');
+  await sim.confirmByB(order.id, 'B', taskId);
   step(drone, 4);
   await sim.droneCommand(droneId, 'takeoff', { source: 'B' });
   step(drone, 6);
@@ -277,7 +308,8 @@ test('weather grounding cancels a pending takeoff and releases its task and dron
   sim.state.weatherMeltdown = { ...previousWeather, active: false, landBatches: [] };
   sim.state.fleetPolicy.manualTakeoffGate = true;
 
-  const { taskId } = await sim.dispatchManual(order.id, droneId, 'auto');
+  const { taskId } = await sim.dispatchManual(order.id, droneId, 'confirm_b');
+  await sim.confirmByB(order.id, 'B', taskId);
   step(drone, 4);
   assert.equal(drone.phase, 'awaiting_takeoff');
 
@@ -294,7 +326,7 @@ test('weather grounding cancels a pending takeoff and releases its task and dron
   assert.equal(drone.alt, 0);
   assert.equal(drone.orderId, null);
   assert.equal(drone.taskId, null);
-  assert.equal(order.status, 'land_transfer');
+  assert.equal(order.status, 'weather_postponed');
   assert.equal(order.assignedDrone, null);
 
   const [stored] = await query(`SELECT o.status AS orderStatus, o.extra AS orderExtra, t.status AS taskStatus, d.current_task_id AS currentTaskId
@@ -304,7 +336,7 @@ test('weather grounding cancels a pending takeoff and releases its task and dron
     { orderStatus: 'pending', taskStatus: 'aborted', currentTaskId: null }
   );
   const storedExtra = typeof stored.orderExtra === 'string' ? JSON.parse(stored.orderExtra) : stored.orderExtra;
-  assert.equal(storedExtra?.landTransfer?.active, true);
+  assert.equal(storedExtra?.landTransfer, undefined);
 });
 
 test('weather recall sends a paused airborne drone home without restarting its delivery', async (t) => {
@@ -330,7 +362,7 @@ test('weather recall sends a paused airborne drone home without restarting its d
   assert.equal(drone.toId, drone.home.id);
   assert.equal(drone.orderId, null);
   step(drone, 1);
-  assert.equal(order.status, 'land_transfer');
+  assert.equal(order.status, 'weather_postponed');
 });
 
 test('fleet pause holds takeoff altitude and the countdown until resume', async (t) => {
@@ -657,11 +689,9 @@ test('compliance gate blocks non-agri cargo and uncertified/unregistered drones 
   });
   const scoredIllegal = await sim.scoreForOrder(illegalOrder.id, 'auto');
   assert.equal(scoredIllegal.complianceSummary.purpose.ok, false);
-  const candIllegal = scoredIllegal.candidates.find((c) => c.drone === droneId);
-  assert.equal(candIllegal.compliance.ok, false);
-  assert.equal(candIllegal.compliance.purpose.ok, false);
-  assert.equal(candIllegal.businessOverrideEligible, false);
-  assert.match(candIllegal.reject, /用途不合规/);
+  assert.deepEqual(scoredIllegal.candidates, []);
+  assert.equal(scoredIllegal.complianceSummary.ok, false);
+  assert.match(scoredIllegal.complianceSummary.purpose.reason, /用途不合规/);
   await assert.rejects(
     sim.dispatchManual(illegalOrder.id, droneId, 'auto', { businessOverride: true }),
     { statusCode: 409, message: /用途不合规/ }
@@ -674,6 +704,14 @@ test('compliance gate blocks non-agri cargo and uncertified/unregistered drones 
   sim.state.profiles.get(d2).uomRegistered = false;
   sim.state.profiles.get(d2).pilotCertified = false;
   sim.state.profiles.get(d2).serviceTypes = 'lift,spray,spread,patrol,downlink';
+
+  const onlyOther = sim.state.profiles.get(droneId);
+  const registered = onlyOther.uomRegistered;
+  onlyOther.uomRegistered = false;
+  const blocked = await sim.scoreForOrder(parcelOrder.id, 'auto', 'match');
+  assert.equal(blocked.complianceSummary.ok, false);
+  assert.deepEqual(blocked.candidates, []);
+  onlyOther.uomRegistered = registered;
 
   const scoredUnreg = await sim.scoreForOrder(parcelOrder.id, 'auto');
   const candUnreg = scoredUnreg.candidates.find((c) => c.drone === d2);
@@ -758,6 +796,94 @@ test('拼载先复核档期，三单只装载一次并逐站签收，不被脱�
   assert.equal((await query("SELECT id FROM task WHERE drone_id=? AND status='done'",[droneId])).length,3)
 })
 
+test('same-destination lift and downlink both deliver in auto mode with manual release enabled', async t => {
+  const { computeMergeSuggestions, executeMergedDispatch } = require('../server/sim/merge_engine');
+  const { drainDatabase } = require('../server/db');
+  const { order, droneId } = await dispatchFixture(t, { extra: { batch: 'paired', cargoName: '柑橘农产品' } });
+  const parcel = await insertOrder(t, { extra: { batch: 'paired', serviceType: 'downlink', cargoName: '种子' } });
+  order.weight_kg = 24;
+  parcel.weight_kg = 6;
+  await query("UPDATE delivery_order SET weight_kg=IF(id=?,24,6) WHERE id IN (?,?)", [order.id, order.id, parcel.id]);
+  sim.state.orders.push(parcel);
+  const d = sim.state.drones.get(droneId);
+  const previous = sim.state.fleetPolicy.manualTakeoffGate;
+  t.after(() => { sim.state.fleetPolicy.manualTakeoffGate = previous; });
+  sim.state.fleetPolicy.manualTakeoffGate = true;
+  const pair = computeMergeSuggestions().suggestions.find(s => s.canMerge && s.primaryOrder.id === order.id);
+  assert.ok(pair, 'the generated pair should support a shared flight');
+  await executeMergedDispatch({ ...pair, primaryOrderId: order.id, secondaryOrderId: parcel.id, mode: 'auto' });
+  for (let i = 0; i < 4000 && d.phase !== 'idle'; ++i) {
+    step(d, 0.25);
+    if (d._recordingArrival) await d._recordingArrival;
+    assert.ok(!['awaiting_b', 'awaiting_takeoff', 'awaiting_return'].includes(d.phase));
+  }
+  await drainDatabase();
+  assert.equal(d.phase, 'idle');
+  assert.equal(order.status, 'delivered');
+  assert.equal(parcel.status, 'delivered');
+  const tasks = await query("SELECT order_id FROM task WHERE drone_id=? AND status='done'", [droneId]);
+  assert.equal(tasks.length, 2);
+});
+
+test('patrol drill enforces the 10 km requirement even for nearby destinations', async t => {
+  const { order, droneId } = await dispatchFixture(t, {
+    extra: { source: 'c_demo', serviceType: 'patrol', operationRadiusKm: 10, cargoName: '果园病虫害巡检' },
+  });
+  const profile = sim.state.profiles.get(droneId);
+  profile.serviceTypes = 'patrol';
+  const radius = () => require('../server/sim/dispatch_engine').scoreCandidates(order)
+    .find(c => c.drone === droneId).gates.radius;
+  profile.radiusKm = 9;
+  assert.equal(radius().ok, false);
+  profile.radiusKm = 10;
+  assert.equal(radius().ok, true);
+  assert.match(radius().detail, /^10\.00\//);
+});
+
+test('weather routes only outstanding assigned stops, including merged parcels, once', async (t) => {
+  const { order, droneId } = await dispatchFixture(t);
+  const { weatherMeltdown, timeScale } = sim.state;
+  t.after(() => Object.assign(sim.state, { weatherMeltdown, timeScale }));
+  sim.state.weatherMeltdown = { active: false, landBatches: [] };
+  const parcel = await insertOrder(t, { extra: { serviceType: 'downlink', cargoName: '种子' } });
+  const pending = await insertOrder(t);
+  sim.state.orders.push(parcel, pending);
+  const { computeMergeSuggestions, executeMergedDispatch } = require('../server/sim/merge_engine');
+  const item = computeMergeSuggestions().suggestions.find(s => s.primaryOrder.id === order.id &&
+    s.secondaryOrder.id === parcel.id && !s.additionalOrders.length);
+  assert.ok(item?.canMerge);
+  await executeMergedDispatch({ ...item, primaryOrderId: order.id, secondaryOrderId: parcel.id, mode: 'confirm_b' });
+  const { advanceWeatherOrder } = require('../server/sim/physics_loop');
+  const { incidentId } = await sim.setWeatherMeltdown(true);
+  assert.deepEqual(sim.state.weatherMeltdown.landRoutes, []);
+  await assert.rejects(advanceWeatherOrder('plan', incidentId), { statusCode: 409 });
+  await advanceWeatherOrder('issue', incidentId);
+  assert.deepEqual(sim.state.weatherMeltdown.landRoutes, []);
+  await assert.rejects(advanceWeatherOrder('publish', incidentId), { statusCode: 409 });
+  await advanceWeatherOrder('plan', incidentId);
+  const { landRoutes } = sim.state.weatherMeltdown;
+  await assert.rejects(sim.cancelOrder(parcel.id, refundCancelledMiniappOrder), { statusCode: 409, message: /气象工单/ });
+  assert.equal(order.extra.landTransfer, undefined);
+  assert.equal(sim.state.weatherMeltdown.etaCommitText, '');
+  await advanceWeatherOrder('publish', incidentId);
+  assert.equal(order.extra.landTransfer.active, true);
+  assert.equal(parcel.status, 'land_transfer');
+  await assert.rejects(sim.cancelOrder(order.id, refundCancelledMiniappOrder), { statusCode: 409, message: /气象工单/ });
+  assert.ok(order.extra.landTransfer.etaCommitText);
+  const [stored] = await query("SELECT extra->>'$.landTransfer.active' AS active FROM delivery_order WHERE id=?", [order.id]);
+  assert.equal(stored.active, 'true');
+  assert.deepEqual(landRoutes.map(r => [r.orderId, r.fromPort, r.toPort]),
+    [order, parcel].map(o => [o.id, o.from_port, o.to_port]));
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.extra.landTransfer, undefined);
+  assert.deepEqual((await sim.setWeatherMeltdown(true)).landRoutes, landRoutes);
+  assert.equal((await query("SELECT id FROM task WHERE drone_id=? AND status='aborted'", [droneId])).length, 2);
+  await sim.setWeatherMeltdown(false);
+  await assert.rejects(advanceWeatherOrder('publish', incidentId), { statusCode: 409 });
+  assert.deepEqual(sim.state.weatherMeltdown.landRoutes, []);
+  assert.ok(sim.state.orders.every(o => o.status === 'pending'));
+});
+
 test('weather diverts an ordinary return flight to the nearest port and keeps it grounded', async (t) => {
   const { droneId } = await dispatchFixture(t);
   const drone = sim.state.drones.get(droneId);
@@ -769,11 +895,30 @@ test('weather diverts an ordinary return flight to the nearest port and keeps it
   sim.setTimeScale(2);
   await sim.setWeatherMeltdown(true);
   assert.equal(sim.state.timeScale, 3);
+  assert.deepEqual(sim.state.weatherMeltdown.landRoutes, []);
+  assert.equal(sim.state.orders[0].status, 'pending');
   assert.equal(drone.toId, near.id);
   for (let i = 0; i < 300; i++) step(drone, 0.1);
   assert.equal(drone.phase, 'idle');
   assert.equal(drone.alt, 0);
   assert.equal(drone.parkPort.id, near.id);
+});
+
+test('routine order refresh imports new pending orders without requeueing assigned or flying ones', async t => {
+  const { refreshOpenOrders } = require('../server/sim/persistence');
+  const prior = sim.state.orders;
+  sim.state.orders = [];
+  t.after(() => { sim.state.orders = prior; });
+  const pending = await insertOrder(t);
+  const assigned = await insertOrder(t, { status: 'assigned' });
+  const flying = await insertOrder(t, { status: 'in_flight' });
+  await refreshOpenOrders();
+  assert.ok(sim.state.orders.some(o => o.id === pending.id));
+  for (const o of [assigned, flying]) {
+    assert.ok(!sim.state.orders.some(x => x.id === o.id));
+    const [row] = await query('SELECT status FROM delivery_order WHERE id=?', [o.id]);
+    assert.equal(row.status, o.status);
+  }
 });
 
 test('A uses the split share including cents and deducts the same workload cost annually', async (t) => {

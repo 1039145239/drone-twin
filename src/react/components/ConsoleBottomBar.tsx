@@ -211,6 +211,7 @@ export function ConsoleBottomBar({ slotEl }: { slotEl: HTMLElement | null }) {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest('dialog[open]')) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();

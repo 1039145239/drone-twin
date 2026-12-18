@@ -1,3 +1,5 @@
+import { AdmissionGate } from './AdmissionGate';
+import { WeatherWorkOrder } from './WeatherWorkOrder';
 import { OpsQueue } from './Operations';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -9,7 +11,7 @@ import { ConsoleBottomBar } from './ConsoleBottomBar';
 import { SciFiViewportHud } from './HoloVisuals';
 import { DispatchCliTerminal, type DispatchCliHandle } from './DispatchCliTerminal';
 import { CImportLedgerModal } from './CImportLedgerModal';
-import { CMergeSuggestDeck } from './CMergeSuggestDeck';
+import { CMergeReview } from './CMergeReview';
 import { cPoolStore, useCPoolState } from '../store/cPoolStage';
 import { MATCH_FAILED_PREFIX } from '../../../shared/dispatch_stages.mjs';
 import type { LedgerDevice, MergeSuggestionItem, OrderItem, OrderMatchPending, SplitOptimizationPlan } from '../../types/twin';
@@ -126,7 +128,7 @@ export function RoleCView() {
   const role = useTwinSelector((s) => s.role);
   const authenticated = useTwinSelector((s) => s.authUser !== null);
   const snap = useTwinSelector((s) => s.snapshot);
-  const manualTakeoffGate = snap?.fleetPolicy?.manualTakeoffGate !== false;
+  const poolOpen = Boolean(snap?.orderPoolOpen);
   const orders = useTwinSelector((s) => s.orders);
   const ports = useTwinSelector((s) => s.ports);
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
@@ -154,7 +156,9 @@ export function RoleCView() {
   } | null>(null);
   const [overrideClosing, setOverrideClosing] = useState(false);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
-  const [gateAnimStep, setGateAnimStep] = useState(5);
+  const [gateAnimStep, setGateAnimStep] = useState(0);
+  const [approvedKey, setApprovedKey] = useState<string | null>(null);
+  const [purposeOpen, setPurposeOpen] = useState(false);
   const [creatingDemoOrder, setCreatingDemoOrder] = useState(false);
   const [drillNotice, setDrillNotice] = useState<{ text: string; targetTab?: RoleCTab } | null>(null);
   const [pendingPreflightIds, setPendingPreflightIds] = useState<string[]>([]);
@@ -163,10 +167,16 @@ export function RoleCView() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importDevices, setImportDevices] = useState<LedgerDevice[]>([]);
   const cPool = useCPoolState();
-  const [verifiedPair, verifyPair] = useState('');
-  const [selectedPair, setSelectedPair] = useState('');
-  const suggestions = snap?.mergeSuggestions;
-  const activeSuggestion = suggestions?.find((item) => item.pairKey === selectedPair) ?? suggestions?.[0];
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [review, setReview] = useState<MergeSuggestionItem | null>(null);
+  const [merging, setMerging] = useState(false);
+  const mergeRule = `merge rule ${snap?.mergeProximityM ?? 500} ${snap?.mergeMinBatteryPct ?? 20} ${snap?.mergeMaxOrders ?? 8}`;
+  const groups = snap?.mergeGroups ?? [];
+  const compatible = groups.filter(g => selectedIds.every(id => g.ids.includes(id)));
+  const selection = compatible.find(g => g.ids.length === selectedIds.length);
+  const candidates = new Set(groups.flatMap(g => g.ids));
+  const selectable = new Set(compatible.flatMap(g => g.ids));
+  const passing = new Set(compatible.filter(g => g.canMerge).flatMap(g => g.ids));
   const cliRef = useRef<DispatchCliHandle | null>(null);
 
   const leftEl = typeof document !== 'undefined' ? document.getElementById('react-panel-left') : null;
@@ -196,11 +206,18 @@ export function RoleCView() {
     }
   }, [snap?.defaultDispatchMode, userPickedMode]);
 
+  type AgentMatchRequest = {
+    pending: OrderMatchPending;
+    onScored?: (scored: OrderMatchPending, mode: 'auto' | 'confirm_b', elapsed: number) => void;
+  };
+  const agentMatch = useRef<AgentMatchRequest | null>(null);
   // Listen for Yunyi AI Agent modal triggers
   useEffect(() => {
     const onOpenMatch = (e: Event) => {
-      const detail = (e as CustomEvent<{ pending?: OrderMatchPending }>).detail;
+      const detail = (e as CustomEvent<AgentMatchRequest>).detail;
       if (detail?.pending) {
+        agentMatch.current = detail;
+        setApprovedKey(null);
         setVerifiedMatch(null);
         setPending(detail.pending);
         setActiveTab('dispatch');
@@ -230,35 +247,60 @@ export function RoleCView() {
     };
   }, []);
 
-  // Gate 5-light sequential laser-ignition animation
-  const [gateAnimNonce, setGateAnimNonce] = useState(0);
-  useEffect(() => {
-    if (!pending) return;
-    setGateAnimStep(0);
-    const id = window.setInterval(() => {
-      setGateAnimStep((prev) => {
-        if (prev >= 5) {
-          window.clearInterval(id);
-          return 5;
-        }
-        return prev + 1;
-      });
-    }, 210);
-    return () => window.clearInterval(id);
-  }, [pending?.order.id, gateAnimNonce]);
-
-  async function changeMergeSetting(path: string, payload: { pairKey: string } | { proximityM: number }) {
-    const response = await fetch('/api/orders/' + path, {
+  async function changeMergeRule(proximityM: number, minBatteryPct: number, maxOrders: number) {
+    const response = await fetch('/api/orders/merge-config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ proximityM, minBatteryPct, maxOrders }),
     });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.error || error.message || '拼载建议更新失败，请稍后重试');
-    }
-    verifyPair('');
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || '拼单规则保存失败');
+    setSelectedIds([]);
     await refreshOrdersAndSnap();
+  }
+
+  function openMergeCheck() {
+    if (!selection) return;
+    cliRef.current?.openInteractive({
+      contextPairKey: selection.pairKey,
+      contextNote: `已选 ${selection.ids.join(' + ')} · 输入 merge check 执行五项校验`,
+    });
+  }
+
+  async function checkMerge(pairKey?: string) {
+    if (!selection || (pairKey && selection.pairKey !== pairKey)) {
+      throw new Error('请返回订单池勾选完整且有效的拼单组合');
+    }
+    const res = await fetch('/api/orders/merge-suggestions?' + new URLSearchParams({ pairKey: selection.pairKey }), { cache: 'no-store' });
+    const data = await res.json();
+    if (!res.ok || !data.item) throw new Error(data.error || '拼单已失效，请重新选择');
+    return data.item as MergeSuggestionItem;
+  }
+
+  async function confirmMerge(item: MergeSuggestionItem) {
+    if (merging || !item.canMerge || item.pairKey !== selection?.pairKey) return;
+    setMerging(true);
+    try {
+      const res = await fetch('/api/orders/merge-dispatch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairKey: item.pairKey, primaryOrderId: item.primaryOrder?.id || null,
+          secondaryOrderId: item.secondaryOrder.id, droneId: item.droneId,
+          mergeType: item.mergeType, mode: cDispatchMode,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || '合并派单失败');
+      setCDispatchNotice(`✓ ${item.sceneBadge} · ${selection.ids.join(' + ')} 已派给 ${item.droneId}`);
+      setSelectedIds([]);
+    } catch (err) {
+      await showAlert(err instanceof Error ? err.message : '合并派单失败', { title: '拼单受限', tone: 'warn' });
+    } finally {
+      setReview(null);
+      setMerging(false);
+      await refreshOrdersAndSnap();
+    }
   }
 
   async function refreshOrdersAndSnap() {
@@ -284,30 +326,67 @@ export function RoleCView() {
   const combinedOrderRows = [...memOrders, ...orders];
   const cancelledIds = new Set(combinedOrderRows.filter((o) => o?.status === 'cancelled').map((o) => o.id));
   const previewRow = pending ? combinedOrderRows.find((o) => o?.id === pending.order.id) : null;
-  const pendingMatchFailed = Boolean(previewRow?.taskChainStage?.startsWith(MATCH_FAILED_PREFIX))
-    || Boolean(pending?.candidates?.some((c) => c.businessOverrideEligible));
-  const canShowMatch = pending !== null && (
-    !autoConfirm
-    || pending.order.extra?.source === DEMO_ORDER_SOURCE
-    || pendingMatchFailed
-  );
-  const matchOrderId = canShowMatch ? pending?.order.id : undefined;
+  const canShowMatch = pending !== null;
+  const matchOrderId = pending?.order.id;
   const matchKey = matchOrderId ? `${matchOrderId}:${cDispatchMode}` : null;
+  const admitted = Boolean(pending?.complianceSummary?.ok);
+  const phase = admitted && matchKey && approvedKey === matchKey ? 'match' : 'compliance';
+  const showScores = phase === 'match' && pending?.candidates.length && verifiedMatch === matchKey;
+  const [gateAnimNonce, setGateAnimNonce] = useState(0);
+
+  useEffect(() => {
+    setApprovedKey(null);
+    setPurposeOpen(false);
+    if (agentMatch.current?.pending.order.id !== matchOrderId) agentMatch.current = null;
+    setVerifiedMatch(null);
+  }, [matchKey]);
+
+  useEffect(() => {
+    if (!admitted) setApprovedKey(null);
+    if (!matchKey || !admitted || phase === 'match' || purposeOpen || role !== 'C') return;
+    const proceed = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.repeat || e.isComposing || cliRef.current?.isOpen() ||
+          (e.target as HTMLElement)?.closest('input, textarea, select, button, [contenteditable]')) return;
+      e.preventDefault();
+      setVerifiedMatch(null);
+      setApprovedKey(matchKey);
+    };
+    window.addEventListener('keydown', proceed);
+    return () => window.removeEventListener('keydown', proceed);
+  }, [matchKey, admitted, phase, purposeOpen, role]);
+
+  useEffect(() => {
+    setGateAnimStep(0);
+    if (!showScores) return;
+    let step = 0;
+    const timer = window.setInterval(() => {
+      setGateAnimStep(++step);
+      if (step >= 5) window.clearInterval(timer);
+    }, 210);
+    return () => window.clearInterval(timer);
+  }, [showScores, gateAnimNonce, matchKey]);
 
   useEffect(() => {
     if (role !== 'C' || !authenticated || !matchOrderId || cancellingOrderId || businessDispatching) return;
     const controller = new AbortController();
-    const url = '/api/orders/score?' + new URLSearchParams({ orderId: matchOrderId, mode: cDispatchMode });
+    const url = '/api/orders/score?' + new URLSearchParams({ orderId: matchOrderId, mode: cDispatchMode, phase });
     let inFlight = false;
     const refresh = async () => {
       if (inFlight || document.visibilityState !== 'visible') return;
       inFlight = true;
       try {
+        const started = performance.now();
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]);
         const res = await fetch(url, { cache: 'no-store', signal });
         const updated = res.ok ? (await res.json()) as OrderMatchPending : null;
         if (controller.signal.aborted || document.visibilityState !== 'visible') return;
-        setVerifiedMatch(updated ? matchKey : null);
+        setVerifiedMatch(updated?.complianceSummary?.ok && phase === 'match' ? matchKey : null);
+        if (phase === 'match' && updated?.complianceSummary?.ok && updated.candidates.length &&
+            agentMatch.current?.pending.order.id === matchOrderId) {
+          const request = agentMatch.current;
+          agentMatch.current = null;
+          request.onScored?.(updated, cDispatchMode, Math.round(performance.now() - started));
+        }
         if (updated || res.status === 404 || res.status === 409) {
           setPending((current) => current?.order.id === matchOrderId ? updated : current);
         }
@@ -331,7 +410,7 @@ export function RoleCView() {
       window.removeEventListener('twin:refresh-open-match', refresh);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [role, authenticated, matchOrderId, cDispatchMode, matchKey, cancellingOrderId, businessDispatching]);
+  }, [role, authenticated, matchOrderId, cDispatchMode, matchKey, cancellingOrderId, businessDispatching, phase]);
 
   function closeOverrideModal(onDone?: () => void) {
     if (overrideClosing) return;
@@ -345,7 +424,7 @@ export function RoleCView() {
 
   // C 岗全局快捷键：` 或 Ctrl/Cmd+K 随时呼出云翼内核终端（自动过滤输入框打字）
   useEffect(() => {
-    if (role !== 'C' || !authenticated) return;
+    if (role !== 'C' || !authenticated || review) return;
     const onShortcut = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isTyping =
@@ -354,7 +433,12 @@ export function RoleCView() {
           target!.tagName === 'TEXTAREA' ||
           target!.tagName === 'SELECT' ||
           target!.isContentEditable);
-      if (isTyping) return;
+      if (isTyping || cliRef.current?.isOpen()) return;
+      if (e.key === '0' && selection && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        openMergeCheck();
+        return;
+      }
       if ((e.key === '`' && !e.ctrlKey && !e.metaKey && !e.altKey) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
         e.preventDefault();
         cliRef.current?.openInteractive();
@@ -362,48 +446,19 @@ export function RoleCView() {
     };
     window.addEventListener('keydown', onShortcut);
     return () => window.removeEventListener('keydown', onShortcut);
-  }, [role, authenticated]);
+  }, [role, authenticated, selection, review]);
 
   useEffect(() => {
-    if (role !== 'C') return;
-    const run = (ev: Event) => {
-      const { pair, report, onDone } = (ev as CustomEvent).detail;
-      const suggestion = pair ? suggestions?.find((item) => item.pairKey === pair) : activeSuggestion;
-      if (!suggestion) {
-        report('未找到有效拼载建议，请刷新后重试', false);
-        onDone?.(false);
-        return;
-      }
-      for (const check of Object.values(suggestion.checks)) {
-        report(check.label + ' · ' + check.detail, check.ok);
-      }
-      setSelectedPair(suggestion.pairKey);
-      verifyPair(suggestion.pairKey + (suggestion.canMerge ? ':ok' : ':blocked'));
-      report(
-        suggestion.canMerge ? '五项通过，按回车可关闭终端并在建议卡确认派单' : '校验未通过，已拦截',
-        suggestion.canMerge
-      );
-      onDone?.(Boolean(suggestion.canMerge));
-    };
-    const zero = (e: KeyboardEvent) => {
-      if (
-        e.key !== '0' || e.defaultPrevented || cliRef.current?.isOpen() ||
-        (e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable]')
-      ) return;
-      const key = activeSuggestion?.pairKey || '';
-      cliRef.current?.openInteractive({
-        autoFocus: true,
-        contextPairKey: key,
-        contextNote: '已激活拼载校验 · 请输入指令（如 merge check 或 yunyi merge check）执行五项校验',
-      });
-    };
-    window.addEventListener('ops:check', run);
-    window.addEventListener('keydown', zero);
-    return () => {
-      window.removeEventListener('ops:check', run);
-      window.removeEventListener('keydown', zero);
-    };
-  }, [role, suggestions, activeSuggestion]);
+    if (role !== 'C' || !authenticated) {
+      setSelectedIds([]);
+      setReview(null);
+      return;
+    }
+    if (selectedIds.length && !compatible.length && !review && !merging) {
+      setSelectedIds([]);
+      setCDispatchNotice('拼单组合已变化，请重新勾选订单。');
+    }
+  }, [role, authenticated, selectedIds.length, compatible.length, review, merging]);
 
   // Close override confirmation modal (or match modal) on Escape
   useEffect(() => {
@@ -411,7 +466,9 @@ export function RoleCView() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (cliRef.current?.isOpen()) return;
-      if (overrideConfirm) {
+      if (purposeOpen) {
+        setPurposeOpen(false);
+      } else if (overrideConfirm) {
         if (!businessDispatching) closeOverrideModal();
       } else if (pending && canShowMatch) {
         setPending(null);
@@ -419,7 +476,7 @@ export function RoleCView() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [overrideConfirm, businessDispatching, overrideClosing, pending, canShowMatch]);
+  }, [overrideConfirm, businessDispatching, overrideClosing, pending, canShowMatch, purposeOpen]);
 
   // Clear open match if order cancelled or no longer pending
   useEffect(() => {
@@ -482,9 +539,7 @@ export function RoleCView() {
         const stage =
           data.mode === 'confirm_b'
             ? '等待 D 岗安检'
-            : manualTakeoffGate
-              ? '等待 D 岗起飞放行'
-              : '按指令自动飞行';
+            : '按指令自动飞行';
         setCDispatchNotice(
           `${orderId} 已经营特批派给 ${data.drone}，${stage}${count ? `。同组另有 ${count} 个架次已入队` : ''}`
         );
@@ -548,7 +603,7 @@ export function RoleCView() {
       } else if (data.taskId) {
         const stage = data.mode === 'confirm_b'
           ? '等待 D 岗安检'
-          : manualTakeoffGate ? '等待 D 岗起飞放行' : '按指令自动飞行';
+          : '按指令自动飞行';
         const verb = data.businessOverride ? '已经营特批派给' : '已派给';
         setCDispatchNotice(`${orderId} ${verb} ${data.drone}，${stage}${count ? `。同组另有 ${count} 个架次已入队` : ''}`);
       } else {
@@ -615,71 +670,31 @@ export function RoleCView() {
       needsPayment ? `${orderId} 已确认，付款后进入派单队列` : undefined);
   }
 
-  async function generateDemoOrder(kind: 'normal' | 'illegal' | 'downlink' | 'patrol' = 'normal') {
+  async function generateDemoOrder(kind: 'normal' | 'illegal' | 'patrol') {
     setCreatingDemoOrder(true);
     setDrillNotice(null);
     try {
-      const payload =
-        kind === 'illegal'
-          ? {
-              source: DEMO_ORDER_SOURCE,
-              hold: true,
-              serviceType: 'lift',
-              from_port: 'P01',
-              to_port: 'P05',
-              weight_kg: 32,
-              receiverName: '桂林案例演练',
-              receiverPhone: '—',
-              cargoName: '商业建筑砂石',
-              purposeBlocked: true,
-            }
-          : kind === 'downlink'
-            ? {
-                source: DEMO_ORDER_SOURCE,
-                hold: true,
-                serviceType: 'downlink',
-                from_port: 'P04',
-                to_port: 'P06',
-                weight_kg: 6,
-                receiverName: '顺路下行农户',
-                receiverPhone: '—',
-                cargoName: '种子·急需药品',
-              }
-            : kind === 'patrol'
-              ? {
-                  source: DEMO_ORDER_SOURCE,
-                  hold: true,
-                  serviceType: 'patrol',
-                  from_port: 'P04',
-                  to_port: 'P07',
-                  weight_kg: 5,
-                  acreage: 18,
-                  receiverName: '植保巡田演练',
-                  receiverPhone: '—',
-                  cargoName: '果园病虫害巡检',
-                }
-              : {
-                  source: DEMO_ORDER_SOURCE,
-                  hold: true,
-                  receiverName: '调度演练',
-                  receiverPhone: '—',
-                  cargoName: '模拟货物',
-                };
-      const response = await fetch('/api/orders/new', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+      if (!poolOpen) throw new Error('请先在调度派单页开通订单池通道');
+      const pair = kind === 'normal';
+      const payload = pair ? {} : {
+        source: DEMO_ORDER_SOURCE, hold: true, receiverPhone: '—',
+        ...(kind === 'illegal' ? {
+          serviceType: 'lift', from_port: 'P01', to_port: 'P05', weight_kg: 32,
+          receiverName: '合作社顺带交来的建材单', cargoName: '商业建筑砂石', purposeBlocked: true,
+        } : {
+          serviceType: 'patrol', from_port: 'P04', to_port: 'P07', weight_kg: 5, acreage: 18,
+          receiverName: '植保巡田演练', cargoName: '果园病虫害巡检',
+        }),
+      };
+      const response = await fetch(pair ? '/api/orders/demo-pair' : '/api/orders/new', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
-      const data = (await response.json()) as { order?: { id: string }; error?: string };
-      if (!response.ok || !data.order?.id) throw new Error(data.error || '生成模拟订单失败');
-      const tip =
-        kind === 'illegal'
-          ? `违规非农演练单 ${data.order.id}（商业建筑砂石）已入池，点击「一闸门+五约束撮合」可验证桂林案例红灯拦截。`
-          : kind === 'downlink'
-            ? `顺路下行普通包裹 ${data.order.id}（种子·急需药品 6kg）已入池，可演示回程顺路搭载撮合。`
-            : kind === 'patrol'
-              ? `植保巡田单 ${data.order.id}（18亩）已入池，可前往订单池查看与撮合。`
-              : `模拟订单 ${data.order.id} 已生成，可前往订单池打开一闸门+五约束撮合。`;
+      const data = await response.json();
+      if (!response.ok || (pair ? data.orders?.length !== 2 : !data.order?.id)) throw new Error(data.error || '订单生成失败');
+      const tip = pair
+        ? `农产品物资单 ${data.orders[0].id} 和顺路下行单 ${data.orders[1].id} 已一起入池。`
+        : kind === 'patrol' ? `植保巡田单 ${data.order.id}（18亩，作业半径 10 公里）已入池。`
+        : `合作社顺带交来的建材单 ${data.order.id} 已入池，请前往订单池撮合。`;
       setDrillNotice({ text: tip, targetTab: 'dispatch' });
       await refreshOrdersAndSnap();
     } catch (error) {
@@ -748,7 +763,7 @@ export function RoleCView() {
     const autoSpedUp = activating && prevScale < 3 && Number(res.timeScale) === 3;
     setDrillNotice({
       text: activating
-        ? `已触发全场气象熔断${autoSpedUp ? '，飞行速度已自动切至 3x 备降' : ''}，在飞任务就近备降并启动陆运兜底。`
+        ? `已触发全场气象熔断${autoSpedUp ? '，飞行速度已自动切至 3x 备降' : ''}，在飞任务就近备降，${res.liftAffected || 0} 单配送待安排接驳。`
         : '已解除气象熔断，空域恢复通航。',
       targetTab: activating ? 'alerts' : undefined,
     });
@@ -859,6 +874,7 @@ export function RoleCView() {
             ))}
           </div>
 
+          {isMelt && <WeatherWorkOrder weather={snap?.weatherMeltdown} role="C" />}
           {activeTab !== 'alerts' && urgentAlertCount > 0 && (
             <button
               type="button"
@@ -890,12 +906,7 @@ export function RoleCView() {
                       type="button"
                       className={autoConfirm === val ? 'on' : ''}
                       disabled={dispatchControlsBusy}
-                      onClick={() =>
-                        cliRef.current?.openInteractive({
-                          autoFocus: true,
-                          contextNote: `已进入审单策略配置 · 请输入指令（如 mode ${val ? 'auto' : 'manual'} ${dispatchToB ? 'd' : 'fly'}）切换策略`,
-                        })
-                      }
+                      onClick={() => void changeDispatchControl({ autoConfirm: val })}
                     >
                       {lbl}
                     </button>
@@ -912,12 +923,7 @@ export function RoleCView() {
                       type="button"
                       className={cDispatchMode === m ? 'on' : ''}
                       disabled={dispatchControlsBusy}
-                      onClick={() =>
-                        cliRef.current?.openInteractive({
-                          autoFocus: true,
-                          contextNote: `已进入派单模式配置 · 请输入指令（如 mode ${autoConfirm ? 'auto' : 'manual'} ${m === 'confirm_b' ? 'd' : 'fly'}）切换模式`,
-                        })
-                      }
+                      onClick={() => void changeDispatchControl({ defaultDispatchMode: m })}
                     >
                       {lbl}
                     </button>
@@ -943,7 +949,7 @@ export function RoleCView() {
                       <span className="badge info">七项翻牌核验中</span>
                     </div>
                     <div className="muted" style={{ fontSize: 10, marginBottom: 6 }}>
-                      {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} · {manualTakeoffGate ? '转自动飞行后仍需 D 岗放行起飞' : '若 D 岗未响应可转自动飞行'}
+                      {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} · 若 D 岗未响应可转自动飞行
                     </div>
                     <button
                       type="button"
@@ -959,55 +965,26 @@ export function RoleCView() {
               })}
 
               <OpsQueue dispatch/>
-              <CMergeSuggestDeck
-                verifiedPair={verifiedPair}
-                item={activeSuggestion}
-                onSelect={setSelectedPair}
-                onCheck={(item) => {
-                  setSelectedPair(item.pairKey);
-                  verifyPair('');
-                  cliRef.current?.openInteractive({
-                    autoFocus: true,
-                    contextPairKey: item.pairKey,
-                    contextNote: `已选中拼载方案 ${item.droneId}（${item.sceneBadge}） · 请输入指令（如 merge check）执行五项校验`,
-                  });
-                }}
-                suggestions={suggestions || []}
-                proximityM={snap?.mergeProximityM ?? 500}
-                dispatchMode={cDispatchMode}
-                onMergeDispatch={async (item: MergeSuggestionItem) => {
-                  try {
-                    const res = await fetch('/api/orders/merge-dispatch', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        pairKey:item.pairKey,
-                        primaryOrderId: item.primaryOrder?.id || null,
-                        secondaryOrderId: item.secondaryOrder.id,
-                        droneId: item.droneId,
-                        mergeType: item.mergeType,
-                        mode: cDispatchMode,
-                      }),
-                    });
-                    const data = (await res.json()) as { ok?: boolean; error?: string; drone?: string; chainedOrderId?: string | null };
-                    if (!res.ok || !data.ok) throw new Error(data.error || '合单派发失败');
-                    setCDispatchNotice(
-                      `✓ ${item.sceneBadge}已派发给 ${data.drone || item.droneId}${data.chainedOrderId ? `（拼单作业中：${[item.primaryOrder,item.secondaryOrder,...(item.additionalOrders||[])].map(o=>o?.id).join(' + ')}）` : `（${item.secondaryOrder.id}）`}`
-                    );
-                    await refreshOrdersAndSnap();
-                  } catch (err) {
-                    verifyPair('');
-                    await refreshOrdersAndSnap();
-                    await showAlert(err instanceof Error ? err.message : '合并派单失败', {
-                      title: '智能合单受限',
-                      tone: 'warn',
-                    });
-                  }
-                }}
-                onIgnore={(pairKey) => changeMergeSetting('merge-ignore', { pairKey })}
-                onChangeProximity={(proximityM) => changeMergeSetting('merge-config', { proximityM })}
-              />
+              <div className="c-merge-deck">
+                <div className="c-merge-head">
+                  <strong>拼单规则</strong>
+                  <span>邻近 ≤ {snap?.mergeProximityM ?? 500} m · 余电 ≥ {snap?.mergeMinBatteryPct ?? 20}% · 最多 {snap?.mergeMaxOrders ?? 8} 单</span>
+                  <button type="button" onClick={() => cliRef.current?.openInteractive({
+                    contextNote: `输入 ${mergeRule} · 依次设置邻近距离（米）、最低余电（%）、最多单数。按 Tab 填入当前规则`,
+                  })}>设置规则</button>
+                </div>
+              </div>
 
+              <div className="c-merge-deck">
+                <div className="c-merge-head">
+                  <strong>订单池通道接口</strong>
+                  <button type="button" disabled={poolOpen}
+                    onClick={() => cliRef.current?.openInteractive({ contextNote: '订单池通道接口 · 输入 pool open 并按回车开通通道' })}>
+                    {poolOpen ? '订单池已通' : '开通通道'}
+                  </button>
+                  {!poolOpen && <span>通道未开通，暂不接收新订单</span>}
+                </div>
+              </div>
               <div className="c-section-head">
                 <h3 className="panel-title" style={{ margin: 0 }}>订单池</h3>
                 <span className="c-section-meta">
@@ -1015,10 +992,19 @@ export function RoleCView() {
                 </span>
               </div>
 
+              {selectedIds.length > 0 && (
+                <div className="c-pick-summary">
+                  <span>已选 {selectedIds.length} 单{!selection ? ' · 请继续勾选' : selection.ids.length === 1 ? ' · 回程捎带' : ''}</span>
+                  <button type="button" className="cmd tiny" onClick={() => setSelectedIds([])}>清空</button>
+                  <button type="button" className="cmd tiny" disabled={!selection || isMelt || merging}
+                    onClick={openMergeCheck}>拼单并校验</button>
+                </div>
+              )}
+
               {!merged.length && (
                 <div className="c-empty-card">
                   <b>当前暂无订单</b>
-                  <span>可通过农户微信小程序下单，或切至「应急演练」生成模拟单。</span>
+                  <span>{poolOpen ? '可通过农户微信小程序下单，或切至「应急演练」生成订单。' : '请先开通订单池通道。'}</span>
                 </div>
               )}
 
@@ -1042,11 +1028,10 @@ export function RoleCView() {
                           ? '普通包裹'
                           : '吊运';
                 const isDownlinkOrder = ex.serviceType === 'downlink' || Boolean(ex.isDownlinkParcel);
-                const isPurposeBlockedOrder = Boolean(ex.purposeBlocked) || /建筑砂石|商业建材/.test(String(ex.cargoName || ex.crop || ''));
                 const isDemo = ex.source === DEMO_ORDER_SOURCE;
-                const src = isDemo ? '模拟' : ex.source === 'miniapp' ? '小程序' : ex.source === 'd_live' ? 'B岗直播' : '调度';
+                const src = ex.source === 'miniapp' ? '小程序' : ex.source === 'd_live' ? 'B岗直播' : '调度';
                 const srcCls = ex.source === 'miniapp' ? 'info' : ex.source === 'd_live' ? 'warn' : 'ok';
-                const receiver = String(ex.farmerName || ex.receiverName || '彭城坝农户');
+                const receiver = isDemo && ex.purposeBlocked ? '合作社顺带交来的建材单' : String(ex.farmerName || ex.receiverName || '彭城坝农户');
                 const phone = String(ex.farmerPhone || '180****6521');
                 const cargo = String(ex.cargoName || ex.material || ex.crop || svc);
                 const scaleTxt = ex.acreage ? `${ex.acreage}亩` : `${o.weight_kg}kg`;
@@ -1081,8 +1066,8 @@ export function RoleCView() {
                   : null;
                 const manualMatching = !autoConfirm || isDemo;
                 const needsPayment = ex.paymentRequired === true && (mem.paymentStatus ?? o.paymentStatus) !== 'succeeded';
-                const canRelease = !needsPayment && !isPurposeBlockedOrder && (mem.hold ?? o.hold) && (!dispatchToB || !manualMatching);
-                const canCancel = isUnconfirmed || Boolean(matchFailure) || isPurposeBlockedOrder;
+                const canRelease = !needsPayment && !isDemo && (mem.hold ?? o.hold) && (!dispatchToB || !manualMatching);
+                const canCancel = isUnconfirmed || Boolean(matchFailure) || isDemo;
                 const stCls =
                   matchFailure ? 'bad' : st === 'delivered' ? 'ok' : isUnconfirmed || st === 'awaiting_b' || st === 'land_transfer' || waitingForTakeoff ? 'warn' : 'info';
 
@@ -1104,11 +1089,22 @@ export function RoleCView() {
                       else window.dispatchEvent(new CustomEvent('twin:fly-port', { detail: { portId: o.to_port || o.from_port } }));
                     }}
                   >
+                    {st === 'pending' && candidates.has(o.id) && !isMelt && (
+                      <label className="c-pick-order" onClick={e => e.stopPropagation()}>
+                        <input type="checkbox" checked={selectedIds.includes(o.id)}
+                          disabled={!selectable.has(o.id) || merging}
+                          onChange={e => {
+                            const checked = e.currentTarget.checked;
+                            setSelectedIds(ids => checked ? [...ids, o.id] : ids.filter(id => id !== o.id));
+                          }} />
+                        {selectedIds.includes(o.id) ? '已勾选' : !selectable.has(o.id) ? '与已选订单不匹配' :
+                          passing.has(o.id) ? '可拼单' : '拼单待校验'}
+                      </label>
+                    )}
                     <div className="c-order-top">
-                      <span className={`badge ${srcCls}`}>{src}</span>
+                      {!isDemo && <span className={`badge ${srcCls}`}>{src}</span>}
                       {isDownlinkOrder && <span className="badge ok" style={{ fontSize: 10 }}>普通包裹·顺路下行</span>}
-                      {ex.serviceType === 'patrol' && <span className="badge info" style={{ fontSize: 10 }}>植保巡田</span>}
-                      {isPurposeBlockedOrder && <span className="badge bad" style={{ fontSize: 10 }}>合规待拦截</span>}
+                      {ex.serviceType === 'patrol' && <span className="badge info" style={{ fontSize: 10 }}>植保巡田{ex.operationRadiusKm === 10 && ' · 10 km'}</span>}
                       <b className="c-order-id">{o.id}</b>
                       <span className={`badge ${stCls}`} style={{ marginLeft: 'auto' }}>
                         {matchFailure ? '撮合失败' : isUnconfirmed ? '待人工确认' : chainTxt}
@@ -1190,7 +1186,7 @@ export function RoleCView() {
                                 cliRef.current?.openInteractive({
                                   autoFocus: true,
                                   contextOrderId: o.id,
-                                  contextNote: `已锁定订单 ${o.id}（${fromTxt} → ${plotTxt}）· 请输入撮合指令（如 match 或 yunyi match --order ${o.id}）执行五约束亮灯撮合`,
+                                  contextNote: `已锁定订单 ${o.id}（${fromTxt} → ${plotTxt}）· 请输入撮合指令（如 match 或 yunyi match --order ${o.id}）先核验合规闸门`,
                                 });
                               } else {
                                 void confirmForAutomaticMatching(o.id, needsPayment);
@@ -1210,7 +1206,7 @@ export function RoleCView() {
                                   cliRef.current?.openInteractive({
                                     autoFocus: true,
                                     contextOrderId: o.id,
-                                    contextNote: `已锁定订单 ${o.id}（${fromTxt} → ${plotTxt}）· 请输入撮合指令（如 match 或 yunyi match --order ${o.id}）执行五约束亮灯撮合`,
+                                    contextNote: `已锁定订单 ${o.id}（${fromTxt} → ${plotTxt}）· 请输入撮合指令（如 match 或 yunyi match --order ${o.id}）先核验合规闸门`,
                                   });
                                 }}
                               >
@@ -1295,7 +1291,7 @@ export function RoleCView() {
                       解除熔断
                     </button>
                   </div>
-                  {(snap?.weatherMeltdown?.landBatches || []).length === 0 ? (
+                  {snap?.weatherMeltdown?.stage !== 'published' ? (
                     <div className="alert-card warn">
                       <b>⛈ 全场气象熔断生效中</b>
                       <span>已暂停新单起飞，在飞架次已按预案返航。</span>
@@ -1476,7 +1472,7 @@ export function RoleCView() {
               <div className="c-drill-card">
                 <div className="c-drill-head">
                   <b>订单与合规闸门演练</b>
-                  <span>支持一闸门+五约束撮合、桂林案例拦截、顺路包裹与巡田</span>
+                  <span>农产品物资、顺路下行、建材与巡田订单</span>
                 </div>
                 <div className="c-drill-grid">
                   <button
@@ -1488,7 +1484,7 @@ export function RoleCView() {
                     <span className="c-drill-ico"><DrillIcon kind="order" /></span>
                     <span className="c-drill-copy">
                       <b>{creatingDemoOrder ? '生成中…' : '生成模拟订单'}</b>
-                      <small>入池后可演示一闸门+五约束撮合与拆合</small>
+                      <small>同时生成农产品物资单和顺路下行单</small>
                     </span>
                   </button>
                   <button
@@ -1499,20 +1495,8 @@ export function RoleCView() {
                   >
                     <span className="c-drill-ico"><DrillIcon kind="fault" /></span>
                     <span className="c-drill-copy">
-                      <b>违规非农单（桂林案例）</b>
-                      <small>商业建筑砂石 · 演示合规闸门【用途】红灯直拦</small>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="c-drill-btn"
-                    disabled={creatingDemoOrder || dispatchControlsBusy}
-                    onClick={() => void generateDemoOrder('downlink')}
-                  >
-                    <span className="c-drill-ico"><DrillIcon kind="split" /></span>
-                    <span className="c-drill-copy">
-                      <b>顺路下行普通包裹</b>
-                      <small>种子/急需药品 · 演示返程顺路搭载低成本撮合</small>
+                      <b>合作社建材单</b>
+                      <small>合作社顺带交来的建材单 · 商业建筑砂石</small>
                     </span>
                   </button>
                   <button
@@ -1524,7 +1508,7 @@ export function RoleCView() {
                     <span className="c-drill-ico"><DrillIcon kind="conflict" /></span>
                     <span className="c-drill-copy">
                       <b>植保巡田演练单</b>
-                      <small>18亩果园病虫害巡检 · 扩展农飞主业场景</small>
+                      <small>18亩果园病虫害巡检 · 作业半径 10 公里</small>
                     </span>
                   </button>
                 </div>
@@ -1572,7 +1556,7 @@ export function RoleCView() {
                   <span className={`badge ${isMelt ? 'bad' : 'ok'}`}>{isMelt ? '熔断生效中' : '空域正常'}</span>
                 </div>
                 <div className="muted small" style={{ marginBottom: 8 }}>
-                  模拟突发大风/暴雨预警：暂停全区起飞、在飞架次返航并自动切换陆运兜底。
+                  阵风 12 米/秒，暂停起飞并就近备降。下发工单后由 D 岗规划路线并同步时效。
                 </div>
                 <button
                   type="button"
@@ -1580,7 +1564,7 @@ export function RoleCView() {
                   onClick={() => void toggleWeatherMeltdown()}
                 >
                   <DrillIcon kind="weather" />
-                  <span>{isMelt ? '✓ 解除气象熔断 · 恢复通航' : '⛈ 注入大风预警 · 全场气象熔断'}</span>
+                  <span>{isMelt ? '✓ 解除气象熔断 · 恢复通航' : '⛈ 注入气象突变 · 全场气象熔断'}</span>
                 </button>
               </div>
 
@@ -1615,7 +1599,7 @@ export function RoleCView() {
             if (e.target === e.currentTarget) setPending(null);
           }}
         >
-          <div className="wb-box c-match-modal-box">
+          <div className={`wb-box c-match-modal-box${showScores ? '' : ' admit-box'}`}>
             <span className="c-match-laser-top" aria-hidden="true" />
             <span className="c-match-laser-bottom" aria-hidden="true" />
             <div className="c-match-modal-head">
@@ -1658,8 +1642,13 @@ export function RoleCView() {
                 <button
                   type="button"
                   className="cmd tiny c-match-rescan-btn"
-                  onClick={() => setGateAnimNonce((n) => n + 1)}
-                  title="重新播放五约束激光逐项亮灯校核"
+                  onClick={() => {
+                    setVerifiedMatch(null);
+                    setApprovedKey(null);
+                    setGateAnimNonce(n => n + 1);
+                    window.dispatchEvent(new Event('twin:refresh-open-match'));
+                  }}
+                  title="重新核验合规闸门"
                 >
                   ↻ 重新校核
                 </button>
@@ -1673,52 +1662,11 @@ export function RoleCView() {
               </div>
             </div>
 
-            {/* 00 前置合规闸门（用途 · 空域 · UOM实名/操控员持证） */}
-            {(() => {
-              const purposeRes = pending.complianceSummary?.purpose ?? cands[0]?.compliance?.purpose;
-              const purposeOk = purposeRes ? purposeRes.ok : true;
-              const purposeTxt = purposeRes ? ('reason' in purposeRes ? purposeRes.reason : purposeRes.detail) : '在农林牧渔与农村生活必需正相关清单内';
-              const airspacePassCnt = cands.filter((c) => c.compliance?.airspace?.ok !== false).length;
-              const airspaceOk = pending.complianceSummary ? pending.complianceSummary.airspaceOk : airspacePassCnt > 0;
-              const airspaceTxt = pending.complianceSummary?.airspaceDetail || (airspaceOk ? '目的地与航线均在适飞空域内' : '命中管制/禁飞空域·已暂缓');
-              const realnamePassCnt = pending.complianceSummary?.realnamePassCount ?? cands.filter((c) => c.compliance?.realname?.ok !== false).length;
-              const realnameFailCnt = Math.max(0, cands.length - realnamePassCnt);
-              const barTone = !purposeOk || !airspaceOk ? 'is-blocked' : realnameFailCnt > 0 ? 'is-warn' : '';
-              return (
-                <div className={`c-compliance-bar ${barTone}`} id="compliance-gate-bar">
-                  <div className="c-compliance-lead">
-                    <strong>🛡 00 合规闸门</strong>
-                    <span>{!purposeOk ? '用途红线 · 直接拦截' : !airspaceOk ? '空域命中 · 暂缓派单' : '一票否决 · 不可特批绕过'}</span>
-                  </div>
-                  <div className={`c-compliance-pill ${purposeOk ? 'pass' : 'fail'}`}>
-                    <div className="c-compliance-pill-head">
-                      <span>① 用途清单</span>
-                      <em>{purposeOk ? '✓ 正相关清单' : '✗ 直接拦截'}</em>
-                    </div>
-                    <div className="c-compliance-pill-desc" title={purposeTxt}>{purposeTxt}</div>
-                  </div>
-                  <div className={`c-compliance-pill ${airspaceOk ? 'pass' : 'fail'}`}>
-                    <div className="c-compliance-pill-head">
-                      <span>② 适飞空域</span>
-                      <em>{airspaceOk ? `✓ ${airspacePassCnt}/${cands.length} 适飞` : '⏸ 命中暂缓'}</em>
-                    </div>
-                    <div className="c-compliance-pill-desc" title={airspaceTxt}>{airspaceTxt}</div>
-                  </div>
-                  <div className={`c-compliance-pill ${realnameFailCnt === 0 ? 'pass' : realnamePassCnt > 0 ? 'warn' : 'fail'}`}>
-                    <div className="c-compliance-pill-head">
-                      <span>③ UOM实名/持证</span>
-                      <em>{realnameFailCnt === 0 ? `✓ ${realnamePassCnt}/${cands.length} 双证齐` : `⚠ ${realnamePassCnt}/${cands.length} (${realnameFailCnt}架禁派)`}</em>
-                    </div>
-                    <div className="c-compliance-pill-desc">
-                      {realnameFailCnt === 0
-                        ? '全部在网执飞机已完成 UOM 实名登记且操控员持证'
-                        : `已自动拦截 ${realnameFailCnt} 架未完成 UOM 实名登记或无证机体`}
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-
+            <AdmissionGate pending={pending} from={pendingFromName} to={pendingToName}
+              open={purposeOpen} onOpen={() => setPurposeOpen(true)} onClose={() => setPurposeOpen(false)}
+              scoring={phase === 'match'} showScores={Boolean(showScores)}
+              onProceed={() => { setVerifiedMatch(null); setApprovedKey(matchKey); }} />
+            {Boolean(showScores) && <>
             {/* 5-Column Horizontal Glowing Constraint Gate Cards */}
             <div className="c-gate-grid5">
               {GATE_DEFS.map(([gKey, gLabel], idx) => {
@@ -1772,7 +1720,7 @@ export function RoleCView() {
                     <div className={`c-match-summary-bar ${!purposeOk || !airspaceOk ? 'bad' : eligibleCount ? 'ok' : overrideEligibleCount ? 'warn' : 'bad'}`}>
                       <span>
                         {!purposeOk
-                          ? `🛑 合规闸门拦截 · ${pending.complianceSummary?.purpose?.reason || '订单物资不在农林牧渔/农村生活必需清单内（桂林案例警示），严禁派单与经营特批'}`
+                          ? `🛑 合规闸门拦截 · ${pending.complianceSummary?.purpose?.reason || '订单物资不在农林牧渔/农村生活必需清单内，严禁派单与经营特批'}`
                           : !airspaceOk
                             ? `⏸ 合规闸门暂缓 · ${pending.complianceSummary?.airspaceDetail || '目的地命中管制/禁飞空域，已暂缓派单'}`
                             : eligibleCount
@@ -1963,6 +1911,7 @@ export function RoleCView() {
                 </div>
               </div>
             )}
+            </>}
           </div>
         </div>,
         document.body
@@ -2191,6 +2140,9 @@ export function RoleCView() {
         </div>,
         document.body
       )}
+      {review && <CMergeReview item={review} busy={merging} toD={cDispatchMode === 'confirm_b'}
+        stale={isMelt || selection?.pairKey !== review.pairKey || selection.canMerge !== review.canMerge}
+        onClose={() => setReview(null)} onConfirm={() => void confirmMerge(review)} />}
       <DispatchCliTerminal
         ref={cliRef}
         autoConfirm={autoConfirm}
@@ -2201,35 +2153,31 @@ export function RoleCView() {
         totalDroneCount={(snap?.drones || []).length}
         isMeltdown={isMelt}
         maxPayloadCap={Math.max(30, ...(snap?.drones || []).map((d) => Number(d.maxPayloadKg || 0)))}
-        onChangePolicy={async (changes) => {
-          const res = await fetch('/api/orders/confirm-mode', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(changes),
+        mergeRule={mergeRule}
+        onMergeRule={changeMergeRule}
+        onCheckMerge={checkMerge}
+        onReviewMerge={setReview}
+        onOpenPool={async () => {
+          const res = await fetch('/api/orders/open-pool', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command: 'pool open' }),
           });
           const result = await res.json();
-          if (!res.ok || !result.ok) throw new Error(result.error || '派单模式切换失败');
-          if (changes.defaultDispatchMode) setUserPickedMode(true);
-          setCDispatchMode(result.defaultDispatchMode);
-          setCDispatchNotice(
-            `终端策略热更新：${(result.autoConfirmOrders ?? changes.autoConfirm ?? autoConfirm) ? '自动确认+撮合' : '人工审单'} · ${
-              result.defaultDispatchMode === 'confirm_b' ? '模式二·派给D岗' : '模式一·自动飞行'
-            }`
-          );
+          if (!res.ok || !result.ok) throw new Error(result.error || '通道开通失败');
+          setCDispatchNotice('订单池已通');
           await refreshOrdersAndSnap();
         }}
-        onOpenMatchOrder={async (orderId) => {
+        onOpenMatchOrder={async (orderId, phase) => {
           const target = merged.find((o) => o.id === orderId);
           const isUnconf = target && (target.confirmStatus ?? 'confirmed') === 'unconfirmed';
           if (isUnconf) {
             return fetchOrderMatchData('/api/orders/confirm', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ orderId, action: 'match', mode: cDispatchMode }),
+              body: JSON.stringify({ orderId, action: 'match', mode: cDispatchMode, phase }),
             });
           }
           return fetchOrderMatchData(
-            '/api/orders/score?' + new URLSearchParams({ orderId, mode: cDispatchMode }),
+            '/api/orders/score?' + new URLSearchParams({ orderId, mode: cDispatchMode, phase }),
             { cache: 'no-store' }
           );
         }}

@@ -48,7 +48,9 @@ async function getOrderGroup(query, orderId, { lock = false } = {}) {
   return rows.map((row) => ({ ...row, extra: parseOrderExtra(row.extra) }));
 }
 
-function summarizeFulfillment(members) {
+function summarizeFulfillment(members, weatherHeldIds) {
+  const weatherHeld = members.some(row => row.status === 'pending' &&
+    (row.extra?.landTransfer?.active || weatherHeldIds?.has(row.id)));
   const sortieCount = Math.max(members.length, ...members.map((row) => Number(row.extra?.totalSorties) || 1));
   const deliveredCount = members.filter((row) => row.status === 'delivered').length;
   const cancelledCount = members.filter((row) => row.status === 'cancelled').length;
@@ -62,7 +64,8 @@ function summarizeFulfillment(members) {
   return {
     status, sortieCount, deliveredCount, cancelledCount, inFlight,
     allDelivered, allCancelled, partiallyCancelled,
-    canCancel: sortieCount > 0 && members.length === sortieCount && members.every((row) => row.status === 'pending'),
+    weatherHeld,
+    canCancel: !weatherHeld && sortieCount > 0 && members.length === sortieCount && members.every((row) => row.status === 'pending'),
     inProgress: !allDelivered && !allCancelled && members.some((row) => !['delivered', 'cancelled'].includes(row.status)),
   };
 }

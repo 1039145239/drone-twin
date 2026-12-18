@@ -768,6 +768,8 @@ export interface OrderMatchPending {
       serviceType?: string;
       cargoName?: string;
       crop?: string;
+      farmerName?: string;
+      farmerPhone?: string;
       isDownlinkParcel?: boolean;
       parcelClass?: string;
     };
@@ -777,6 +779,7 @@ export interface OrderMatchPending {
     ok: boolean;
     purpose: { ok: boolean; status: string; category?: string; cargo?: string; reason: string };
     airspaceOk: boolean;
+    airspacePassCount?: number;
     airspaceDetail: string;
     realnamePassCount: number;
     compliancePassCount: number;
@@ -791,7 +794,7 @@ export interface WeatherLandRoute {
   fromName: string;
   toName: string;
   etaMinutes: number;
-  etaCommitText: string;
+  etaCommitText?: string;
   batchNo: string;
 }
 
@@ -906,7 +909,11 @@ export interface TwinSnapshot {
   autoConfirmOrders?: boolean;
   defaultDispatchMode?: 'auto' | 'confirm_b' | string;
   fleetPolicy?: FleetPolicy;
+  orderPoolOpen?: boolean;
   mergeProximityM?: number;
+  mergeMinBatteryPct?: number;
+  mergeMaxOrders?: number;
+  mergeGroups?: { ids: string[]; pairKey: string; canMerge: boolean }[];
   mergeSuggestions?: MergeSuggestionItem[];
   count: number;
   moving: number;
@@ -927,6 +934,9 @@ export interface TwinSnapshot {
     reason?: string;
     totalAffected?: number;
     etaCommitText?: string;
+    stage?: 'alert' | 'issued' | 'planned' | 'published';
+    incidentId?: string;
+    freightCount?: number;
     landBatches?: WeatherLandBatch[];
     landRoutes?: WeatherLandRoute[];
   };

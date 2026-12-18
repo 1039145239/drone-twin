@@ -8,7 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import type { OrderItem, OrderMatchPending, SplitOptimizationPlan } from '../../types/twin';
+import type { MergeSuggestionItem, OrderItem, OrderMatchPending, SplitOptimizationPlan } from '../../types/twin';
 
 export interface SplitCliContext {
   orderId: string;
@@ -18,16 +18,6 @@ export interface SplitCliContext {
   maxCapKg: number;
   minBatches: number;
   suggestedBatches: number;
-}
-
-export interface MatchSequenceOpts {
-  orderId: string;
-  fromName: string;
-  toName: string;
-  weightKg: number;
-  mode: 'auto' | 'confirm_b';
-  fetchMatch: () => Promise<OrderMatchPending>;
-  onComplete: (data: OrderMatchPending) => void;
 }
 
 export interface OverrideSequenceOpts {
@@ -63,7 +53,6 @@ export interface DispatchCliHandle {
     contextNote?: string;
   }) => void;
   openSplitInteractive: (ctx: SplitCliContext) => void;
-  runMatchSequence: (opts: MatchSequenceOpts) => void;
   runOverrideSequence: (opts: OverrideSequenceOpts) => void;
   isOpen: () => boolean;
 }
@@ -77,8 +66,12 @@ interface DispatchCliProps {
   totalDroneCount: number;
   isMeltdown: boolean;
   maxPayloadCap: number;
-  onChangePolicy: (changes: { autoConfirm?: boolean; defaultDispatchMode?: 'auto' | 'confirm_b' }) => Promise<void>;
-  onOpenMatchOrder: (orderId: string) => Promise<OrderMatchPending>;
+  mergeRule: string;
+  onMergeRule: (proximityM: number, minBatteryPct: number, maxOrders: number) => Promise<void>;
+  onCheckMerge: (pairKey?: string) => Promise<MergeSuggestionItem>;
+  onReviewMerge: (item: MergeSuggestionItem) => void;
+  onOpenPool: () => Promise<void>;
+  onOpenMatchOrder: (orderId: string, phase: 'compliance' | 'match') => Promise<OrderMatchPending>;
   onCompleteMatch: (data: OrderMatchPending) => void;
   onExecuteOverride: (orderId: string, droneId: string, mode: 'auto' | 'confirm_b') => Promise<{
     ok?: boolean;
@@ -154,8 +147,9 @@ const SUBCOMMANDS = new Set([
   'dispatch',
   'override',
   'split',
-  'policy',
-  'mode',
+  'merge',
+  'rule',
+  'check',
   'set',
   'optimize',
   'status',
@@ -333,8 +327,8 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
     totalDroneCount,
     isMeltdown,
     maxPayloadCap,
-    onChangePolicy,
-    onOpenMatchOrder,
+    mergeRule, onMergeRule, onCheckMerge, onReviewMerge,
+    onOpenPool, onOpenMatchOrder,
     onCompleteMatch,
     onExecuteOverride,
     onPreviewSplit,
@@ -356,7 +350,6 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
   const [autoCloseEnabled, setAutoCloseEnabled] = useState(true);
   const [soundOn, setSoundOn] = useState(true);
   const [drainMs, setDrainMs] = useState<number | null>(null);
-  const [readyCloseOnEnter, setReadyCloseOnEnter] = useState(false);
   const [fabPos, setFabPos] = useState<FabPos | null>(() => loadFabPos());
   const [fabDragging, setFabDragging] = useState(false);
 
@@ -365,7 +358,6 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const cliCtxRef = useRef<{ orderId?: string; droneId?: string; pairKey?: string }>({});
-  const readyCloseOnEnterRef = useRef(false);
   const fabRef = useRef<HTMLButtonElement | null>(null);
   const fabDragRef = useRef<{
     pointerId: number;
@@ -466,8 +458,6 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
     (onAfterClose?: () => void) => {
       if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
       setDrainMs(null);
-      setReadyCloseOnEnter(false);
-      readyCloseOnEnterRef.current = false;
       setClosing(true);
       closeTimerRef.current = window.setTimeout(() => {
         closeTimerRef.current = null;
@@ -524,89 +514,6 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       }
     }, 60);
   }, []);
-
-  // --- Scene 1: 五约束亮灯撮合 ---
-  const runMatchSequence = useCallback(
-    (opts: MatchSequenceOpts) => {
-      const runId = ++runTokenRef.current;
-      skipRef.current = false;
-      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
-      setClosing(false);
-      setDrainMs(null);
-      setSplitCtx(null);
-      setModeKind('auto');
-      setBusy(true);
-      setOpen(true);
-      setLines([]);
-      setTypingCmd(null);
-
-      const cmdStr = `yunyi match --order ${opts.orderId} --algo dijkstra-64 --gates 5 --mode ${opts.mode}`;
-      const fetchPromise = opts.fetchMatch();
-
-      void (async () => {
-        await waitOrSkip(120, runId);
-        await typeCommandAnimated(cmdStr, runId, 16);
-        if (runId !== runTokenRef.current) return;
-
-        appendLine('KERNEL', 'kernel', `Mounting Pengchengba 9-vertex airspace mesh · scale=4.2x · payload=${opts.weightKg}kg`);
-        await waitOrSkip(170, runId);
-        if (runId !== runTokenRef.current) return;
-
-        appendLine('DIJKSTRA', 'dijkstra', `Relaxing shortest safe corridor ${opts.fromName} → ${opts.toName} (NFZ bypass active)`);
-        await waitOrSkip(180, runId);
-        if (runId !== runTokenRef.current) return;
-
-        appendLine('GATE-5', 'gate', `Scoring 5 hard/soft gates: radius · payload · SOC · schedule/NFZ · marginal-cost(0.6)+path(0.4)`);
-
-        try {
-          const data = await fetchPromise;
-          if (runId !== runTokenRef.current) return;
-          const cands = data.candidates || [];
-          const passCnt = cands.filter((c) => !c.reject).length;
-          const overrideCnt = cands.filter((c) => c.businessOverrideEligible).length;
-          const top = cands[0];
-          const sig = makeSigHash(`${opts.orderId}:${cands.length}`);
-          if (passCnt > 0) {
-            appendLine(
-              'OK',
-              'ok',
-              `Verified ${cands.length} UAVs · ${passCnt} passed 5/5 gates · top=${top?.drone || '—'} (score=${top?.total_score_100 ?? '—'}) · sig=${sig}`,
-              { tone: 'ok' }
-            );
-          } else if (overrideCnt > 0) {
-            appendLine(
-              'WARN',
-              'warn',
-              `Verified ${cands.length} UAVs · ${overrideCnt} passed 4/5 hard gates (Gate-05 margin override available) · top=${top?.drone || '—'} · sig=${sig}`,
-              { tone: 'warn' }
-            );
-          } else {
-            appendLine(
-              'WARN',
-              'warn',
-              `Verified ${cands.length} UAVs · 0 full-pass candidates · opening cockpit for manual review · sig=${sig}`,
-              { tone: 'warn' }
-            );
-          }
-          if (soundOnRef.current) audioRef.current?.chime(true);
-          appendLine('KERNEL', 'kernel', 'Streaming matrix to Five-Gate Holographic Cockpit → auto-closing terminal...');
-          const pauseMs = skipRef.current ? 40 : 480;
-          setDrainMs(pauseMs);
-          await waitOrSkip(pauseMs, runId);
-          if (runId !== runTokenRef.current) return;
-          closeAnimated(() => opts.onComplete(data));
-        } catch (err) {
-          if (runId !== runTokenRef.current) return;
-          const msg = err instanceof Error ? err.message : '撮合请求失败';
-          appendLine('ERR', 'err', `Match engine aborted: ${msg}`, { tone: 'err' });
-          if (soundOnRef.current) audioRef.current?.chime(false);
-          setBusy(false);
-          setModeKind('interactive');
-        }
-      })();
-    },
-    [appendLine, closeAnimated, typeCommandAnimated, waitOrSkip]
-  );
 
   // --- Scene 2: 经营特批派单（方案 A：点完直接弹终端敲指令并派单收起） ---
   const runOverrideSequence = useCallback(
@@ -700,8 +607,6 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
 
       setInput('');
       cliCtxRef.current = { orderId: ctx.orderId };
-      setReadyCloseOnEnter(false);
-      readyCloseOnEnterRef.current = false;
       setLines([
         {
           id: `cli-${++lineSeqRef.current}`,
@@ -743,8 +648,6 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       setTypingCmd(null);
       setModeKind('interactive');
       setSplitCtx(opts?.splitContext ?? null);
-      setReadyCloseOnEnter(false);
-      readyCloseOnEnterRef.current = false;
       cliCtxRef.current = {
         orderId: opts?.contextOrderId,
         droneId: opts?.contextDroneId,
@@ -785,11 +688,10 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
     () => ({
       openInteractive,
       openSplitInteractive,
-      runMatchSequence,
       runOverrideSequence,
       isOpen: () => open && !closing,
     }),
-    [openInteractive, openSplitInteractive, runMatchSequence, runOverrideSequence, open, closing]
+    [openInteractive, openSplitInteractive, runOverrideSequence, open, closing]
   );
 
   // Active order helpers for quick chips, auto-detected overweight banner & Tab completion
@@ -828,8 +730,6 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       const runId = ++runTokenRef.current;
       skipRef.current = false;
       setDrainMs(null);
-      setReadyCloseOnEnter(false);
-      readyCloseOnEnterRef.current = false;
       setInput('');
       if (historyRef.current[0] !== trimmed) {
         historyRef.current = [trimmed, ...historyRef.current].slice(0, 30);
@@ -851,34 +751,63 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       }
       const cmd = (args[0] || '').toLowerCase();
 
-      if (cmd === 'merge' && (!args[1] || args[1] === 'check')) {
-        const pairArg = args[1] === 'check' ? args[2] : args[1];
-        window.dispatchEvent(
-          new CustomEvent('ops:check', {
-            detail: {
-              pair: pairArg || cliCtxRef.current.pairKey || '',
-              report: (line: string, ok: boolean) => appendLine(ok ? 'OK' : 'ERR', ok ? 'ok' : 'err', line, { tone: ok ? 'ok' : 'err' }),
-              onDone: (allPassed: boolean) => {
-                if (allPassed) {
-                  readyCloseOnEnterRef.current = true;
-                  setReadyCloseOnEnter(true);
-                  if (soundOnRef.current) audioRef.current?.chime(true);
-                } else {
-                  readyCloseOnEnterRef.current = false;
-                  setReadyCloseOnEnter(false);
-                  if (soundOnRef.current) audioRef.current?.chime(false);
-                }
-              },
-            },
-          })
-        );
-        setBusy(false);
+      if (cmd === 'pool') {
+        setBusy(true);
+        try {
+          if (args.length !== 2 || args[1] !== 'open' || Object.keys(flags).length) throw new Error('输入 pool open 开通订单池通道');
+          await onOpenPool();
+          if (runId !== runTokenRef.current) return;
+          appendLine('OK', 'ok', '订单池已通', { tone: 'ok' });
+          if (autoCloseRef.current) {
+            await waitOrSkip(1000, runId);
+            if (runId === runTokenRef.current) closeAnimated();
+          }
+        } catch (err) {
+          appendLine('ERR', 'err', err instanceof Error ? err.message : '通道开通失败', { tone: 'err' });
+        } finally { if (runId === runTokenRef.current) setBusy(false); }
+        return;
+      }
+      if (cmd === 'merge') {
+        setBusy(true);
+        try {
+          if (Object.keys(flags).length) throw new Error('请输入 merge rule 500 20 8 或 merge check');
+          if (args[1] === 'rule') {
+            if (args.length === 2) {
+              appendLine('POLICY', 'policy', `当前规则 · ${mergeRule}（邻近距离 m / 最低余电 % / 最多单数）`);
+              return;
+            }
+            const values = args.slice(2);
+            const [distance, battery, limit] = mergeRule.split(' ').slice(2).map(Number);
+            const [m = distance, pct = battery, count = limit] = values.map(Number);
+            if (values.length > 3 || values.some(v => !/^\d+$/.test(v)) ||
+                m < 100 || m > 2000 || pct < 20 || pct > 100 || count < 2 || count > 8) {
+              throw new Error('格式 merge rule 500 20 8 · 距离 100–2000 m，最低余电 20–100%，单数 2–8，均为整数');
+            }
+            await onMergeRule(m, pct, count);
+            if (runId !== runTokenRef.current) return;
+            appendLine('OK', 'ok', `拼单规则已保存 · 邻近 ≤ ${m} m · 余电 ≥ ${pct}% · 最多 ${count} 单`, { tone: 'ok' });
+            if (autoCloseRef.current) {
+              await waitOrSkip(900, runId);
+              if (runId === runTokenRef.current) closeAnimated();
+            }
+          } else if (args[1] === 'check' && args.length === 2) {
+            const item = await onCheckMerge(cliCtxRef.current.pairKey);
+            if (runId !== runTokenRef.current) return;
+            if (soundOnRef.current) audioRef.current?.chime(item.canMerge);
+            closeAnimated(() => onReviewMerge(item));
+          } else throw new Error('输入 merge rule 查看规则，或勾选订单后输入 merge check 校验');
+        } catch (err) {
+          if (runId === runTokenRef.current) appendLine('ERR', 'err', err instanceof Error ? err.message : '拼单操作失败', { tone: 'err' });
+        } finally {
+          if (runId === runTokenRef.current) setBusy(false);
+        }
         return;
       }
       if (!cmd || cmd === 'help' || cmd === '?') {
         appendLine('KERNEL', 'kernel', '── YUNYI-KERNEL-CLI 指令集 ─────────────────────────────────');
-        appendLine('POLICY', 'policy', '  yunyi policy --confirm <auto|manual> --mode <auto|d>   一条指令切换审单与派单模式');
-        appendLine('POLICY', 'policy', '  mode <auto|manual> <auto|d|fly>                        快捷别名（支持单切或双切）');
+        appendLine('POLICY', 'policy', '  pool open             开通订单池通道');
+        appendLine('POLICY', 'policy', '  merge rule 500 20 8   设置邻近距离（米）、最低余电（%）、最多单数');
+        appendLine('POLICY', 'policy', '  merge check           校验订单池勾选的组合');
         appendLine('DIJKSTRA', 'dijkstra', '  yunyi match --order <ID> --algo dijkstra-64 --gates 5  五约束亮灯撮合');
         appendLine('AUDIT-TX', 'audit', '  yunyi dispatch override --order <ID> --drone <Dxx>     经营特批派单（跳过第⑤项）');
         appendLine('SOLVER-4C', 'solver', '  yunyi split --order <ID> --batches <N> [--exec]        超载四约束拆单（指定拆 N 批）');
@@ -1012,114 +941,6 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
         return;
       }
 
-      // --- Scene 4: 一条命令切换模式 ---
-      if (cmd === 'policy' || cmd === 'mode') {
-        setBusy(true);
-        try {
-          const subArgs = args.slice(1).filter((a) => a.toLowerCase() !== 'set');
-          let nextAutoConfirm: boolean | undefined;
-          let nextDispatchMode: 'auto' | 'confirm_b' | undefined;
-
-          const confirmFlag = flags.confirm ?? flags.c;
-          const modeFlag = flags.mode ?? flags.dispatch ?? flags.m;
-
-          const parseConfirmVal = (v: string): boolean | undefined => {
-            const s = v.toLowerCase();
-            if (['auto', 'on', 'true', '1', '自动', '自动确认'].includes(s)) return true;
-            if (['manual', 'off', 'false', '0', '手动', '人工'].includes(s)) return false;
-            return undefined;
-          };
-
-          const parseModeVal = (v: string): 'auto' | 'confirm_b' | undefined => {
-            const s = v.toLowerCase();
-            if (['auto', 'fly', 'flight', 'mode1', 'm1', '1', '自动飞行', '模式一'].includes(s)) return 'auto';
-            if (['confirm_b', 'b', 'role_b', 'roleb', 'd', 'role_d', 'roled', '派给d岗', 'mode2', 'm2', '2', '派给b岗', '模式二'].includes(s)) return 'confirm_b';
-            return undefined;
-          };
-
-          if (typeof confirmFlag === 'string') nextAutoConfirm = parseConfirmVal(confirmFlag);
-          if (typeof modeFlag === 'string') nextDispatchMode = parseModeVal(modeFlag);
-
-          // Positional shortcuts:
-          // mode manual b / mode auto fly / mode auto auto / mode b / mode fly / mode manual
-          if (nextAutoConfirm === undefined && nextDispatchMode === undefined && subArgs.length > 0) {
-            if (subArgs.length >= 2) {
-              nextAutoConfirm = parseConfirmVal(subArgs[0]);
-              nextDispatchMode = parseModeVal(subArgs[1]);
-            } else {
-              const only = subArgs[0].toLowerCase();
-              if (['b', 'confirm_b', 'role_b', 'roleb', 'd', 'role_d', 'roled', '派给d岗', 'mode2', 'm2', 'fly', 'flight', 'mode1', 'm1'].includes(only)) {
-                nextDispatchMode = parseModeVal(only);
-              } else {
-                nextAutoConfirm = parseConfirmVal(only);
-              }
-            }
-          }
-
-          if (nextAutoConfirm === undefined && nextDispatchMode === undefined) {
-            appendLine(
-              'ERR',
-              'err',
-              '参数无法识别。示例：yunyi policy --confirm manual --mode d  或  mode auto fly',
-              { tone: 'err' }
-            );
-            if (soundOnRef.current) audioRef.current?.chime(false);
-            setBusy(false);
-            return;
-          }
-
-          const changes: { autoConfirm?: boolean; defaultDispatchMode?: 'auto' | 'confirm_b' } = {};
-          if (nextAutoConfirm !== undefined) changes.autoConfirm = nextAutoConfirm;
-          if (nextDispatchMode !== undefined) changes.defaultDispatchMode = nextDispatchMode;
-
-          appendLine('POLICY', 'policy', 'Patching dispatch kernel strategy table (/api/orders/confirm-mode)...');
-          await waitOrSkip(140, runId);
-          if (runId !== runTokenRef.current) return;
-
-          await onChangePolicy(changes);
-          if (runId !== runTokenRef.current) return;
-
-          const effConfirm = nextAutoConfirm ?? autoConfirm;
-          const effMode = nextDispatchMode ?? dispatchMode;
-          const sig = makeSigHash(`POL:${effConfirm}:${effMode}`);
-
-          if (nextAutoConfirm !== undefined) {
-            appendLine(
-              'POLICY',
-              'policy',
-              `confirm_strategy: ${autoConfirm ? '自动撮合' : '人工审单'} → ${effConfirm ? '✓ 自动确认+撮合' : '✋ 手动确认订单'}`
-            );
-          }
-          if (nextDispatchMode !== undefined) {
-            appendLine(
-              'POLICY',
-              'policy',
-              `dispatch_mode:    ${dispatchMode === 'confirm_b' ? '模式二·派给D岗' : '模式一·自动飞行'} → ${
-                effMode === 'confirm_b' ? '模式二·派给D岗' : '模式一·自动飞行'
-              }`
-            );
-          }
-          appendLine('OK', 'ok', `Dispatch policy hot-reloaded · sig=${sig}`, { tone: 'ok' });
-          if (soundOnRef.current) audioRef.current?.chime(true);
-
-          if (autoCloseRef.current) {
-            const pauseMs = 760;
-            setDrainMs(pauseMs);
-            await waitOrSkip(pauseMs, runId);
-            if (runId !== runTokenRef.current) return;
-            closeAnimated();
-            return;
-          }
-        } catch (err) {
-          if (runId !== runTokenRef.current) return;
-          appendLine('ERR', 'err', err instanceof Error ? err.message : '策略切换失败', { tone: 'err' });
-          if (soundOnRef.current) audioRef.current?.chime(false);
-        } finally {
-          if (runId === runTokenRef.current) setBusy(false);
-        }
-        return;
-      }
-
       // --- Scene 3: 超载拆单（支持指定拆 x 批） ---
       if (cmd === 'split') {
         setBusy(true);
@@ -1235,7 +1056,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
         try {
           const orderId =
             (typeof (flags.order ?? flags.o) === 'string' ? String(flags.order ?? flags.o) : '') ||
-            args.slice(1).find((a) => /^O\d+/i.test(a)) ||
+            args.slice(1).find((a) => orders.some(o => o.id === a)) ||
             cliCtxRef.current.orderId ||
             pendingOrders[0]?.id ||
             '';
@@ -1245,30 +1066,14 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
             setBusy(false);
             return;
           }
-          appendLine('KERNEL', 'kernel', `Mounting Pengchengba 9-vertex airspace mesh · 1-Gate(用途/空域/UOM实名) + 5-Constraints · order=${orderId}`);
-          await waitOrSkip(140, runId);
+          appendLine('GATE-00', 'gate', `订单 ${orderId} · 核验用途清单、适飞空域、UOM 实名与持证情况`);
+          const data = await onOpenMatchOrder(orderId, 'compliance');
           if (runId !== runTokenRef.current) return;
-          appendLine('DIJKSTRA', 'dijkstra', `Running Compliance Gate + 6:4 Dijkstra 5-Gate evaluation for ${orderId}...`);
-          const data = await onOpenMatchOrder(orderId);
-          if (runId !== runTokenRef.current) return;
-          const cands = data.candidates || [];
-          const okCnt = cands.filter((c) => !c.reject).length;
-          const ovrCnt = cands.filter((c) => c.businessOverrideEligible).length;
-          const top = cands[0];
-          const comp = data.complianceSummary;
-          if (comp && !comp.purpose.ok) {
-            appendLine('ERR', 'err', `COMPLIANCE BLOCKED: ${comp.purpose.reason} · opening cockpit`, { tone: 'err' });
-          } else {
-            appendLine(
-              okCnt > 0 ? 'OK' : 'WARN',
-              okCnt > 0 ? 'ok' : 'warn',
-              okCnt > 0
-                ? `Gate(UOM ${comp?.realnamePassCount ?? cands.length}/${cands.length}) + 5-Constraints · ${okCnt} full-pass · top=${top?.drone || '—'} · sig=${makeSigHash(orderId)}`
-                : `Gate(UOM ${comp?.realnamePassCount ?? cands.length}/${cands.length}) · ${ovrCnt} override-ready · top=${top?.drone || '—'} · sig=${makeSigHash(orderId)}`,
-              { tone: okCnt > 0 ? 'ok' : 'warn' }
-            );
-          }
-          if (soundOnRef.current) audioRef.current?.chime(true);
+          const allowed = Boolean(data.complianceSummary?.ok);
+          appendLine(allowed ? 'OK' : 'ERR', allowed ? 'ok' : 'err',
+            allowed ? '合规闸门通过，请在指挥舱按回车开始五约束撮合' : '合规闸门拦截，未启动五约束撮合',
+            { tone: allowed ? 'ok' : 'err' });
+          if (soundOnRef.current) audioRef.current?.chime(allowed);
           const pauseMs = 460;
           setDrainMs(pauseMs);
           await waitOrSkip(pauseMs, runId);
@@ -1292,7 +1097,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           const rest = cmd === 'dispatch' ? args.slice(2) : args.slice(1);
           const orderId =
             (typeof (flags.order ?? flags.o) === 'string' ? String(flags.order ?? flags.o) : '') ||
-            rest.find((a) => /^O\d+/i.test(a)) ||
+            rest.find(a => orders.some(o => o.id === a)) ||
             cliCtxRef.current.orderId ||
             pendingOrders[0]?.id ||
             '';
@@ -1311,7 +1116,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           }
           if (!droneId) {
             appendLine('GATE-4', 'gate', `Scanning 1-Gate + 4 hard safety gates for ${orderId} to select optimal override UAV...`);
-            const scored = await onOpenMatchOrder(orderId);
+            const scored = await onOpenMatchOrder(orderId, 'match');
             if (runId !== runTokenRef.current) return;
             const ovrPick = (scored.candidates || []).find((c) => c.businessOverrideEligible);
             if (!ovrPick) {
@@ -1386,12 +1191,12 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       idleDroneCount,
       isMeltdown,
       maxPayloadCap,
-      onChangePolicy,
+      mergeRule, onMergeRule, onCheckMerge, onReviewMerge,
       onCompleteMatch,
       onConfirmSplit,
       onExecuteOverride,
       onImportALedger,
-      onOpenMatchOrder,
+      onOpenPool, onOpenMatchOrder,
       onOpenSplitPlan,
       onPreviewSplit,
       onRunRuleBase,
@@ -1405,10 +1210,11 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
     ]
   );
 
-  // Escape handler + silent 1-8 numeric hotkeys when CLI is open and input is not focused
+  // Escape and numeric shortcuts outside the command input.
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest('dialog[open]')) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -1418,18 +1224,6 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
         } else {
           closeAnimated();
         }
-        return;
-      }
-      if (e.key === 'Enter' && readyCloseOnEnterRef.current && !busy) {
-        const target = e.target as HTMLElement | null;
-        if (target && target.tagName === 'INPUT' && (target as HTMLInputElement).value.trim()) {
-          return;
-        }
-        e.preventDefault();
-        e.stopPropagation();
-        readyCloseOnEnterRef.current = false;
-        setReadyCloseOnEnter(false);
-        closeAnimated();
         return;
       }
       if (modeKind !== 'interactive' || busy) return;
@@ -1451,10 +1245,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       const cmds: Record<number, string | null> = {
         0: 'yunyi merge check',
         9: 'yunyi orders',
-        1: 'yunyi policy --confirm manual --mode d',
-        2: 'yunyi policy --confirm auto --mode auto',
-        3: 'yunyi policy --confirm manual --mode auto',
-        4: 'yunyi policy --confirm auto --mode d',
+        1: 'merge rule',
         5: pId ? `yunyi match --order ${pId} --algo dijkstra-64 --gates 5` : null,
         6: pId ? `yunyi dispatch override --order ${pId} --bypass gate5-margin --audit` : null,
         7: 'yunyi fleet import --source a-ledger --bind-pilot --uom-check',
@@ -1474,12 +1265,6 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
   function handleInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (!input.trim() && readyCloseOnEnterRef.current && !busy) {
-        readyCloseOnEnterRef.current = false;
-        setReadyCloseOnEnter(false);
-        closeAnimated();
-        return;
-      }
       void executeCommand(input);
       return;
     }
@@ -1508,17 +1293,15 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       e.preventDefault();
       const trimmed = input.trimStart();
       if (!trimmed) {
-        setInput('yunyi policy --confirm manual --mode d');
+        setInput(cliCtxRef.current.pairKey ? 'merge check' : mergeRule);
         return;
       }
       const lower = trimmed.toLowerCase();
       const firstOverweight = splitCtx?.orderId || overweightOrders[0]?.id || 'O000001';
       const firstPending = pendingOrders[0]?.id || 'O000001';
       const candidates = [
-        'yunyi policy --confirm manual --mode d',
-        'yunyi policy --confirm auto --mode auto',
-        'yunyi policy --confirm manual --mode auto',
-        'yunyi policy --confirm auto --mode d',
+        mergeRule,
+        'merge check',
         `yunyi split --order ${firstOverweight} --batches ${splitCtx?.suggestedBatches || 3} --constraints 4`,
         `yunyi match --order ${firstPending} --algo dijkstra-64 --gates 5`,
         `yunyi dispatch override --order ${firstPending} --drone D02 --bypass gate5-margin --audit`,
@@ -1698,7 +1481,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
               <button
                 type="button"
                 className={`dcli-icon-btn${autoCloseEnabled ? ' is-on' : ''}`}
-                title="执行策略/拆单命令后自动收起终端"
+                title="执行拆单命令后自动收起终端"
                 onClick={() => setAutoCloseEnabled((v) => !v)}
               >
                 {autoCloseEnabled ? '⚡ 自动收起' : '📌 驻留'}
@@ -1837,11 +1620,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
                 disabled={busy}
                 spellCheck={false}
                 autoComplete="off"
-                placeholder={
-                  readyCloseOnEnter
-                    ? '五项校验已全部通过 · 直接按回车（Enter）即可关闭终端'
-                    : '请输入指令，按 Enter 执行'
-                }
+                placeholder="请输入指令，按 Enter 执行"
                 onChange={(e) => {
                   setInput(e.target.value);
                   if (soundOnRef.current) audioRef.current?.tick();
@@ -1859,38 +1638,11 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
             </div>
 
             <div className="dcli-quick-bar">
-
-              <button
-                type="button"
-                className="dcli-quick-chip"
-                disabled={busy}
-                onClick={() => void executeCommand('yunyi policy --confirm manual --mode d', { animatedType: true })}
-              >
-                <em>模式</em> 手动审单 + 派给D岗
-              </button>
-              <button
-                type="button"
-                className="dcli-quick-chip"
-                disabled={busy}
-                onClick={() => void executeCommand('yunyi policy --confirm auto --mode auto', { animatedType: true })}
-              >
-                <em>模式</em> 自动撮合 + 自动飞行
-              </button>
-              <button
-                type="button"
-                className="dcli-quick-chip"
-                disabled={busy}
-                onClick={() => void executeCommand('yunyi policy --confirm manual --mode auto', { animatedType: true })}
-              >
-                <em>模式</em> 手动审单 + 自动飞行
-              </button>
-              <button
-                type="button"
-                className="dcli-quick-chip"
-                disabled={busy}
-                onClick={() => void executeCommand('yunyi policy --confirm auto --mode d', { animatedType: true })}
-              >
-                <em>模式</em> 自动撮合 + 派给D岗
+              <button type="button" className="dcli-quick-chip" disabled={busy}
+                onClick={() => { setInput('pool open'); inputRef.current?.focus(); }}>订单池通道接口</button>
+              <button type="button" className="dcli-quick-chip" disabled={busy}
+                onClick={() => void executeCommand(/^(?:yunyi\s+)?merge\s+rule\s+/i.test(input.trim()) ? input : mergeRule)}>
+                拼单规则
               </button>
               {firstOverweight && (
                 <button
@@ -1959,7 +1711,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
               >
                 <em>底座</em> 规则底座
               </button>
-              <button className="dcli-quick-chip" disabled={busy} onClick={()=>void executeCommand('yunyi merge check')}>0 · 拼载并校验</button>
+              <button className="dcli-quick-chip" disabled={busy} onClick={()=>void executeCommand('yunyi merge check')}>0 · 拼单并校验</button>
             </div>
           </div>
         )}

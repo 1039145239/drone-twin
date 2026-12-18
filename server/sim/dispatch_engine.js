@@ -19,6 +19,10 @@ const { evaluateCargoPurpose } = require('../../shared/compliance.mjs');
 const { defaultUnitCostForModel } = require('../../src/droneProfileFields.mjs');
 const {
   state,
+  requireOrderPool,
+  weatherHeldIds,
+  nextOrderId,
+  addPoolOrders,
   DISTANCE_SCALE,
   CRUISE_MPS,
   BATTERY_PER_M,
@@ -73,6 +77,7 @@ function scoreCandidates(order, {
   modelCosts = state.modelCosts,
   droneYearSorties = state.droneYearSorties,
   reservedDroneId = null,
+  eligible = null,
   mode = order.dispatchMode,
 } = {}) {
   const from = state.ports.get(order.from_port);
@@ -95,6 +100,7 @@ function scoreCandidates(order, {
   const cands = [];
 
   for (const d of state.drones.values()) {
+    if (eligible && !eligible.has(d.id)) continue;
     const prof = state.profiles.get(d.id) || {
       model: d.model || 'DJI T100S',
       maxPayloadKg: 50,
@@ -126,7 +132,7 @@ function scoreCandidates(order, {
     const rawTotalDistance = rawDistFrom + rawLegDist + rawReturnDist;
 
     const distFrom = rawDistFrom * DISTANCE_SCALE;
-    const maxEndpointDist = rawMaxEndpointDist * DISTANCE_SCALE;
+    const maxEndpointDist = Math.max(rawMaxEndpointDist * DISTANCE_SCALE, Number(order.extra?.operationRadiusKm || 0) * 1000);
     const totalDistance = rawTotalDistance * DISTANCE_SCALE;
     const maxRadiusM = (prof.radiusKm || 12.0) * 1000;
     const need = rawTotalDistance * BATTERY_PER_M * 1.3;
@@ -409,6 +415,8 @@ async function releaseOrderHold(orderId, mode, { confirmAll = false } = {}) {
   assertPendingOrder(order);
   if (order.confirmStatus !== 'confirmed') throw dispatchConflict('请先人工确认订单');
   if (requiresPayment(order)) throw dispatchConflict('订单尚未支付，不能放行');
+  const purpose = evaluateCargoPurpose(order);
+  if (!purpose.ok) throw dispatchConflict(purpose.reason);
   if (mode != null && !['auto', 'confirm_b'].includes(mode)) throw dispatchConflict('未知派单模式');
 
   const groupId = order.extra?.splitGroupId;
@@ -575,6 +583,7 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
   if(companions.length||order.extra?.mergedFlightId){
     for(const member of [order,...companions]) member.extra={...member.extra,mergedFlightId:taskId};
   }
+  d.dispatchMode = mode;
   d.loadedStops = stops;
   d.mergeIds = stops.length ? [order.id,...stops.map(s=>s.orderId)] : [];
   d.extraPickups = [...new Set(companions.map(o=>o.from_port).filter(id=>id!==order.from_port))];
@@ -645,11 +654,11 @@ function preflightChecks(order, drone) {
   }
   const battery = Number(drone?.battery);
   const healthScore = Number(profile?.healthScore ?? 0);
-  const windMps = state.weatherMeltdown.active ? 17.5 : 2.4;
+  const windMps = state.weatherMeltdown.active ? 12 : 2.4;
   const batteryOk = hasRoute && battery >= Math.max(25, needPct + 8);
   const healthOk = profile?.reviewStatus === 'approved' && healthScore >= B_MIN_HEALTH
     && drone?.phase !== 'fault' && !drone?._faulting && !state.reviewingDrones.has(drone?.id);
-  const windOk = windMps <= 10.7;
+  const windOk = windMps <= 10;
   const nfzClear = hasRoute && nfzRouteOk && !state.weatherMeltdown.active;
   const blockers = [];
   if (!batteryOk) blockers.push('电量校验未通过');
@@ -715,6 +724,7 @@ async function confirmByB(orderId, actor = 'B', taskId) {
     order.bConfirmedAt = Date.now();
   } else {
     order.dispatchMode = 'auto';
+    d.dispatchMode = 'auto';
   }
   d.phase = 'loading';
   d.timer = 2;
@@ -822,7 +832,7 @@ function optimizeSplitPlan(order, { modelCosts = state.modelCosts, requestedBatc
     const rawReturnDist = returnPlan.ok ? returnPlan.distM : rawHomeToTo;
     const rawTotal = rawDistFrom + rawLegDist + rawReturnDist;
     const distFromM = Math.round(rawDistFrom * DISTANCE_SCALE);
-    const maxEndM = Math.max(rawHomeToFrom, rawHomeToTo) * DISTANCE_SCALE;
+    const maxEndM = Math.max(Math.max(rawHomeToFrom, rawHomeToTo) * DISTANCE_SCALE, Number(order.extra?.operationRadiusKm || 0) * 1000);
     const maxRadiusM = (prof.radiusKm || 12.0) * 1000;
     const needPct = Math.round(rawTotal * BATTERY_PER_M * 1.3);
     const minNeed = Math.max(25, needPct + 8);
@@ -1191,7 +1201,12 @@ async function tryDispatch() {
     if (order.status !== 'pending' || order.hold || order._assigning || order._updatingControl || order._splitting) continue;
     const t0 = Date.now();
     const mode = order.dispatchMode || state.defaultDispatchMode;
-    const cands = scoreCandidates(order, { mode });
+    const { summary, eligible } = checkAdmission(order);
+    if (!summary.ok) {
+      state.automaticMatchFailures.set(order, { mode, reason: '合规闸门未通过，请由 C 岗核验' });
+      continue;
+    }
+    const cands = scoreCandidates(order, { mode, eligible });
     const elapsed = Date.now() - t0;
     const best = cands.find((c) => !c.reject);
     if (!best) {
@@ -1216,7 +1231,8 @@ async function tryDispatch() {
 
 // ---- 供 C 岗与农户小程序下单 ----
 function addManualOrder({ from_port, to_port, weight_kg = 20, priority = 'normal', extra = null, hold, mode, confirmStatus }) {
-  const id = 'O' + String(Date.now()).slice(-7) + (extra?.splitIdx ? '-' + extra.splitIdx : '');
+  requireOrderPool();
+  const id = nextOrderId() + (extra?.splitIdx ? '-' + extra.splitIdx : '');
   const effConfirm = confirmStatus || (state.autoConfirmOrders ? 'confirmed' : 'unconfirmed');
   const effHold = effConfirm === 'unconfirmed' ? true : (hold !== undefined ? hold : !state.autoConfirmOrders);
   const effMode = mode || state.defaultDispatchMode || 'auto';
@@ -1234,11 +1250,7 @@ function addManualOrder({ from_port, to_port, weight_kg = 20, priority = 'normal
     paymentStatus: 'unpaid',
     created_at: new Date().toISOString(),
   };
-  state.orders.unshift(order);
-  if (state.orders.length > 60) {
-    const closed = state.orders.findLastIndex((o) => ['delivered', 'cancelled', 'land_transfer'].includes(o.status));
-    if (closed !== -1) state.orders.splice(closed, 1);
-  }
+  addPoolOrders(order);
   order._insertPromise = query(
     `INSERT INTO delivery_order
      (id,priority,from_port,to_port,weight_kg,status,extra,confirm_status,dispatch_hold,dispatch_mode)
@@ -1252,11 +1264,16 @@ function addManualOrder({ from_port, to_port, weight_kg = 20, priority = 'normal
   return order;
 }
 
-async function confirmOrder(orderId, action = 'match', droneId = null, previewMode) {
+async function confirmOrder(orderId, action = 'match', droneId = null, previewMode, phase) {
   const order = await getDispatchOrder(orderId);
   assertPendingOrder(order);
   if (!['match', 'to_b', 'auto_dispatch'].includes(action)) throw new AppError('未知订单确认方式', 400);
   if (action !== 'match' && requiresPayment(order)) throw dispatchConflict('订单尚未支付，不能派单');
+  const { summary } = checkAdmission(order);
+  if (!summary.ok) {
+    if (action === 'match') return { ok: true, order, complianceSummary: summary, candidates: [] };
+    throw dispatchConflict(!summary.purpose.ok ? summary.purpose.reason : '合规闸门未通过，禁止派单');
+  }
   const mode = action === 'to_b' ? 'confirm_b' : action === 'auto_dispatch' ? 'auto' : order.dispatchMode;
   await updatePendingControl(order, { confirmStatus: 'confirmed', hold: true, dispatchMode: mode });
   if (!order.extra?.splitGroupId && Number(order.weight_kg || 0) > getMaxApprovedPayloadKg()) {
@@ -1264,7 +1281,7 @@ async function confirmOrder(orderId, action = 'match', droneId = null, previewMo
   }
 
   if (action === 'match') {
-    return { ok: true, order, candidates: scoreCandidates(order, { mode: previewMode ?? mode }) };
+    return { ok: true, ...await scoreForOrder(orderId, previewMode ?? mode, phase) };
   }
   const cands = scoreCandidates(order, { mode });
   const best = droneId ? cands.find((c) => c.drone === droneId) : cands.find((c) => !c.reject);
@@ -1329,8 +1346,9 @@ async function cancelOrder(orderId, refundOrder) {
   const { cancelledIds, refund } = await orderTransaction(async (tx) => {
     const members = await getOrderGroup(tx, orderId, { lock: true });
     if (!members.length) throw Object.assign(new Error('订单不存在'), { statusCode: 404 });
-    const progress = summarizeFulfillment(members);
+    const progress = summarizeFulfillment(members, weatherHeldIds());
     const ids = members.map((member) => member.id);
+    if (progress.weatherHeld) throw dispatchConflict('订单已派出，正在处理气象工单，无法直接取消');
     if (progress.allCancelled) {
       return { cancelledIds: ids, refund: await refundOrder(tx, members, true) };
     }
@@ -1350,34 +1368,57 @@ async function cancelOrder(orderId, refundOrder) {
   return { ok: true, orderId, cancelledCount: cancelledIds.length, ...refund };
 }
 
-async function scoreForOrder(orderId, mode) {
+// Admission is independent of cost, payload and roster scoring. The same aircraft
+// must satisfy both airspace and credential requirements.
+function checkAdmission(order) {
+  const purpose = evaluateCargoPurpose(order);
+  const from = state.ports.get(order.from_port);
+  const to = state.ports.get(order.to_port);
+  const route = from && to && planSafePath(from, to, { allowStartInside: false });
+  const eligible = new Set();
+  let airspacePassCount = 0;
+  let realnamePassCount = 0;
+  const clear = (a, b) => a && b && ((a.lat === b.lat && a.lon === b.lon) ||
+    planSafePath(a, b, { allowStartInside: false }).ok);
+  for (const d of state.drones.values()) {
+    const prof = state.profiles.get(d.id);
+    if (!prof || !d.home) continue;
+    const cert = prof.uomRegistered !== false && prof.pilotCertified !== false;
+    const air = route?.ok && clear(d, from) && clear(to, d.home) &&
+      !checkProfilePermission(prof, state.ports, [d.home.id, order.from_port, order.to_port],
+        order.extra?.serviceType || 'lift').some(msg => msg?.includes('空域权限'));
+    if (cert) realnamePassCount++;
+    if (air) airspacePassCount++;
+    if (purpose.ok && air && cert) eligible.add(d.id);
+  }
+  return {
+    eligible,
+    summary: {
+      ok: eligible.size > 0, purpose, airspaceOk: airspacePassCount > 0, airspacePassCount,
+      airspaceDetail: airspacePassCount ? '起降点与航线具备适飞条件' : '没有符合空域权限和航线要求的机体',
+      realnamePassCount, compliancePassCount: eligible.size, totalFleet: state.drones.size,
+    },
+  };
+}
+
+async function scoreForOrder(orderId, mode, phase) {
   const order = await getDispatchOrder(orderId);
   assertPendingOrder(order);
+  const admission = checkAdmission(order);
+  if (phase === 'compliance' || !admission.summary.ok) {
+    return { order, candidates: [], complianceSummary: admission.summary };
+  }
   const [modelCosts, droneYearSorties] = await Promise.all([
     loadModelCostMap(query),
     loadYearSortiesByDrone(query),
   ]);
+  assertPendingOrder(order);
   state.modelCosts = modelCosts;
   state.droneYearSorties = droneYearSorties;
-  const candidates = scoreCandidates(order, { modelCosts, droneYearSorties, mode });
-  const purposeCheck = evaluateCargoPurpose(order);
-  const airspacePassCount = candidates.filter((c) => c.compliance?.airspace?.ok).length;
-  const realnamePassCount = candidates.filter((c) => c.compliance?.realname?.ok).length;
-  const compliancePassCount = candidates.filter((c) => c.compliance?.ok).length;
-  return {
-    order,
-    candidates,
-    complianceSummary: {
-      ok: purposeCheck.ok && airspacePassCount > 0 && realnamePassCount > 0,
-      purpose: purposeCheck,
-      airspaceOk: airspacePassCount > 0,
-      airspaceDetail: candidates.find((c) => !c.compliance?.airspace?.ok)?.compliance?.airspace?.detail
-        || '目的地与航线均在彭城坝适飞空域内',
-      realnamePassCount,
-      compliancePassCount,
-      totalFleet: candidates.length,
-    },
-  };
+  const { eligible, summary } = checkAdmission(order);
+  const candidates = summary.ok ? scoreCandidates(order, { modelCosts, droneYearSorties, mode,
+    eligible: phase === 'match' ? eligible : null }) : [];
+  return { order, candidates, complianceSummary: summary };
 }
 
 async function dispatchManual(orderId, droneId, mode = 'auto', { businessOverride = false } = {}) {
@@ -1423,6 +1464,7 @@ async function redispatch(orderId) {
 
 // ---------------- 订单生成 ----------------
 async function maybeNewOrder() {
+  if (!state.orderPoolOpen) return;
   const now = Date.now();
   const pendingCount = state.orders.filter((o) => o.status === 'pending').length;
   const due = now - state.lastOrderGen >= NEW_ORDER_MS;

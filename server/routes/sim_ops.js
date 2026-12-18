@@ -1,5 +1,6 @@
 const { query, testConnection } = require('../db');
 const sim = require('../sim');
+const { advanceWeatherOrder } = require('../sim/physics_loop');
 const { getFullAnalytics, getOperationalMonitor, getDroneHealthProfile } = require('../analytics');
 const { writeAuditLog } = require('../d_service');
 const { maskPhone } = require('../miniapp_users');
@@ -275,6 +276,9 @@ function createSimOpsRoutes({ getStreamStats }) {
       return r;
     },
 
+    '/api/weather/issue': ({ incidentId }) => advanceWeatherOrder('issue', incidentId),
+    '/api/weather/plan': ({ incidentId }) => advanceWeatherOrder('plan', incidentId),
+    '/api/weather/publish': ({ incidentId }) => advanceWeatherOrder('publish', incidentId),
     '/api/weather/meltdown': async (body) => sim.setWeatherMeltdown(!!body?.active, body?.reason),
 
     '/api/a/drone/create': async (body) => {

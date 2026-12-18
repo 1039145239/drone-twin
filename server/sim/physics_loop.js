@@ -123,7 +123,7 @@ function transitionAfterDelivery(d, destPort) {
     d.phase = 'landing';
     return;
   }
-  if (state.fleetPolicy?.manualTakeoffGate && !state.weatherMeltdown.active && destPort) {
+  if (d.dispatchMode !== 'auto' && state.fleetPolicy?.manualTakeoffGate && !state.weatherMeltdown.active && destPort) {
     d.parkPort = destPort;
     d.landedAway = false;
     d.from = null;
@@ -175,7 +175,8 @@ async function recordDelivery(d, order) {
   const wasManual = d.phase === 'manual';
   if (d._arrival?.taskId !== taskId) d._arrival = { taskId, at: new Date() };
   const arrivedAt = d._arrival.at;
-  d._recordingArrival = true;
+  const arrival = Promise.withResolvers();
+  d._recordingArrival = arrival.promise;
   try {
     const updated = await query(
       `UPDATE task t JOIN delivery_order o ON o.id=t.order_id
@@ -226,6 +227,7 @@ async function recordDelivery(d, order) {
     d._arrivalRetryAt = Date.now() + 1000;
     log.warn({ err: e, orderId: order.id }, 'delivery write failed');
   } finally {
+    arrival.resolve();
     delete d._recordingArrival;
   }
 }
@@ -425,7 +427,7 @@ function step(d, dt) {
         d.vz = 0;
       }
       if (d.timer <= 0 && !state.weatherMeltdown.active) {
-        if (state.fleetPolicy?.manualTakeoffGate) {
+        if (d.dispatchMode !== 'auto' && state.fleetPolicy?.manualTakeoffGate) {
           d.phase = 'awaiting_takeoff';
           d.stage = d.stage || 'loading_cargo';
           d.alt = 0;
@@ -814,8 +816,8 @@ function checkOperationalTimers(now) {
       flagDeliveryTimeout(o, arrival?.at.getTime() ?? now);
     }
   }
-  if (state.weatherMeltdown.active && state.weatherMeltdown.landBatches.length) {
-    const elapsedSec = Math.max(0, (now - state.weatherMeltdown.startedAt) / 1000);
+  if (state.weatherMeltdown.active && state.weatherMeltdown.stage === 'published' && state.weatherMeltdown.landBatches.length) {
+    const elapsedSec = Math.max(0, (now - state.weatherMeltdown.publishedAt) / 1000);
     for (const b of state.weatherMeltdown.landBatches) {
       b.done = Math.min(b.total, Math.floor(elapsedSec / 6) + (b.total > 0 ? 1 : 0));
       b.remainSec = Math.max(0, (b.total - b.done) * 6);
@@ -1622,10 +1624,28 @@ async function handleFaultBAction(incidentId, action) {
 }
 
 // ---- 气象突变熔断：全场停飞返航 + 吊运转陆运 / 农飞顺延 ----
-async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时强对流预警') {
+let weatherBusy = false;
+async function weatherChange(run) {
+  if (weatherBusy) throw new AppError('气象工单正在更新，请稍后重试', 409);
+  weatherBusy = true;
+  try { return await run(); } finally { weatherBusy = false; }
+}
+
+function setWeatherMeltdown(active, reason) {
+  return weatherChange(() => applyWeatherMeltdown(active, reason));
+}
+
+async function applyWeatherMeltdown(active, reason = '阵风12米/秒，超过低空作业任务10米/秒的熔断阈值') {
+  if (active && state.weatherMeltdown.active) {
+    const { landRoutes = [], totalAffected, freightCount = 0 } = state.weatherMeltdown;
+    return { ok: true, active: true, timeScale: state.timeScale, recalled: 0,
+      liftAffected: freightCount, agriAffected: totalAffected - freightCount, landRoutes };
+  }
   state.weatherMeltdown.active = !!active;
   state.weatherMeltdown.reason = active ? reason : '';
   if (!active) {
+    Object.assign(state.weatherMeltdown, { stage: null, incidentId: null, freightCount: 0, publishedAt: null });
+    state.weatherMeltdown.totalAffected = 0;
     state.weatherMeltdown.landBatches = [];
     state.weatherMeltdown.landRoutes = [];
     state.weatherMeltdown.etaCommitText = '';
@@ -1669,18 +1689,30 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
   if (Number(state.timeScale || 1) < 3) {
     state.timeScale = 3;
   }
-  // Wait for assignments already committing so they can be recalled with the rest of the fleet.
-  const assignments = [...state.drones.values()].map((d) => d._assigning).filter(Boolean);
+  // Finish concurrent dispatches and deliveries before capturing outstanding flight legs.
+  const assignments = [...state.drones.values()].flatMap(d => [d._assigning, d._recordingArrival]).filter(Boolean);
   if (assignments.length) {
     await Promise.all(assignments);
     if (!state.weatherMeltdown.active) return { ok: true, active: false };
   }
   let recalled = 0;
   const writes = [];
+  const activeOrders = new Map();
   for (const d of state.drones.values()) {
-    if(d.loadedStops?.length)releaseRemainingStops(d);
     const normalReturn = d.phase === 'returning' && !d.faultFrozen && !d.faultIncidentId;
-    if (!normalReturn && !['enroute', 'takeoff', 'loading', 'awaiting_b', 'awaiting_takeoff', 'manual', 'hovering'].includes(d.phase)) continue;
+    if (!normalReturn && !['enroute', 'takeoff', 'loading', 'awaiting_b', 'awaiting_takeoff', 'manual', 'hovering', 'delivering'].includes(d.phase)) continue;
+    // Capture unfinished stops before clearing the aircraft. Do not release them back to the pool.
+    if (!normalReturn && d.orderId && d.taskId) {
+      activeOrders.set(d.orderId, d.id);
+      for (const stop of d.loadedStops || []) {
+        activeOrders.set(stop.orderId, d.id);
+        writes.push(query("UPDATE task SET status='aborted' WHERE id=? AND status='assigned'",
+          [stop.taskId]).catch(reportStateWriteFailure));
+      }
+    }
+    d.loadedStops = [];
+    d.extraPickups = [];
+    d.mergeIds = [];
     const { taskId } = d;
     d.orderId = null;
     d.taskId = null;
@@ -1706,8 +1738,8 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
     if (taskId) {
       writes.push(query(
         `UPDATE drone d JOIN task t ON t.id=d.current_task_id AND t.drone_id=d.id
-         SET d.current_task_id=NULL, t.status='aborted'
-         WHERE d.id=? AND t.id=? AND t.status IN ('assigned','takeoff','enroute','returning')`,
+         SET d.current_task_id=NULL, t.status=IF(t.status='arrived','done','aborted')
+         WHERE d.id=? AND t.id=? AND t.status IN ('assigned','takeoff','enroute','returning','arrived')`,
         [d.id, taskId]
       ).then(({ affectedRows }) => {
         if (affectedRows && d.persistedTaskId === taskId) d.persistedTaskId = null;
@@ -1718,88 +1750,90 @@ async function setWeatherMeltdown(active, reason = '阵风 8 级超限 · 短时
 
   const liftAffected = [];
   const agriAffected = [];
-  const landRoutes = [];
-  const pushedAt = new Date().toISOString();
   for (const o of state.orders) {
-    if (['pending', 'assigned', 'in_flight', 'awaiting_b'].includes(o.status)) {
-      const svc = o.extra?.serviceType || 'lift';
-      o.assignedDrone = null;
-      if (svc === 'lift') {
-        const fp = state.ports.get(o.from_port);
-        const tp = state.ports.get(o.to_port);
-        const rawM = fp && tp ? haversine(fp.lat, fp.lon, tp.lat, tp.lon) : 1200;
-        const etaMinutes = Math.max(15, Math.min(45, Math.round(14 + (rawM / 1000) * 9)));
-        const etaCommitText = `预计 ${etaMinutes} 分钟内由地面接驳车沿村道送达（机器停飞，订单持续有效）`;
-        o.status = 'land_transfer';
-        o.landBatch = '村镇接驳班线 01 · 立即转陆运';
-        o.extra = {
-          ...(o.extra || {}),
-          landTransfer: {
-            active: true,
-            batchNo: '村镇接驳班线 01',
-            departText: '立即发车 · 沿彭城坝公路接驳',
-            etaMinutes,
-            etaCommitText,
-            pushedAt,
-            reason: '气象大风熔断 · 无人机停飞，货流自动转陆运兜底',
-          },
-        };
-        liftAffected.push(o.id);
-        landRoutes.push({
-          orderId: o.id,
-          fromPort: o.from_port,
-          toPort: o.to_port,
-          fromName: fp?.name || o.from_port,
-          toName: tp?.name || o.to_port,
-          etaMinutes,
-          etaCommitText,
-          batchNo: '村镇接驳班线 01',
-        });
-        // 机器停了，订单还在：不置 cancelled，保留有效订单并写入转陆运元数据供小程序同步
-        writes.push(query(
-          "UPDATE delivery_order SET status='pending', dispatch_hold=1, extra=? WHERE id=? AND status IN ('pending','assigned','in_flight')",
-          [JSON.stringify(o.extra), o.id]
-        ).catch(reportStateWriteFailure));
-      } else {
-        o.status = 'weather_postponed';
-        o.reason = '气象顺延·待复飞改期';
-        agriAffected.push(o.id);
-        writes.push(query(
-          "UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('pending','assigned','in_flight')",
-          [o.id]
-        ).catch(reportStateWriteFailure));
-      }
-      o.hold = true;
-    }
+    if (activeOrders.get(o.id) !== o.assignedDrone || !activeOrders.has(o.id) ||
+        !['assigned', 'in_flight', 'awaiting_b'].includes(o.status)) continue;
+    const freight = ['lift', 'downlink'].includes(o.extra?.serviceType || 'lift');
+    (freight ? liftAffected : agriAffected).push(o.id);
+    Object.assign(o, {
+      assignedDrone: null, hold: true, status: 'weather_postponed',
+      reason: freight ? '气象停飞 · 待安排接驳' : '气象顺延 · 待复飞改期',
+    });
+    writes.push(query("UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('pending','assigned','in_flight')",
+      [o.id]).catch(reportStateWriteFailure));
   }
-  const etaCommitSummary = landRoutes.length
-    ? `时效承诺已同步推送客户小程序：${landRoutes.length} 单货流转陆运，预计 ${Math.max(...landRoutes.map((r) => r.etaMinutes))} 分钟内送达`
-    : '时效承诺已同步推送客户小程序：低空停飞期间新单自动启用村道陆运兜底';
-  state.weatherMeltdown.totalAffected = liftAffected.length + agriAffected.length;
-  state.weatherMeltdown.etaCommitText = etaCommitSummary;
-  state.weatherMeltdown.landRoutes = landRoutes;
-  state.weatherMeltdown.landBatches = liftAffected.length
-    ? [{
-      batchNo: '村镇接驳班线 01',
-      departText: '立即沿村道发车',
-      etaCommitText: etaCommitSummary,
-      total: liftAffected.length,
-      done: 0,
-      remainSec: liftAffected.length * 6,
-      orders: liftAffected,
-    }]
-    : [];
   await Promise.all(writes);
+  const incidentId = require('node:crypto').randomUUID();
+  Object.assign(state.weatherMeltdown, {
+    incidentId, stage: 'alert', freightCount: liftAffected.length,
+    totalAffected: liftAffected.length + agriAffected.length, etaCommitText: '', landRoutes: [], landBatches: [],
+  });
+  pushAlert('critical', 'WEATHER_MELTDOWN', '气象熔断 · 暂停低空作业',
+    `召回 ${recalled} 架，${liftAffected.length} 单配送待安排接驳，${agriAffected.length} 单农飞顺延`, null, null);
+  return { ok: true, active: true, incidentId, timeScale: state.timeScale, recalled,
+    liftAffected: liftAffected.length, agriAffected: agriAffected.length, landRoutes: [] };
+}
 
-  pushAlert(
-    'critical',
-    'WEATHER_MELTDOWN',
-    '气象熔断 · 运力红锁 · 货流转陆运',
-    `已安全召回 ${recalled} 架机返回就近降落点；${liftAffected.length} 单吊运保留并转橙色公路陆运（时效承诺已推送小程序），${agriAffected.length} 单农飞自动顺延`,
-    null,
-    null
-  );
-  return { ok: true, active: true, timeScale: state.timeScale, recalled, liftAffected: liftAffected.length, agriAffected: agriAffected.length, landRoutes };
+function advanceWeatherOrder(action, incidentId) {
+  return weatherChange(async () => {
+    const w = state.weatherMeltdown;
+    const next = { issue: 'issued', plan: 'planned', publish: 'published' };
+    const required = { issue: 'alert', plan: 'issued', publish: 'planned' };
+    if (!w.active || !incidentId || w.incidentId !== incidentId) throw new AppError('气象工单已失效，请刷新', 409);
+    if (w.stage === next[action]) return { ok: true, stage: w.stage };
+    if (!required[action] || w.stage !== required[action]) throw new AppError('请按下发、规划、同步的顺序处理工单', 409);
+    if (action === 'issue') {
+      pushAlert('warn', 'WEATHER_ISSUED', 'C 岗已下发降级工单', `${w.freightCount} 单配送待 D 岗规划`);
+    } else if (action === 'plan') {
+      const freight = state.orders.filter(o => o.status === 'weather_postponed' &&
+        ['lift', 'downlink'].includes(o.extra?.serviceType || 'lift'));
+      if (!freight.length || freight.length !== w.freightCount) throw new AppError('无可转运订单或任务已变化', 409);
+      const batches = new Map();
+      const routes = freight.map(o => {
+        const from = state.ports.get(o.from_port), to = state.ports.get(o.to_port);
+        if (!from || !to || from.id === to.id) throw new AppError('转运站点无效，无法规划路线', 409);
+        const key = JSON.stringify([o.extra?.wave || '', from.id]);
+        if (!batches.has(key)) {
+          const batchNo = `${o.extra?.wave || '村镇接驳'} · 班次 ${String(batches.size + 1).padStart(2, '0')}`;
+          batches.set(key, { batchNo, orders: [], total: 0, done: 0, remainSec: 0 });
+        }
+        const batch = batches.get(key);
+        batch.orders.push(o.id);
+        batch.total++;
+        batch.remainSec += 6;
+        const km = haversine(from.lat, from.lon, to.lat, to.lon) / 1000;
+        return { orderId: o.id, batchNo: batch.batchNo, fromPort: from.id, toPort: to.id,
+          fromName: from.name, toName: to.name, etaMinutes: Math.max(15, Math.min(45, Math.round(14 + km * 9))) };
+      });
+      w.landRoutes = routes;
+      w.landBatches = [...batches.values()];
+    } else {
+      const pushedAt = new Date().toISOString();
+      const updates = w.landRoutes.map(route => {
+        const order = state.orders.find(o => o.id === route.orderId && o.status === 'weather_postponed');
+        if (!order) throw new AppError('订单状态已变化，不能同步', 409);
+        const etaCommitText = `预计 ${route.etaMinutes} 分钟内由地面接驳车沿村道送达`;
+        const landTransfer = { active: true, batchNo: route.batchNo, etaMinutes: route.etaMinutes,
+          etaCommitText, pushedAt, reason: '气象熔断 · 地面接驳' };
+        return { order, extra: { ...order.extra, landTransfer } };
+      });
+      await transaction(async tx => {
+        for (const { order, extra } of updates) {
+          const result = await tx("UPDATE delivery_order SET extra=? WHERE id=? AND status='pending' AND dispatch_hold=1",
+            [JSON.stringify(extra), order.id]);
+          if (!result.affectedRows) throw new AppError('订单状态已变化，未推送时效承诺', 409);
+        }
+      });
+      for (const { order, extra } of updates) {
+        Object.assign(order, { status: 'land_transfer', extra, landBatch: extra.landTransfer.batchNo, reason: null });
+      }
+      w.publishedAt = Date.now();
+      w.etaCommitText = '已同步陆运时效承诺，具体时间请查看订单详情';
+      pushAlert('info', 'WEATHER_PUBLISHED', 'D 岗已同步时效承诺', `${updates.length} 单已转陆运`);
+    }
+    w.stage = next[action];
+    return { ok: true, stage: w.stage };
+  });
 }
 
 function setFleetPolicy(patch = {}) {
@@ -1977,6 +2011,7 @@ module.exports = {
   handleFaultCAction,
   handleFaultBAction,
   setWeatherMeltdown,
+  advanceWeatherOrder,
   setFleetPolicy,
   fleetBatchCommand,
   drainPendingRecoveries,

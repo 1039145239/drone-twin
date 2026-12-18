@@ -66,6 +66,8 @@ Page({
       const fromPt = o.from;
       const toPt = o.to;
 
+      const postponed = o.status === 'weather_postponed';
+      const transfer = o.status === 'land_transfer';
       const stageKey = o.status === 'delivered' ? 'delivered' : (d && (d.stage || d.status)) || o.status;
       const distM = o.status === 'delivered' ? 0 : t.distToDestM;
       const distNum = distM == null ? '--' : distM >= 1000 ? (distM / 1000).toFixed(2) : String(Math.round(distM));
@@ -143,9 +145,10 @@ Page({
         markers,
         polyline,
         includePoints,
-        distBadge: o.status === 'delivered' ? '已送达' : `距终点 ${distShort}`,
-        stageTitle: o.splitCount > 1 && t.stageLabel ? t.stageLabel : STAGE_TEXT[stageKey] || '无人机实时执行中',
+        distBadge: postponed ? '等待调度安排' : transfer ? '已转陆运' : o.status === 'delivered' ? '已送达' : `距终点 ${distShort}`,
+        stageTitle: postponed ? '气象停飞' : transfer ? '地面接驳中' : o.splitCount > 1 && t.stageLabel ? t.stageLabel : STAGE_TEXT[stageKey] || '无人机实时执行中',
         etaText:
+          postponed || transfer ? t.stageLabel :
           o.status === 'delivered'
             ? '任务已完成，感谢使用云翼农飞'
             : t.etaSec != null
@@ -154,7 +157,7 @@ Page({
         distNum,
         distUnit,
         progressPct: t.progressPct || 8,
-        droneText: d ? `${d.id} (T100S)` : '智能匹配中',
+        droneText: postponed || transfer ? '暂停飞行' : d ? `${d.id} (T100S)` : '智能匹配中',
         altSpdText: d ? `${Math.round(d.alt || 0)}m · ${(d.speedMps || 0).toFixed(1)}m/s` : '--',
         battText: d ? `${Math.round(d.battery || 100)}%` : '--%',
         routeText: `${fromPt.name} → ${o.plotName || toPt.name} · ¥${o.amount}`,

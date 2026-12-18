@@ -8,14 +8,14 @@
     <view class="hero-sub">T100S 大载重农用无人机随叫随飞，接单全程可追</view>
   </view>
 
-  <view class="card tele-card">
+  <view class="card tele-card" >
     <view class="tele-top">
       <view class="tele-left">
         <view class="dot"></view>
-        <text wx:if="{{weatherMeltdown && weatherMeltdown.active}}" class="tele-bold" style="color:#c24b00">⛈ 气象熔断红锁 · 地面陆运接驳兜底中</text>
+        <text wx:if="{{weatherMeltdown && weatherMeltdown.active}}" class="tele-bold" style="color:#c24b00">⛈ 气象熔断 · 暂停飞行</text>
         <text wx:else class="tele-bold">附近 {{availableDrones}} 架空闲 / 共 {{totalDrones}} 架 T100S</text>
       </view>
-      <text wx:if="{{weatherMeltdown && weatherMeltdown.active}}" class="eta-tag" style="background:#fff4e6;color:#c24b00">陆运时效承诺</text>
+      <text wx:if="{{weatherMeltdown && weatherMeltdown.active}}" class="eta-tag" style="background:#fff4e6;color:#c24b00">{{weatherMeltdown.etaCommitText ? '时效详见订单' : '等待调度安排'}}</text>
       <text wx:else class="eta-tag">最快 {{etaMin}} 分钟到场</text>
     </view>
     <view class="tele-weather" bindtap="onWeatherTap">
@@ -92,7 +92,6 @@
       </view>
     </view>
   </view>
-
   <view class="sec-head">
     <text class="sec-title">农时快捷方案</text>
     <text class="sec-tip">一键带入下单参数</text>

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
 import { showAlert, showConfirm } from '../utils/dialog';
+import { WeatherWorkOrder } from './WeatherWorkOrder';
 import { FleetPool } from './FleetPool';
 import { DualJoystick } from './DualJoystick';
 import { BDroneTelemetry } from './BDroneTelemetry';
@@ -507,6 +508,7 @@ export function RoleBView() {
       {createPortal(<FleetPool />, leftEl)}
       {createPortal(
         <>
+          <WeatherWorkOrder weather={snap?.weatherMeltdown} role="D" />
           <div className="seg-row" style={{ marginBottom: 8 }}>
             <button
               type="button"
@@ -933,7 +935,7 @@ export function RoleBView() {
                   <b>装卸人工放行（起飞 / 返航）</b>
                   <span>
                     {fleetPolicy.manualTakeoffGate !== false
-                      ? '接单装货与送达卸货后均需 D 岗下达指令'
+                      ? '仅人工确认模式需 D 岗放行，自动飞行无需确认'
                       : '已关闭：装卸完成后自动起飞与返航'}
                   </span>
                 </div>
@@ -1344,8 +1346,8 @@ export function RoleBView() {
         const batOk = pf ? pf.batteryOk : batPct >= 25;
         const healthVal = pf?.healthScore ?? Number(dr.healthScore || 95);
         const healthOk = pf ? pf.healthOk : healthVal >= 65;
-        const windVal = pf?.windMps ?? (snap?.weatherMeltdown?.active ? 17.5 : 2.4);
-        const windOk = pf ? pf.windOk : windVal <= 10.7;
+        const windVal = pf?.windMps ?? (snap?.weatherMeltdown?.active ? 12 : 2.4);
+        const windOk = pf ? pf.windOk : windVal <= 10;
         const nfzOk = pf ? pf.nfzClear : !snap?.weatherMeltdown?.active;
         const opOk = pf ? pf.operationOk : true;
         const distM = pf?.routeDistM ?? dr.planMeta?.routeDistM ?? 0;

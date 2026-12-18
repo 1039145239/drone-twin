@@ -1,4 +1,4 @@
-const { describe, it, after } = require('node:test');
+const { describe, it, after, before } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { query, pool } = require('../server/db');
@@ -52,6 +52,12 @@ describe('Order Pricing, Dispatch Scoring & Settlement Lifecycle', () => {
   const heldOrders = new Map();
   const cleanupAuditTargets = [];
   const adminCookies = [];
+  before(async () => {
+    const cookie = await loginAdmin('role_c', 'demo123');
+    adminCookies.push(cookie);
+    const opened = await apiFetch('/api/orders/open-pool', { method: 'POST', headers: { Cookie: cookie }, body: { command: 'pool open' } });
+    assert.equal(opened.status, 200);
+  });
   const miniappTokens = [];
 
   after(async () => {
@@ -147,6 +153,31 @@ describe('Order Pricing, Dispatch Scoring & Settlement Lifecycle', () => {
     assert.equal(scored.status, 200);
     assert.equal(scored.data.order.id, orderId);
     assert.ok(Array.isArray(scored.data.candidates) && scored.data.candidates.length > 0);
+  });
+
+  it('creates two linked held demo orders and defers candidate scoring until the second step', async () => {
+    const cookie = adminCookies[0];
+    const headers = { Cookie: cookie };
+    const pair = await apiFetch('/api/orders/demo-pair', { method: 'POST', headers, body: {} });
+    assert.equal(pair.status, 200);
+    for (const o of pair.data.orders) {
+      heldOrders.set(o.id, cookie);
+      cleanupOrderIds.push(o.id);
+      assert.equal(o.hold, true);
+    }
+    const [lift, parcel] = pair.data.orders;
+    assert.deepEqual(pair.data.orders.map(o => o.extra.serviceType), ['lift', 'downlink']);
+    assert.equal(lift.from_port, parcel.from_port);
+    assert.equal(lift.to_port, parcel.to_port);
+    assert.ok(lift.extra.batch);
+    assert.equal(lift.extra.batch, parcel.extra.batch);
+    const url = '/api/orders/score?orderId=' + lift.id;
+    const gate = await apiFetch(url + '&phase=compliance', { headers });
+    assert.equal(gate.data.complianceSummary.ok, true);
+    assert.deepEqual(gate.data.candidates, []);
+    const match = await apiFetch(url + '&phase=match', { headers });
+    assert.ok(match.data.candidates.length);
+    assert.ok(match.data.candidates.every(row => row.compliance.ok));
   });
 
   it('stores a generated demo order with its source and keeps it out of automatic dispatch', async () => {
@@ -307,6 +338,33 @@ describe('Order Pricing, Dispatch Scoring & Settlement Lifecycle', () => {
     assert.equal(fin.settlementStatus, 'settled');
     assert.equal(fin.receivedAmount, beforeBill.quote);
     assert.equal(fin.outstandingAmount, 0);
+  });
+
+  it('shows a published transfer on the parent order even when only a later leg was diverted', async () => {
+    const login = await apiFetch('/api/miniapp/auth/login', {
+      method: 'POST', body: { phone: '18000006521', password: '123456' },
+    });
+    const { user, token } = login.data;
+    miniappTokens.push(token);
+    const headers = { Authorization: `Bearer ${token}` };
+    const group = randomUUID().slice(0, 8);
+    const master = 'OW' + group;
+    for (const splitIdx of [1, 2, 3]) {
+      const id = splitIdx === 1 ? master : master + '-' + splitIdx;
+      const extra = { source: 'miniapp', userId: user.id, serviceType: 'lift', payMode: 'wechat',
+        splitGroupId: group, splitIdx, totalSorties: 3, amount: 60 };
+      if (splitIdx > 1) extra.landTransfer = { active: true, etaMinutes: splitIdx === 2 ? 35 : 20 };
+      await query("INSERT INTO delivery_order (id, from_port, to_port, weight_kg, status, extra) VALUES (?, 'P04', 'P05', 20, 'pending', ?)",
+        [id, JSON.stringify(extra)]);
+      cleanupOrderIds.push(id);
+    }
+    const list = await apiFetch('/api/miniapp/orders', { headers });
+    const detail = await apiFetch('/api/miniapp/order/track?id=' + master, { headers });
+    for (const item of [list.data.orders.find(o => o.id === master), detail.data.order]) {
+      assert.equal(item.status, 'land_transfer');
+      assert.equal(item.landTransfer.etaMinutes, 35);
+      assert.equal(item.canCancel, false);
+    }
   });
 
   it('dates new and existing unpaid credit bills from the final confirmed delivery', async (t) => {

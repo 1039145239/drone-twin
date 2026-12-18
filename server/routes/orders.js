@@ -1,10 +1,11 @@
-const { query } = require('../db');
+const { query, transaction } = require('../db');
+const { randomUUID } = require('node:crypto');
 const sim = require('../sim');
-const { pendingDispatchStage } = require('../sim/state');
+const { AppError } = require('../lib/errors');
+const { requireOrderPool, pendingDispatchStage, nextOrderId, addPoolOrders } = require('../sim/state');
 const {
   computeMergeSuggestions,
   ignoreMergeSuggestion,
-  setMergeProximity,
   executeMergedDispatch,
 } = require('../sim/merge_engine');
 const { normalizeBooking } = require('../dispatch_policy');
@@ -126,7 +127,7 @@ const getRoutes = {
       let chainStage = '待确认';
       if (effStatus === 'delivered') chainStage = '已回单';
       else if (effStatus === 'land_transfer') chainStage = '陆运接驳中（订单有效）';
-      else if (effStatus === 'weather_postponed') chainStage = '气象顺延（待复飞）';
+      else if (effStatus === 'weather_postponed') chainStage = mem?.reason || '气象顺延（待复飞）';
       else if (effStatus === 'fault_pending') chainStage = '异常待处置';
       else if (effStatus === 'in_flight') chainStage = '作业中';
       else if (effStatus === 'awaiting_b') chainStage = '已派单（待D确认）';
@@ -157,7 +158,7 @@ const getRoutes = {
     return { orders: out };
   },
 
-  '/api/orders/score': async ({ orderId, mode }) => sim.scoreForOrder(orderId, mode),
+  '/api/orders/score': async ({ orderId, mode, phase }) => sim.scoreForOrder(orderId, mode, phase),
   '/api/orders/split-preview': async ({ orderId, batches }) => sim.previewSplitOrder(orderId, batches),
 
   // 待回单（已送达但未结算）
@@ -191,8 +192,13 @@ const getRoutes = {
     return { ok: true, profit };
   },
 
-  '/api/orders/merge-suggestions': async ({ proximityM }) => {
-    const res = proximityM != null ? setMergeProximity(proximityM) : computeMergeSuggestions();
+  '/api/orders/merge-suggestions': async ({ proximityM, pairKey }) => {
+    if (pairKey) {
+      const item = computeMergeSuggestions({ includeAll: true }).suggestions.find(s => s.pairKey === pairKey);
+      if (!item) throw new AppError('拼单组合已变化，请返回订单池重新选择', 409);
+      return { ok: true, item };
+    }
+    const res = computeMergeSuggestions({ proximityM: proximityM ?? undefined });
     return { ok: true, ...res };
   },
 
@@ -278,19 +284,55 @@ const postRoutes = {
 
   // C 岗手动确认订单：{ orderId, action: 'match' | 'to_b' | 'auto_dispatch', droneId? }
   '/api/orders/confirm': async (body) => {
-    const r = await sim.confirmOrder(body.orderId, body.action || 'match', body.droneId || null, body.mode);
+    const r = await sim.confirmOrder(body.orderId, body.action || 'match', body.droneId || null, body.mode, body.phase);
     await writeAuditLog({
       query,
       actor: 'C岗调度',
       actionType: 'order_confirm',
       targetId: body.orderId,
-      summary: `订单 ${body.orderId} 确认放行（${body.action || 'match'}）`,
+      summary: r.complianceSummary?.ok === false
+        ? `订单 ${body.orderId} 合规闸门拦截`
+        : `订单 ${body.orderId} 确认放行（${body.action || 'match'}）`,
     });
     return r;
   },
 
+  '/api/orders/open-pool': async () => {
+    sim.state.orderPoolOpen = true;
+    return { ok: true, message: '订单池已通' };
+  },
+
+  '/api/orders/demo-pair': async () => {
+    requireOrderPool();
+    const batch = randomUUID();
+    const from = sim.state.ports.get('P04');
+    const to = sim.state.ports.get('P05');
+    if (!from || !to) throw new AppError('演练站点未就绪', 409);
+    // 两单同一取送站点，使用同一批次隔离其他演练，全部落库后才同时入池。
+    const orders = ['lift', 'downlink'].map((serviceType, i) => ({
+      id: nextOrderId(),
+      from_port: from.id, to_port: to.id, weight_kg: i ? 6 : 24,
+      priority: 'normal', status: 'pending', confirmStatus: 'confirmed', hold: true,
+      paymentStatus: 'unpaid', dispatchMode: sim.state.defaultDispatchMode,
+      created_at: new Date().toISOString(),
+      extra: {
+        source: 'c_demo', serviceType, batch, farmerPhone: '—', plotName: to.name,
+        farmerName: i ? '顺路下行农户' : '彭城坝合作社', cargoName: i ? '种子' : '柑橘农产品',
+        ...(i ? { isDownlinkParcel: true, parcelClass: '普通包裹' } : {}),
+      },
+    }));
+    await transaction(async tx => {
+      for (const o of orders) await tx(
+        "INSERT INTO delivery_order (id,priority,from_port,to_port,weight_kg,status,extra,confirm_status,dispatch_hold,dispatch_mode) VALUES (?,'normal',?,?,?,'pending',?,'confirmed',1,?)",
+        [o.id, o.from_port, o.to_port, o.weight_kg, JSON.stringify(o.extra), o.dispatchMode]);
+    });
+    addPoolOrders(...orders);
+    return { ok: true, orders };
+  },
+
   // 新建一单（C 岗新建撮合 或 B 岗直播来单）
   '/api/orders/new': async (body) => {
+    requireOrderPool();
     const ports = await query("SELECT id, name, role FROM vertiport WHERE role<>'standby' ORDER BY id");
     const ids = ports.map((p) => p.id);
     const portById = new Map(ports.map((p) => [p.id, p]));
@@ -320,6 +362,7 @@ const postRoutes = {
       source,
       serviceType,
       ...(serviceType === 'downlink' ? { isDownlinkParcel: true, parcelClass: '普通包裹' } : {}),
+      ...(source === 'c_demo' && serviceType === 'patrol' ? { operationRadiusKm: 10 } : {}),
       ...(body.purposeBlocked ? { purposeBlocked: true } : {}),
       ...bookingForNewOrder(body.schedule),
       farmerName: String(body.receiverName || (source === 'd_live' ? '直播间农户·李大姐' : '彭城坝合作社')).slice(0, 24),
@@ -338,6 +381,10 @@ const postRoutes = {
       hold: isScorePreview ? true : undefined,
       confirmStatus: isScorePreview ? 'confirmed' : undefined,
     });
+    if (source === 'c_demo') {
+      await order._insertPromise;
+      return { ok: true, order };
+    }
     const [scored] = await Promise.all([sim.scoreForOrder(order.id), order._insertPromise]);
     return scored;
   },
@@ -453,7 +500,7 @@ const postRoutes = {
 
   '/api/orders/merge-ignore': async ({ pairKey }) => ignoreMergeSuggestion(pairKey),
 
-  '/api/orders/merge-config': async ({ proximityM }) => ({ ok: true, ...setMergeProximity(proximityM) }),
+  '/api/orders/merge-config': body => sim.setMergeRules(body),
 
   // 还原基线参数（把示例值写回去），并记录一次
   '/api/cost/reset': async () => {

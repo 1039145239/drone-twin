@@ -249,6 +249,8 @@ function renderOrders() {
       let stepLevel = 4;
       if (o.status === 'land_transfer' || o.isLandTransfer) {
         badgeCls = 'st-credit'; badgeTxt = '🚚 气象熔断·转陆运中'; stepLevel = 3;
+      } else if (o.status === 'weather_postponed') {
+        badgeCls = 'st-pending'; badgeTxt = '气象停飞 · 等待调度安排'; stepLevel = 2;
       } else if (o.status === 'pending') {
         badgeCls = 'st-pending'; badgeTxt = o.canPay && o.payMode === 'wechat' ? '等待付款' : '待飞手接单'; stepLevel = 1;
       } else if (o.status === 'assigned') {
@@ -319,7 +321,7 @@ function renderOrders() {
             <div style="margin-top:8px;padding:9px 11px;border-radius:11px;background:linear-gradient(135deg,#fff5e8,#ffe8cc);border:1px solid #ff9c3b;color:#9a3c00;font-size:12px;line-height:1.5">
               <div style="font-weight:700;color:#c24b00">⛈ 气象熔断 · 机器停飞，订单持续有效</div>
               <div>🚚 ${o.landTransfer?.batchNo || '村镇接驳班线 01'} · ${o.landTransfer?.etaCommitText || '已自动转彭城坝公路陆运接驳，预计 25 分钟内送达'}</div>
-            </div>` : isTrackable ? `
+            </div>` : isTrackable && o.status !== 'weather_postponed' ? `
             <div class="oc-track-bar" data-track="${o.id}">
               <span>🛰️ ${distText ? `${targetWord} <b>${distText}</b>${liveEta ? ` · 约 ${liveEta} 秒${arriveSuffix}` : ''}` : '正在等待无人机起飞...'}</span>
               <span style="font-weight:700">实时位置 ›</span>
@@ -401,12 +403,12 @@ export async function loadHome() {
     const nextMelt = Boolean(data?.weatherMeltdown?.active);
     state.home = data;
     if (nextMelt && !prevMelt) {
-      toast(data.weatherMeltdown?.etaCommitText || '大风气象熔断：已自动转公路陆运兜底，订单正常履约');
+      toast(data.weatherMeltdown?.etaCommitText || '大风气象熔断，低空任务暂停');
     }
     $('#homeFleetText').textContent = nextMelt
-      ? `气象熔断红锁 · 地面陆运接驳兜底中`
+      ? `气象熔断 · 暂停飞行`
       : `附近 ${data.availableDrones} 架空闲 / 共 ${data.totalDrones} 架 T100S`;
-    $('#homeEta').textContent = nextMelt ? `陆运时效承诺 约 ${data.etaMin} 分钟` : `最快 ${data.etaMin} 分钟到场`;
+    $('#homeEta').textContent = nextMelt ? (data.weatherMeltdown?.etaCommitText ? '时效详见订单' : '等待调度安排') : `最快 ${data.etaMin} 分钟到场`;
     $('#weatherBadge').textContent = data.weather.badge;
     $('#weatherShort').innerHTML = `${data.weather.tempC}°C · ${data.weather.wind} · <span style="white-space:nowrap">降水${data.weather.rainProb}</span>`;
 
@@ -447,7 +449,8 @@ export async function loadOrders() {
         ? Math.max(...mLive.map((d) => (allPick ? (d.distToPickupM ?? d.legDistM ?? 0) : (d.legDistM ?? d.distToDestM ?? 0))))
         : top.distToDestM;
       const isLandTop = top.status === 'land_transfer' || Boolean(top.isLandTransfer);
-      const fleetTxt = isLandTop
+      const postponed = top.status === 'weather_postponed';
+      const fleetTxt = postponed ? '气象停飞' : isLandTop
         ? '气象熔断 · 地面陆运接驳中'
         : top.sortieCount > 1
         ? `${top.droneIds?.length ? top.droneIds.join('/') + ' ' : ''}${top.sortieCount}架协同`
@@ -455,7 +458,7 @@ export async function loadOrders() {
       $('#liveBanner').style.display = 'flex';
       $('#liveBanner').dataset.orderId = top.id;
       $('#liveBannerTitle').textContent = `${top.serviceLabel}（#${top.id}）· ${fleetTxt}`;
-      $('#liveBannerSub').textContent = isLandTop
+      $('#liveBannerSub').textContent = postponed ? '等待调度安排' : isLandTop
         ? (top.landTransfer?.etaCommitText || '机器停飞，订单持续有效 · 村道接驳车送达中')
         : dM != null
         ? `${allPick ? '距取货点' : '距终点'} ${Math.round(dM)} m · 点击实时追踪无人机位置`

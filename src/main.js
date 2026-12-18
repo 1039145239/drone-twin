@@ -198,9 +198,14 @@ function connectSnapshotStream() {
       if (meltEl) {
         meltEl.classList.toggle('on', !!snap.weatherMeltdown?.active);
         if (snap.weatherMeltdown?.active) {
-          const b = snap.weatherMeltdown.landBatches?.[0];
-          const extra = b ? ` · 橙色公路陆运线已点亮（${b.total} 单转陆运，时效承诺已推送小程序）` : ' · 橙色公路陆运接驳线已点亮，时效承诺同步客户小程序';
-          meltEl.textContent = `⛈ 气象熔断 · 全机队红锁 · 在飞返航就近降落${extra}`;
+          const w = snap.weatherMeltdown;
+          const status = { alert: '等待下发降级工单', issued: '等待 D 岗规划路线', planned: '路线已规划，待同步时效', published: '陆运时效已同步' };
+          const title = '⛈ 气象熔断 · 就近备降 · ' + (w.freightCount ? status[w.stage] : '暂无待转运订单');
+          if (meltEl.firstChild?.textContent !== title) {
+            const detail = document.createElement('span');
+            detail.textContent = '阵风12米/秒，超过低空作业任务10米/秒的熔断阈值';
+            meltEl.replaceChildren(title, detail);
+          }
         }
       }
       panels?.setSnapshot(snap);

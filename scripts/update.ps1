@@ -40,13 +40,12 @@ try {
   & $Git pull --ff-only
   if ($LASTEXITCODE -ne 0) { throw 'git pull --ff-only 执行失败' }
 
+  . (Join-Path $PSScriptRoot 'downloads.ps1')
   Write-Host '[2/5] 安装根目录依赖 (npm ci)...' -ForegroundColor Cyan
-  & $NpmCmd ci
-  if ($LASTEXITCODE -ne 0) { throw '根目录 npm ci 执行失败' }
+  Install-LauncherPackages $NpmCmd @()
 
   Write-Host '[3/5] 安装服务端依赖 (npm ci --prefix server)...' -ForegroundColor Cyan
-  & $NpmCmd ci --prefix server
-  if ($LASTEXITCODE -ne 0) { throw '服务端 npm ci 执行失败' }
+  Install-LauncherPackages $NpmCmd @('--prefix', 'server')
 
   Write-Host '[4/5] 构建前端产物 (npm run build)...' -ForegroundColor Cyan
   & $NpmCmd run build

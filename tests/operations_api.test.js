@@ -15,6 +15,17 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
   assert.equal(login.status, 200);
   const cookie = login.headers.get('set-cookie').split(';')[0];
   t.after(() => fetch(new URL('/api/admin/auth/logout', base), { method: 'POST', headers: { cookie } }));
+  const c = await fetch(new URL('/api/admin/auth/login', base), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'role_c', password: 'demo123' }),
+  });
+  const cCookie = c.headers.get('set-cookie').split(';')[0];
+  t.after(() => fetch(new URL('/api/admin/auth/logout', base), { method: 'POST', headers: { cookie: cCookie } }));
+  const opened = await fetch(new URL('/api/orders/open-pool', base), {
+    method: 'POST', headers: { 'Content-Type': 'application/json', cookie: cCookie },
+    body: JSON.stringify({ command: 'pool open' }),
+  });
+  assert.equal(opened.status, 200);
   const cfg = {
     seed: Date.now(),
     day: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10),

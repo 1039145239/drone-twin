@@ -23,7 +23,19 @@ const {
   assertPaymentOwner,
   maskPhone,
 } = require('../miniapp_users');
+const { weatherHeldIds, requireOrderPool } = require('../sim/state');
 const { bookingForNewOrder } = require('./orders');
+
+// 拆单的任一架次都可能单独转陆运。只展示已由 D 岗同步的承诺，按最晚送达时间汇总。
+function publishedTransfer(members) {
+  let latest = null;
+  for (const { status, extra } of members) {
+    const transfer = extra?.landTransfer;
+    if (status === 'delivered' || status === 'cancelled' || !transfer?.active) continue;
+    if (!latest || transfer.etaMinutes > latest.etaMinutes) latest = transfer;
+  }
+  return latest;
+}
 
 const getRoutes = {
   '/api/miniapp/auth/demo-accounts': async () => getDemoAccounts(query),
@@ -74,7 +86,7 @@ const getRoutes = {
       availableDrones: available,
       totalDrones: drones.length,
       flyingDrones: flying,
-      etaMin: meltActive ? 25 : (available > 0 ? 8 : 18),
+      etaMin: meltActive ? null : (available > 0 ? 8 : 18),
       vertiports: ports,
       weatherMeltdown: {
         active: meltActive,
@@ -90,14 +102,14 @@ const getRoutes = {
       weather: meltActive
         ? {
             suitable: false,
-            badge: '大风熔断 · 陆运兜底',
+            badge: '大风熔断 · 暂停飞行',
             tempC: 16,
-            wind: '强阵风 8 级 (17.5 m/s)',
+            wind: '阵风 12 m/s',
             humidity: '84%',
             rainProb: '75%',
-            summary: sim.state.weatherMeltdown?.etaCommitText || '触发大风气象熔断，无人机已就近安全降落；已下单货流自动转公路陆运兜底，时效承诺正常保障。',
+            summary: sim.state.weatherMeltdown?.etaCommitText || '阵风 12 米/秒，低空任务暂停。后续安排请查看订单页。',
             hourly: [
-              { time: '现在', icon: 'rain', temp: 16, rain: '75%', wind: '17.5m/s', ok: false },
+              { time: '现在', icon: 'rain', temp: 16, rain: '75%', wind: '12m/s', ok: false },
               { time: '+2h', icon: 'rain', temp: 15, rain: '60%', wind: '14.2m/s', ok: false },
               { time: '+4h', icon: 'cloud', temp: 17, rain: '35%', wind: '8.4m/s', ok: true },
               { time: '+6h', icon: 'cloud-sun', temp: 18, rain: '20%', wind: '4.1m/s', ok: true },
@@ -187,18 +199,17 @@ const getRoutes = {
     let totalAcres = 0;
     let totalKg = 0;
 
+    const weatherHeld = weatherHeldIds();
     for (const grp of orderedGroups) {
       if (items.length >= limit) break;
       grp.sort((a, b) => (Number(a.extra.splitIdx || 1) - Number(b.extra.splitIdx || 1)) || a.r.id.localeCompare(b.r.id));
       const { r, extra } = grp[0];
       const members = grp;
-      const progress = summarizeFulfillment(grp.map((x) => ({ status: x.r.status, extra: x.extra })));
-      const memOrder = sim.state.orders.find((mo) => mo.id === r.id);
-      const landTransfer = memOrder?.extra?.landTransfer || extra.landTransfer || null;
-      const isLandTransfer = Boolean(
-        (memOrder?.status === 'land_transfer' || (landTransfer?.active && progress.status !== 'delivered' && progress.status !== 'cancelled'))
-      );
-      const aggStatus = isLandTransfer ? 'land_transfer' : progress.status;
+      const legs = grp.map(({ r, extra }) => ({ id: r.id, status: r.status, extra }));
+      const progress = summarizeFulfillment(legs, weatherHeld);
+      const landTransfer = publishedTransfer(legs);
+      const isLandTransfer = Boolean(landTransfer);
+      const aggStatus = isLandTransfer ? 'land_transfer' : progress.weatherHeld ? 'weather_postponed' : progress.status;
 
       const serviceType = extra.serviceType || 'lift';
       const totalWeightKg = Number(
@@ -238,7 +249,7 @@ const getRoutes = {
           splitIdx: Number(x.extra.splitIdx || idx + 1),
           weightKg: Number(x.r.weight_kg || 0),
           status: x.r.status,
-          droneId: liveD?.id || x.r.drone_id || null,
+          droneId: weatherHeld.has(x.r.id) || x.extra.landTransfer?.active ? null : liveD?.id || x.r.drone_id || null,
           dronePhase: liveD?.status || null,
           droneStage: liveD?.stage || null,
           legTarget: liveD?.legTarget || 'dest',
@@ -423,14 +434,12 @@ const getRoutes = {
 
     const totalDistM = Math.max(100, Math.round(hav(Number(masterRow.from_lat), Number(masterRow.from_lon), Number(masterRow.to_lat), Number(masterRow.to_lon)) * DISTANCE_SCALE));
     const members = groupRows;
-    const progress = summarizeFulfillment(groupRows.map((sr) => ({ status: sr.status, extra: sr._extra })));
-    const memOrder = sim.state.orders.find((mo) => mo.id === masterRow.id);
-    const landTransfer = memOrder?.extra?.landTransfer || masterExtra.landTransfer || null;
-    const isLandTransfer = Boolean(
-      memOrder?.status === 'land_transfer'
-      || (landTransfer?.active && progress.status !== 'delivered' && progress.status !== 'cancelled')
-    );
-    const aggStatus = isLandTransfer ? 'land_transfer' : progress.status;
+    const legs = groupRows.map(sr => ({ id: sr.id, status: sr.status, extra: sr._extra }));
+    const weatherHeld = weatherHeldIds();
+    const progress = summarizeFulfillment(legs, weatherHeld);
+    const landTransfer = publishedTransfer(legs);
+    const isLandTransfer = Boolean(landTransfer);
+    const aggStatus = isLandTransfer ? 'land_transfer' : progress.weatherHeld ? 'weather_postponed' : progress.status;
 
     const isDeliveryLeg = (d) => d && !['hovering', 'returning', 'landing', 'idle', 'charging'].includes(d.status);
     const sorties = members.map((sr, idx) => {
@@ -438,7 +447,8 @@ const getRoutes = {
       const rawLive = arrived ? null : (snap.drones.find((d) => d.orderId === sr.id)
         || (sr.drone_id ? snap.drones.find((d) => d.id === sr.drone_id && d.orderId === sr.id) : null));
       const liveDrone = isDeliveryLeg(rawLive) ? rawLive : null;
-      const fallbackDrone = !arrived && sr.drone_id ? snap.drones.find((d) => d.id === sr.drone_id) : null;
+      const grounded = weatherHeld.has(sr.id) || sr._extra?.landTransfer?.active;
+      const fallbackDrone = !arrived && !grounded && sr.drone_id ? snap.drones.find((d) => d.id === sr.drone_id) : null;
       const dist = arrived ? 0 : (liveDrone ? liveDrone.distToDestM : totalDistM);
       const eta = arrived ? 0 : (liveDrone ? liveDrone.etaSec : null);
       return {
@@ -446,7 +456,7 @@ const getRoutes = {
         splitIdx: Number(sr._extra?.splitIdx || idx + 1),
         weightKg: Number(sr.weight_kg),
         status: sr.status,
-        droneId: liveDrone?.id || sr.drone_id || null,
+        droneId: grounded ? null : liveDrone?.id || sr.drone_id || null,
         legTarget: liveDrone?.legTarget || 'dest',
         legDistM: arrived ? 0 : (liveDrone ? (liveDrone.legDistM ?? liveDrone.distToDestM) : totalDistM),
         legEtaSec: arrived ? 0 : (liveDrone ? (liveDrone.legEtaSec ?? liveDrone.etaSec) : null),
@@ -489,6 +499,7 @@ const getRoutes = {
     const deliveredCount = progress.deliveredCount;
     let stageLabel = '等待附近飞手接单';
     if (isLandTransfer) stageLabel = landTransfer?.etaCommitText || '气象熔断停飞 · 已转村道地面接驳车送达';
+    else if (progress.weatherHeld) stageLabel = '气象停飞 · 等待调度安排';
     else if (aggStatus === 'pending' && masterExtra.paymentRequired && !billed?.fullyPaid) stageLabel = '等待支付成功后安排作业';
     else if (aggStatus === 'delivered') stageLabel = sorties.length > 1 ? `全部 ${sorties.length} 架次已送达 / 作业完成` : '已送达 / 作业完成';
     else if (aggStatus === 'cancelled') stageLabel = '订单已取消';
@@ -530,6 +541,7 @@ const getRoutes = {
         amount: billed?.quote ?? Number(masterExtra.amount ?? 80),
         payMode: masterExtra.payMode || 'wechat',
         ...(billed ? orderFinancialState(billed) : {}),
+        canCancel: progress.canCancel,
         splitCount: progress.sortieCount,
         deliveredCount,
         cancelledCount: progress.cancelledCount,
@@ -587,6 +599,7 @@ const postRoutes = {
 
   // ---- 农户端微信小程序下单、结算、取消 ----
   '/api/miniapp/order': async (body, req, res, user) => {
+    requireOrderPool();
     if (user.cert_status !== 'approved') {
       const reason = user.cert_status === 'pending'
         ? '您的实名认证正在 A/B 岗审核中，审核通过后方可下单'

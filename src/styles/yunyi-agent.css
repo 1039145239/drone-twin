@@ -11,7 +11,85 @@ body.nfz-drawing-overlay #yunyi-agent-drawer {
   display: none !important;
 }
 
-/* 答辩演示无痕隐藏 AI 功能（Alt+H / Alt+3） */
+/* B 岗智能体置入演示 */
+.ya-link {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  border: 1px solid #327698;
+  border-radius: 16px;
+  background: radial-gradient(ellipse at top left, #10385a, transparent 64%), #081a30;
+  box-shadow: 0 24px 96px #000a, 0 0 38px #0098de26, inset 0 1px #72eaff42;
+  color: #edfaff;
+  font: 14px/1.5 "Microsoft YaHei", sans-serif;
+  pointer-events: auto;
+  text-align: left;
+}
+.ya-link::backdrop { background: #010913a8; backdrop-filter: blur(4px); }
+.ya-link header, .ya-link footer, .ya-link-agent, .ya-link-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ya-link header { padding: 18px 24px; border-bottom: 1px solid #92ccff26; }
+.ya-link h2 { font-size: 20px; letter-spacing: .04em; margin: 0; }
+.ya-link-demo { border: 1px solid #58caff52; background: #3597cc22; color: #84ddff; border-radius: 5px; padding: 1px 8px; font-size: 12px; }
+.ya-link section { padding: 24px 28px; }
+.ya-link-agent { gap: 18px; padding-left: 6px; margin-bottom: 26px; }
+.ya-link-agent .ya-orb-globe { transform: scale(1.22); }
+.ya-link-agent strong { font-size: 18px; }
+.ya-link p { color: #a3bdd6; margin: 2px 0 0; font-size: 13px; }
+.ya-link label { font-weight: 600; display: block; margin-bottom: 8px; }
+.ya-link-field {
+  background: #021024b5;
+  border: 1px solid #386180;
+  color: #59dfff;
+  padding: 0 14px;
+  border-radius: 8px;
+}
+.ya-link-field:focus-within { border-color: #48d6ff; box-shadow: 0 0 0 3px #11c9ff14; }
+.ya-link-field:has([aria-invalid="true"]) { border-color: #ff808c; }
+.ya-link-field input {
+  flex: 1;
+  min-width: 0;
+  height: 46px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #dff7ff;
+  font: 15px/1.5 Consolas, monospace;
+  user-select: text;
+}
+.ya-link #agent-link-hint { margin-top: 10px; }
+.ya-link p.error { color: #ff99a5; }
+.ya-link p.success { color: #58f3c3; }
+.ya-link footer { justify-content: flex-end; padding: 16px 28px; border-top: 1px solid #92ccff26; }
+.ya-link button {
+  padding: 8px 20px;
+  border: 1px solid #406384;
+  border-radius: 7px;
+  background: #122c46;
+  color: #d8edff;
+  font: inherit;
+  cursor: pointer;
+}
+.ya-link button:hover { filter: brightness(1.2); }
+.ya-link button:focus-visible { outline: 2px solid #8cecff; outline-offset: 3px; }
+.ya-link .ya-link-close, .ya-link .ya-link-hide { background: none; color: #a2c3df; border: 0; padding: 6px 0; }
+.ya-link .ya-link-close { margin-left: auto; display: grid; place-items: center; padding: 6px; }
+.ya-link .ya-link-hide { margin-right: auto; font-size: 13px; }
+.ya-link .ya-link-confirm { background: linear-gradient(110deg, #49e3f2, #3dbaff); color: #032539; border-color: #60e4ff; font-weight: 700; }
+@media (max-width: 480px) {
+  .ya-link header, .ya-link footer, .ya-link section { padding: 16px; gap: 8px; }
+  .ya-link button { padding-inline: 10px; }
+  .ya-link footer { flex-wrap: wrap; }
+  .ya-link-field input { font-size: 13px; }
+}
+
+/* 答辩演示隐藏 AI 功能 */
 body.demo-hide-ai #yunyi-agent-orb,
 body.demo-hide-ai #yunyi-agent-drawer {
   opacity: 0 !important;

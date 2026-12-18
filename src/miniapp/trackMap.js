@@ -436,7 +436,9 @@ function updateTrackSheet() {
     cancelled: '订单已取消',
   };
   const stageKey = o.status === 'delivered' ? 'delivered' : o.status === 'cancelled' ? 'cancelled' : (live?.stage || live?.status || o.status);
-  const stageTitle = (o.splitCount || 1) > 1
+  const postponed = o.status === 'weather_postponed';
+  const transfer = o.status === 'land_transfer';
+  const stageTitle = postponed ? '气象停飞' : transfer ? '地面接驳中' : (o.splitCount || 1) > 1
     ? (d.tracking?.stageLabel || `${o.splitCount} 架次协同执飞中`)
     : (stageMap[stageKey] || '无人机实时执行任务中');
 
@@ -447,10 +449,11 @@ function updateTrackSheet() {
 
   const estFlightSec = distM > 0 ? Math.max(8, Math.ceil(distM / 30)) : null;
   $('#trackHudTitle').textContent = `${o.serviceLabel} #${o.id}`;
-  $('#trackHudDist').textContent = o.status === 'delivered' ? '已送达'
+  $('#trackHudDist').textContent = postponed ? '等待调度安排' : transfer ? '已转陆运' : o.status === 'delivered' ? '已送达'
     : o.status === 'partial' ? `部分取消 · 已送达 ${o.deliveredCount}/${o.splitCount}` : `${targetPrefix} ${distShort}`;
   $('#trackStage').textContent = stageTitle;
   $('#trackEta').textContent =
+    postponed || transfer ? d.tracking?.stageLabel :
     o.status === 'delivered'
       ? '无人机已完成本次服务，感谢使用云翼农飞'
       : etaSec != null && etaSec > 0
@@ -468,7 +471,7 @@ function updateTrackSheet() {
 
   const allDroneIds = [...new Set((o.sorties || []).map((s) => s.droneId).filter(Boolean).concat(drones.map((x) => x.id)))];
   const flyingIds = drones.map((x) => x.id);
-  $('#trackDroneId').textContent = (o.splitCount || 1) > 1
+  $('#trackDroneId').textContent = postponed || transfer ? '暂停飞行' : (o.splitCount || 1) > 1
     ? (o.status === 'delivered'
         ? `${allDroneIds.join(' / ')} (全部已到达)`
         : `${flyingIds.length ? flyingIds.join(' + ') : '等待补充派飞'} (已达${o.deliveredCount || 0}/${o.splitCount})`)

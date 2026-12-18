@@ -66,15 +66,9 @@ function Set-TemporaryDatabaseEnvironment {
   $env:TRUST_PROXY = 'false'
 }
 
-function Get-LauncherFileHash([string]$Path) {
-  if (-not [IO.Path]::IsPathRooted($Path)) { $Path = Join-Path $Root $Path }
-  $file = [IO.File]::OpenRead($Path)
-  $sha = [Security.Cryptography.SHA256]::Create()
-  try { return [BitConverter]::ToString($sha.ComputeHash($file)).Replace('-', '') }
-  finally { $sha.Dispose(); $file.Dispose() }
-}
+. (Join-Path $PSScriptRoot 'downloads.ps1')
 
-function Install-Portable([string]$Name, [string]$Url, [string]$Sha256) {
+function Install-Portable([string]$Name, [string[]]$Urls, [string]$Sha256) {
   $destination = Join-Path $Runtime $Name
   if (Test-Path -LiteralPath $destination) { throw "便携环境目录不完整：$destination" }
   if (-not [Environment]::Is64BitOperatingSystem) { throw '自动准备便携环境需要 64 位 Windows。' }
@@ -83,13 +77,8 @@ function Install-Portable([string]$Name, [string]$Url, [string]$Sha256) {
   $archive = Join-Path $stage "$Name.zip"
   New-Item -ItemType Directory -Path $stage | Out-Null
   try {
-    Write-Host "正在下载 $Name，首次启动可能需要几分钟…" -ForegroundColor Cyan
-    $ProgressPreference = 'SilentlyContinue'
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -Uri $Url -OutFile $archive -UseBasicParsing -TimeoutSec 300
-    if ((Get-LauncherFileHash $archive) -ne $Sha256) {
-      throw "$Name 下载包校验失败。"
-    }
+    $archive = Get-LauncherArchive $Name $Urls $archive $Sha256
+    Write-Host "校验通过，正在解压 $Name…" -ForegroundColor Cyan
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $stage)
     Move-Item -LiteralPath (Join-Path $stage $Name) -Destination $destination
     return $destination
@@ -118,7 +107,7 @@ function Find-Node {
       if ($LASTEXITCODE -eq 0 -and $version -match '^(\d+)\.' -and [int]$Matches[1] -ge 24) { return $candidate }
     }
   }
-  $location = Install-Portable $name "https://nodejs.org/dist/v24.23.0/$name.zip" '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772'
+  $location = Install-Portable $name @("https://cdn.npmmirror.com/binaries/node/v24.23.0/$name.zip", "https://mirrors.huaweicloud.com/nodejs/v24.23.0/$name.zip") '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772'
   return (Join-Path $location 'node.exe')
 }
 
@@ -131,7 +120,7 @@ function Find-MySql([switch]$RequireLegacyData) {
         (-not $RequireLegacyData -or (Test-Path -LiteralPath (Join-Path $candidate 'data\mysql.ibd')))) { return $candidate }
   }
   if ($RequireLegacyData) { return $null }
-  return (Install-Portable $name "https://cdn.mysql.com/archives/mysql-8.0/$name.zip" 'CB207AFB33E2BBFE9535BA78FA9A1A3CCCD11156F73864A5DB0BE8DCC2DBB1BC')
+  return (Install-Portable $name @("https://repo.huaweicloud.com/mysql/Downloads/MySQL-8.0/$name.zip", "https://mirrors.huaweicloud.com/mysql/Downloads/MySQL-8.0/$name.zip") 'CB207AFB33E2BBFE9535BA78FA9A1A3CCCD11156F73864A5DB0BE8DCC2DBB1BC')
 }
 
 function Ensure-MySqlRuntime {
@@ -140,10 +129,13 @@ function Ensure-MySqlRuntime {
   if ($installed.Installed -eq 1 -and $installed.Major -eq 14 -and $installed.Minor -ge 20) { return }
 
   Write-Host 'MySQL 需要 Microsoft Visual C++ x64 运行库。安装时请确认 Windows 授权窗口。' -ForegroundColor Cyan
+  $bundled = Join-Path $Root 'tools\VC_redist.x64.exe'
+  if (-not (Test-Path -LiteralPath $bundled -PathType Leaf)) {
+    throw '缺少运行库。请从完整部署包复制 tools\VC_redist.x64.exe，或安装 Microsoft Visual C++ x64 运行库后重试。'
+  }
   $installer = Join-Path $Runtime ('vc-redist-' + [Guid]::NewGuid().ToString('N') + '.exe')
   try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -Uri 'https://aka.ms/vc14/vc_redist.x64.exe' -OutFile $installer -UseBasicParsing -TimeoutSec 120
+    Copy-Item -LiteralPath $bundled -Destination $installer
     $signature = Get-AuthenticodeSignature -LiteralPath $installer
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)') {
       throw 'Microsoft Visual C++ 安装包签名校验失败。'
@@ -244,8 +236,7 @@ try {
   if (-not (Test-Path -LiteralPath 'server/node_modules/fastify') -or
       -not (Test-Path -LiteralPath $stamp) -or (Get-Content -LiteralPath $stamp -Raw).Trim() -ne $serverHash) {
     Write-Host '正在准备服务端依赖…' -ForegroundColor Cyan
-    & $Npm ci --prefix server --omit=dev --no-fund --no-audit
-    if ($LASTEXITCODE -ne 0) { throw '服务端依赖安装失败，请查看上方 npm 输出。' }
+    Install-LauncherPackages $Npm @('--prefix', 'server', '--omit=dev')
     Set-Content -LiteralPath $stamp -Value $serverHash -Encoding Ascii
   }
   if (Test-FrontendBuildNeeded) {
@@ -254,8 +245,7 @@ try {
     $webStamp = Join-Path $Runtime 'web-dependencies.sha256'
     if (-not (Test-Path -LiteralPath 'node_modules/vite') -or
         -not (Test-Path -LiteralPath $webStamp) -or (Get-Content -LiteralPath $webStamp -Raw).Trim() -ne $webHash) {
-      & $Npm ci --no-fund --no-audit
-      if ($LASTEXITCODE -ne 0) { throw '前端依赖安装失败，请查看上方 npm 输出。' }
+      Install-LauncherPackages $Npm @()
       Set-Content -LiteralPath $webStamp -Value $webHash -Encoding Ascii
     }
     & $Npm run build
@@ -303,6 +293,7 @@ try {
         $config = Read-Config
         $stage = Join-Path $dbRuntime ('mysql-init-' + [Guid]::NewGuid().ToString('N'))
         $initLog = Join-Path $dbRuntime 'mysql-init.log'
+        Write-Host '正在初始化本地 MySQL 数据目录，首次创建可能需要几分钟，请勿关闭窗口。' -ForegroundColor Cyan
         $initial = $job.Start($mysqld, @('--no-defaults', "--basedir=$homePath", "--datadir=$stage", '--initialize-insecure', '--console'), $Root, $initLog)
         if (-not $initial.WaitForExit(180000)) { throw "MySQL 初始化超时，日志：$initLog" }
         if ($initial.ExitCode -ne 0) { throw "MySQL 初始化失败（$($initial.ExitCode)），日志：$initLog" }

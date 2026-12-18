@@ -29,6 +29,7 @@ const CONFLICT_V = 30;
 const state = {
   importedDroneIds: [],
   timeScale: DEFAULT_TIME_SCALE,
+  orderPoolOpen: false,
   autoConfirmOrders: true,      // C 岗订单确认闸门：默认自动确认并撮合，可切手动确认
   defaultDispatchMode: 'confirm_b', // 默认走 D 岗七项出库翻牌板确认 + 右侧放行起飞闭环
   fleetPolicy: {
@@ -124,7 +125,35 @@ function pushAlert(level, kind, title, detail, droneId = null, orderId = null, p
   return item;
 }
 
+// One dispatch server owns the pool. Multiple orders can arrive in the same millisecond.
+let lastOrderNumber = 0;
+function nextOrderId() {
+  lastOrderNumber = Math.max(Date.now(), lastOrderNumber + 1);
+  return 'O' + lastOrderNumber;
+}
+
+function addPoolOrders(...orders) {
+  state.orders.unshift(...orders);
+  // A published ground transfer still needs to be present when the storm clears.
+  for (let i = state.orders.length - 1; i >= 0 && state.orders.length > 60; --i) {
+    if (['delivered', 'cancelled'].includes(state.orders[i].status)) state.orders.splice(i, 1);
+  }
+}
+
+// These assigned orders are persisted as held pending rows while flights are suspended.
+function weatherHeldIds() {
+  return new Set(state.orders.filter(o => o.status === 'weather_postponed' || o.status === 'land_transfer').map(o => o.id));
+}
+
+function requireOrderPool() {
+  if (!state.orderPoolOpen) throw new AppError('订单池通道未开通，请联系 C 岗在调度终端执行 pool open', 409);
+}
+
 module.exports = {
+  requireOrderPool,
+  weatherHeldIds,
+  nextOrderId,
+  addPoolOrders,
   DISTANCE_SCALE,
   FULL_BATTERY_RANGE_KM,
   LOGICAL_BATTERY_PER_M,

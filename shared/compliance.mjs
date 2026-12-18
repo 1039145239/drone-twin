@@ -1,6 +1,6 @@
 /**
  * 低空物流「合规闸门」正相关清单与用途校验（前后端共用 Single Source of Truth）
- * 对应桂林案例教训：农用无人机须严格限定在农林牧渔生产与农村生活必需物资顺路下行范围内。
+ * 农用无人机须严格限定在农林牧渔生产与农村生活必需物资顺路下行范围内。
  */
 
 export const AGRI_POSITIVE_LIST = [
@@ -48,7 +48,7 @@ export function evaluateCargoPurpose(order) {
       status: 'blocked',
       category: '非农违规用途',
       cargo: label,
-      reason: `用途不合规：${label} 不在农林牧渔/农村生活必需清单内（桂林案例红线·直接拦截）`,
+      reason: `用途不合规：${label} 不在农林牧渔/农村生活必需清单内（用途红线·直接拦截）`,
     };
   }
 
@@ -59,7 +59,7 @@ export function evaluateCargoPurpose(order) {
       status: 'blocked',
       category: '非农违规用途',
       cargo: hitBad,
-      reason: `用途不合规：「${hitBad}」不在农林牧渔/农村生活必需正相关清单内（桂林案例红线·直接拦截）`,
+      reason: `用途不合规：「${hitBad}」不在农林牧渔/农村生活必需正相关清单内（用途红线·直接拦截）`,
     };
   }
 
