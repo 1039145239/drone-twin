@@ -1,3 +1,4 @@
+const { recordDispatch } = require('../cost_review');
 const { randomUUID } = require('node:crypto');
 const { query, transaction, orderTransaction } = require('../db');
 const { AppError } = require('../lib/errors');
@@ -25,7 +26,7 @@ const {
   addPoolOrders,
   DISTANCE_SCALE,
   CRUISE_MPS,
-  BATTERY_PER_M,
+  plannedBatteryUse,
   DISPATCH_MS,
   MAX_FLYING,
   B_CONFIRM_MS,
@@ -76,6 +77,7 @@ function operatingBlockers(order, drone, profile, durationMs, now) {
 function scoreCandidates(order, {
   modelCosts = state.modelCosts,
   droneYearSorties = state.droneYearSorties,
+  mergedKm = null,
   reservedDroneId = null,
   eligible = null,
   mode = order.dispatchMode,
@@ -87,7 +89,7 @@ function scoreCandidates(order, {
   const deliveryPlan = planSafePath(from, to, { allowStartInside: false });
   const rawLegDist = deliveryPlan.ok ? deliveryPlan.distM : haversine(from.lat, from.lon, to.lat, to.lon);
   const legDist = rawLegDist * DISTANCE_SCALE;
-  const legKm = Number((legDist / 1000).toFixed(2));
+  const legKm = mergedKm ?? Number((legDist / 1000).toFixed(2));
   const weightKg = Number(order.weight_kg || 20);
   const split = Boolean(order.extra?.splitGroupId);
   const estRevenue = split ? order.extra.sortieAmount ?? null : orderQuote(order, state.ports);
@@ -135,7 +137,7 @@ function scoreCandidates(order, {
     const maxEndpointDist = Math.max(rawMaxEndpointDist * DISTANCE_SCALE, Number(order.extra?.operationRadiusKm || 0) * 1000);
     const totalDistance = rawTotalDistance * DISTANCE_SCALE;
     const maxRadiusM = (prof.radiusKm || 12.0) * 1000;
-    const need = rawTotalDistance * BATTERY_PER_M * 1.3;
+    const need = plannedBatteryUse(rawTotalDistance);
     const durationMs = Math.ceil((rawTotalDistance / CRUISE_MPS + 60) * 1000) + (mode === 'confirm_b' ? B_CONFIRM_MS : 0);
 
     const cycles = Number(prof.batteryCycles || 0);
@@ -163,6 +165,7 @@ function scoreCandidates(order, {
     else if (!deliveryPlan.ok || !approachPlan.ok || !returnPlan.ok) blockers.push('禁飞区完全阻断，无可行绕飞航线');
     if (d.manual || d.phase === 'manual') blockers.push('D岗驾驶中·锁定');
     else if (d.maintenanceFrozen) blockers.push('检修冻结·待维护恢复');
+    else if (order.extra?.replacementFor === d.id) blockers.push('原故障机不可补派');
     else if (d.faultFrozen) blockers.push('故障处置冻结');
     else if (d.phase === 'fault' || d._faulting) blockers.push('机体故障停运');
     else if (d.phase === 'landed') blockers.push('已迫降待回巢');
@@ -452,7 +455,7 @@ function checkDispatchCandidate(candidate, businessOverride = false) {
   if (!businessOverride && candidate.reject) throw dispatchConflict(candidate.reject);
 }
 
-async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, allowHeld = true, businessOverride = false, companions = [] } = {}) {
+async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, allowHeld = true, businessOverride = false, companions = [], mergedKm = null } = {}) {
   if (state.weatherMeltdown.active) throw dispatchConflict('当前处于气象熔断状态，禁止派单');
   if (!d) throw new AppError('指定机体不存在', 404);
   if (d.manual || d.phase === 'manual') {
@@ -509,8 +512,16 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
         loadModelCostMap(tx),
         loadYearSortiesByDrone(tx),
       ]);
-      const scoredOrder = businessOverride ? { ...order, confirmStatus:'confirmed', extra: stored.extra } : order;
-      const candidates = scoreCandidates(scoredOrder, { modelCosts, droneYearSorties, reservedDroneId: d.id, mode });
+      // 拼载只飞一次。主单与副单的独立报价保留给结算，五约束和成本按整架次计算。
+      const flight = [order, ...companions];
+      const scoredOrder = { ...order, confirmStatus: 'confirmed', extra: stored.extra };
+      if (companions.length) {
+        if (!Number.isFinite(mergedKm)) throw dispatchConflict('缺少拼载航程');
+        scoredOrder.weight_kg = flight.reduce((sum, member) => sum + Number(member.weight_kg), 0);
+        const amount = flight.reduce((sum, member) => sum + orderQuote(member, state.ports), 0);
+        scoredOrder.extra = { ...stored.extra, amount: Number(amount.toFixed(2)) };
+      }
+      const candidates = scoreCandidates(scoredOrder, { modelCosts, droneYearSorties, mergedKm, reservedDroneId: d.id, mode });
       chosen = candidates.find((item) => item.drone === d.id);
       checkDispatchCandidate(chosen, businessOverride);
       if (stored.extra.paymentRequired) {
@@ -547,17 +558,19 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
         'INSERT INTO dispatch_decision (ts,order_id,task_id,chosen_drone,candidates,elapsed_ms,reason) VALUES (?,?,?,?,?,?,?)',
         [new Date(), order.id, taskId, d.id, JSON.stringify(candidates), Math.max(elapsed, 1), reason]
       );
-      if(companions.length || order.extra?.mergedFlightId){
-        await tx("UPDATE delivery_order SET extra=JSON_SET(COALESCE(extra,JSON_OBJECT()), '$.mergedFlightId', ?) WHERE id=?",[taskId,order.id]);
+      await recordDispatch(tx, taskId, flight, chosen);
+      if (companions.length || order.extra?.mergedFlightId) {
+        await tx("UPDATE delivery_order SET extra=JSON_SET(extra, '$.mergedFlightId', ?, '$.flightWeightKg', ?, '$.flightRevenue', ?) WHERE id=?",
+          [taskId, scoredOrder.weight_kg, chosen.est_revenue, order.id]);
       }
       for (const [i, member] of companions.entries()) {
-        const update = await tx("UPDATE delivery_order SET status='assigned', confirm_status='confirmed', dispatch_hold=0, dispatch_mode=?,extra=JSON_SET(COALESCE(extra,JSON_OBJECT()), '$.mergedFlightId', ?) WHERE id=? AND status='pending' AND weight_kg=? AND from_port=? AND to_port=?",
-          [mode,taskId, member.id, member.weight_kg, member.from_port, member.to_port]);
+        const update = await tx("UPDATE delivery_order SET status='assigned', confirm_status='confirmed', dispatch_hold=0, dispatch_mode=?,extra=JSON_SET(COALESCE(extra,JSON_OBJECT()), '$.mergedFlightId', ?, '$.flightWeightKg', ?, '$.flightRevenue', ?, '$.workloadKm', ?, '$.workloadModel', ?) WHERE id=? AND status='pending' AND weight_kg=? AND from_port=? AND to_port=?",
+          [mode,taskId, scoredOrder.weight_kg, chosen.est_revenue, chosen.workloadKm, chosen.model, member.id, member.weight_kg, member.from_port, member.to_port]);
         if (!update.affectedRows) throw dispatchConflict('拼单已被其他任务占用');
         await tx('INSERT INTO task (id,order_id,drone_id,status,planned_depart,planned_arrive) VALUES (?,?,?,?,?,?)',
           [stops[i].taskId, member.id, d.id,'assigned', new Date(now + confirmationMs), plannedArrival]);
       }
-      const latest = scoreCandidates(scoredOrder, { modelCosts, droneYearSorties, reservedDroneId: d.id, mode }).find((item) => item.drone === d.id);
+      const latest = scoreCandidates(scoredOrder, { modelCosts, droneYearSorties, mergedKm, reservedDroneId: d.id, mode }).find((item) => item.drone === d.id);
       checkDispatchCandidate(latest, businessOverride);
       if (order.status !== 'pending') throw dispatchConflict('派单期间订单状态变化，请重新校核');
     });
@@ -581,7 +594,10 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
   markQueuedSorties(queuedIds, mode);
 
   if(companions.length||order.extra?.mergedFlightId){
-    for(const member of [order,...companions]) member.extra={...member.extra,mergedFlightId:taskId};
+    const flight = [order, ...companions];
+    const flightWeightKg = flight.reduce((sum, m) => sum + Number(m.weight_kg), 0);
+    for (const member of flight) member.extra = { ...member.extra, mergedFlightId: taskId, flightWeightKg, flightRevenue: chosen.est_revenue,
+      workloadKm: chosen.workloadKm, workloadModel: chosen.model };
   }
   d.dispatchMode = mode;
   d.loadedStops = stops;
@@ -626,36 +642,42 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
 
 function preflightChecks(order, drone) {
   const profile = state.profiles.get(order.assignedDrone);
-  const from = state.ports.get(order.from_port);
-  const to = state.ports.get(order.to_port);
-  const home = drone?.home;
-  const hasRoute = Boolean(from && to && home);
+  // 放行时重新规划整架次，包含异地取货、每个卸货点与最后一次返航。
+  const remaining = (drone?.loadedStops || []).map(stop => state.orders.find(o => o.id === stop.orderId));
+  const flight = [order, ...remaining];
+  const points = [
+    drone, state.ports.get(order.from_port),
+    ...(drone?.extraPickups || []).map(id => state.ports.get(id)),
+    ...flight.map(o => state.ports.get(o?.to_port)), drone?.home,
+  ];
+  const hasRoute = points.every(Boolean) && flight.every(Boolean);
   let routeDistM = 0;
   let needPct = 0;
   let durationMs = 0;
-  let nfzRouteOk = false;
+  let nfzRouteOk = hasRoute;
   let detoured = false;
   let blockedZone = null;
   if (hasRoute) {
-    const pickupPlan = (Math.abs(drone.lat - from.lat) < 1e-6 && Math.abs(drone.lon - from.lon) < 1e-6)
-      ? { ok: true, blocked: false, zone: null, distM: 0, detoured: false }
-      : planSafePath({ lat: drone.lat, lon: drone.lon }, from, { allowStartInside: false });
-    const deliveryPlan = planSafePath(from, to, { allowStartInside: false });
-    const backPlan = (Math.abs(to.lat - home.lat) < 1e-6 && Math.abs(to.lon - home.lon) < 1e-6)
-      ? { ok: true, blocked: false, zone: null, distM: 0, detoured: false }
-      : planSafePath(to, home, { allowStartInside: false });
-    const rawRouteDistM = pickupPlan.distM + deliveryPlan.distM;
-    routeDistM = rawRouteDistM * DISTANCE_SCALE;
-    needPct = (rawRouteDistM + backPlan.distM) * BATTERY_PER_M * 1.3;
-    durationMs = Math.ceil(((rawRouteDistM + backPlan.distM) / CRUISE_MPS + 60) * 1000);
-    nfzRouteOk = pickupPlan.ok && deliveryPlan.ok && backPlan.ok;
-    detoured = pickupPlan.detoured || deliveryPlan.detoured || backPlan.detoured;
-    blockedZone = pickupPlan.zone || deliveryPlan.zone || backPlan.zone;
+    let totalM = 0;
+    for (let i = 1; i < points.length; i++) {
+      const from = points[i - 1], to = points[i];
+      if (Math.abs(from.lat - to.lat) < 1e-6 && Math.abs(from.lon - to.lon) < 1e-6) continue;
+      const leg = planSafePath(from, to, { allowStartInside: false });
+      nfzRouteOk &&= leg.ok;
+      detoured ||= leg.detoured;
+      blockedZone ||= leg.zone;
+      totalM += leg.distM;
+      if (i < points.length - 1) routeDistM = totalM * DISTANCE_SCALE;
+    }
+    needPct = plannedBatteryUse(totalM);
+    if (remaining.length) needPct = Math.ceil(needPct);
+    durationMs = Math.ceil((totalM / CRUISE_MPS + (remaining.length ? 90 : 60)) * 1000);
   }
   const battery = Number(drone?.battery);
   const healthScore = Number(profile?.healthScore ?? 0);
   const windMps = state.weatherMeltdown.active ? 12 : 2.4;
-  const batteryOk = hasRoute && battery >= Math.max(25, needPct + 8);
+  const reserve = remaining.length ? Math.max(8, state.mergeMinBatteryPct ?? 20) : 8;
+  const batteryOk = hasRoute && battery >= Math.max(25, needPct + reserve);
   const healthOk = profile?.reviewStatus === 'approved' && healthScore >= B_MIN_HEALTH
     && drone?.phase !== 'fault' && !drone?._faulting && !state.reviewingDrones.has(drone?.id);
   const windOk = windMps <= 10;
@@ -670,7 +692,10 @@ function preflightChecks(order, drone) {
     : state.weatherMeltdown.active ? '气象熔断停飞'
     : blockedZone ? `起降点位于禁飞区 ${blockedZone.name}` : '无可行绕飞禁飞区航线';
   if (!nfzClear) blockers.push(nfzNote);
-  const operation = hasRoute ? operatingBlockers(order, drone, profile, durationMs, Date.now()) : [];
+  const now = Date.now();
+  const operation = hasRoute
+    ? [...new Set(flight.flatMap(member => operatingBlockers(member, drone, profile, durationMs, now)))]
+    : [];
   blockers.push(...operation);
   return {
     routeDistM: Math.round(routeDistM),
@@ -834,7 +859,7 @@ function optimizeSplitPlan(order, { modelCosts = state.modelCosts, requestedBatc
     const distFromM = Math.round(rawDistFrom * DISTANCE_SCALE);
     const maxEndM = Math.max(Math.max(rawHomeToFrom, rawHomeToTo) * DISTANCE_SCALE, Number(order.extra?.operationRadiusKm || 0) * 1000);
     const maxRadiusM = (prof.radiusKm || 12.0) * 1000;
-    const needPct = Math.round(rawTotal * BATTERY_PER_M * 1.3);
+    const needPct = Math.round(plannedBatteryUse(rawTotal));
     const minNeed = Math.max(25, needPct + 8);
     const durationMs = Math.ceil((rawTotal / CRUISE_MPS + 60) * 1000);
     const blockers = operatingBlockers(order, d, prof, durationMs, now);
@@ -1418,6 +1443,17 @@ async function scoreForOrder(orderId, mode, phase) {
   const { eligible, summary } = checkAdmission(order);
   const candidates = summary.ok ? scoreCandidates(order, { modelCosts, droneYearSorties, mode,
     eligible: phase === 'match' ? eligible : null }) : [];
+  if (order.extra?.replacementFor) {
+    const from = state.ports.get(order.from_port);
+    const delivery = planSafePath(from, state.ports.get(order.to_port), { allowStartInside: false });
+    for (const candidate of candidates) {
+      if (candidate.reject && !candidate.businessOverrideEligible) continue;
+      const drone = state.drones.get(candidate.drone);
+      const approach = planSafePath(drone, from, { allowStartInside: false });
+      candidate.previewPath = [...(approach.path || [drone, from]), ...(delivery.path || [])]
+        .map(({ lon, lat }) => ({ lon, lat }));
+    }
+  }
   return { order, candidates, complianceSummary: summary };
 }
 

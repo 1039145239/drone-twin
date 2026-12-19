@@ -92,6 +92,8 @@ test('multi-order suggestions count all added revenue, travel distance and actua
     ignoredMergePairs: new Set(),
   });
   try {
+    assert.equal(computeMergeSuggestions().suggestions.some(s => s.canMerge), false, 'negative aggregate margin');
+    orders[0].extra.amount = 180;
     const list = computeMergeSuggestions().suggestions;
     const triple = list.find((s) => s.additionalOrders.length === 1);
     const pair = list.find(
@@ -130,4 +132,62 @@ test('multi-order suggestions count all added revenue, travel distance and actua
     delete state.mergeMaxOrders;
     Object.assign(state, backup);
   }
+});
+
+test('priority arrivals remain individual until C selects a flight, including the charity slot', () => {
+  const { rows, orders, flights } = planBatch(config, ports);
+  assert.ok(Math.max(...rows.map(o => o.minute)) < 30);
+  const priority = orders.filter(o => o.extra.priorityBatch);
+  assert.equal(priority.length, 9);
+  assert.ok(priority.every(o => o.from === 'P04' && o.wave !== 2));
+  assert.equal(priority.filter(o => o.kg === 5 && o.to === 'P08' && o.extra.cargoName === '柑橘农产品').length, 6);
+  assert.deepEqual(priority.filter(o => o.to === 'P05').map(o => [o.kg, o.extra.serviceType]), [[6, 'downlink'], [15, 'lift']]);
+  assert.equal(flights[0].extra.cargoName, '急需药品');
+  assert.ok(flights[0].kg > 0 && flights[0].kg <= 10);
+  assert.ok(flights.slice(0, 9).every(f => f.extra.priorityBatch && f.ids.length === 1));
+  for (const ids of [[14, 15], [21, 22]]) {
+    assert.throws(() => planBatch({ ...config, groups: [ids] }, ports), /同地块/);
+  }
+});
+
+test('60-day demo history is stable, additive and responds to the cleaned batch', () => {
+  const { dailyHistory, forecastRate } = require('../shared/order_rate.mjs');
+  const time = Date.parse('2026-12-19T23:59:00+08:00');
+  const history = dailyHistory(time);
+  assert.equal(history.length, 60);
+  assert.equal(history.at(-1).date, '2026-12-18');
+  assert.deepEqual(history, dailyHistory(time));
+  assert.deepEqual(history.slice(1), dailyHistory(time + 86400000).slice(0, -1));
+  for (const day of history) {
+    assert.equal(day.halves.length, 48);
+    assert.ok(day.halves.every(v => v >= 5 && v <= 25));
+    assert.ok(day.hours.every((v, i) => v >= 20 && v <= 60 && v === day.halves[2*i] + day.halves[2*i+1]));
+  }
+  const base = forecastRate(history, null, time);
+  const predicted = forecastRate(history, 29, time);
+  assert.ok(predicted.normal.every((v, i) => v > base.normal[i] && v < predicted.peak[i]));
+  assert.ok(predicted.normal[1] > predicted.normal[0]);
+});
+
+test('A uses the dispatch workload and labels any shortfall as a service loss', () => {
+  const { calculateReview } = require('../server/cost_review');
+  const input = { model: 'DJI T100S', weightKg: 21, km: 2.7, revenue: 121 };
+  const result = calculateReview(input);
+  assert.equal(result.margin, 5);
+  assert.equal(result.result, '盈利');
+  assert.equal(calculateReview({ ...input, revenue: 115.99 }).result, '微亏（敬老服务单）');
+  assert.equal(calculateReview({ ...input, revenue: 116 }).margin, 0);
+});
+
+test('fractional payload limits never create a zero-weight extra flight on exact division', () => {
+  const cap = 5.8;
+  const { valid } = clean(receive(1, cap, ports));
+  const split = valid.filter(o => o.kg > cap).map(o => o.n);
+  const { flights } = planBatch({ ...config, seed: 1, cap, split }, ports);
+  const heavy = flights.filter(f => f.n === 11);
+  assert.equal(heavy.length, 15);
+  assert.ok(heavy.every(f => f.kg === cap));
+  assert.ok(flights.every(f => f.kg >= 0.01 && f.kg <= cap));
+  const sum = rows => rows.reduce((s, row) => s + Math.round(row.kg * 100), 0);
+  assert.equal(sum(flights), sum(valid));
 });

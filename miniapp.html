@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-    <title>云翼农飞 · 农户端小程序</title>
+    <title>翼联新农 · 农户端小程序</title>
     <link rel="stylesheet" href="/src/styles/miniapp.css" />
   </head>
   <body>
@@ -11,7 +11,7 @@
       <!-- 顶部小程序导航 -->
       <div class="wx-nav">
         <button class="wx-role-pill" id="roleSwitchBtn">⇄ 切换飞手端</button>
-        <div class="wx-title" id="navTitle">云翼农飞</div>
+        <div class="wx-title" id="navTitle">翼联新农</div>
         <div class="wx-capsule">
           <span>•••</span>
           <span class="wx-capsule-sep"></span>
@@ -412,9 +412,9 @@
           </div>
 
           <div class="form-card" style="margin-bottom:12px">
-            <div style="font-weight:700;color:var(--pine);margin-bottom:8px;font-size:14px">① 我的设备能否接单（实时同步 A 岗审核）</div>
+            <div style="font-weight:700;color:var(--pine);margin-bottom:8px;font-size:14px">① 运力档案查询（实时同步 A 岗审核）</div>
             <div style="display:flex;gap:6px;margin-bottom:10px">
-              <input class="form-input" id="pilotQueryPhone" placeholder="输入手机号筛选（留空查全部飞手报备）" style="flex:1" />
+              <input class="form-input" id="pilotQueryPhone" placeholder="编号或手机号，留空查全部" style="flex:1" />
               <button class="btn-sm primary" id="pilotRefreshBtn" style="white-space:nowrap">刷新状态</button>
             </div>
             <div id="pilotDeviceList" style="display:flex;flex-direction:column;gap:8px">
@@ -579,7 +579,7 @@
       <div class="sheet-mask" id="authSheet" style="z-index:50">
         <div class="sheet" style="max-height:90%">
           <div class="sheet-head">
-            <h3 id="authSheetTitle">登录云翼农飞</h3>
+            <h3 id="authSheetTitle">登录翼联新农</h3>
             <button class="sheet-close" id="closeAuthSheet">×</button>
           </div>
           <div class="sheet-body">
@@ -655,7 +655,7 @@
     <!-- 桌面端联调提示卡片 -->
     <aside class="desk-aside">
       <div class="desk-badge">● 已接入后台实时调度系统</div>
-      <h2>云翼农飞 · 农户端小程序</h2>
+      <h2>翼联新农 · 农户端小程序</h2>
       <p>这是与当前低空调度后台（MySQL + T100S 仿真引擎）直连的农户下单端预览。源码同样已生成原生微信小程序版本。</p>
       <ul class="desk-list">
         <li><span class="desk-dot"></span>农户在小程序发起吊运、打药、撒肥订单</li>

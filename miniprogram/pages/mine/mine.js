@@ -2,12 +2,26 @@ const api = require('../../utils/api');
 
 const CERT_META = {
   approved: { label: '✓ 已实名认证', cls: 'ok', menu: '已认证（可挂账）' },
-  pending: { label: '⏳ 审核中', cls: 'pending', menu: 'A/D 岗审核中' },
+  pending: { label: '⏳ 审核中', cls: 'pending', menu: 'A/B 岗审核中' },
   rejected: { label: '✗ 被驳回', cls: 'rejected', menu: '重新申报' },
   unverified: { label: '去实名认证', cls: '', menu: '未认证' },
 };
 
 Page({
+  async queryFleet(e) {
+    const id = (e.detail.value?.droneId || '').trim();
+    try {
+      const { devices } = await api.pilotDevices(id);
+      this.setData({ fleet: devices });
+    } catch (err) {
+      wx.showToast({ title: err.message || '查询失败', icon: 'none' });
+    }
+  },
+  toggleFleet() {
+    const open = !this.data.showFleet;
+    this.setData({ showFleet: open });
+    if (open) this.queryFleet({ detail: { value: {} } });
+  },
   data: {
     loggedIn: false,
     user: {},
@@ -201,7 +215,7 @@ Page({
       app.setSession(app.globalData.token, r.user);
       this.syncUserView(r.user, this.data.plots);
       this.setData({ panel: '' });
-      wx.showToast({ title: '已提交 A/D 岗审核', icon: 'success' });
+      wx.showToast({ title: '已提交 A/B 岗审核', icon: 'success' });
     } catch (e) {
       wx.showToast({ title: e.message || '提交失败', icon: 'none' });
     }

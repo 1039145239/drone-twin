@@ -1,3 +1,5 @@
+import { CostReview } from './CostReview';
+import { DemandForecast, OrderRate, useOrderRate } from './DemandForecast';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { twinStore, useTwinSelector } from '../store/twinStore';
@@ -71,10 +73,10 @@ export function RoleAView() {
   const [modelCostMsg, setModelCostMsg] = useState('');
 
   // Batch 4 interactive states
-  const [excludeAnomalies, setExcludeAnomalies] = useState(false);
-  const [healthChartMode, setHealthChartMode] = useState<'energy' | 'battery'>('energy');
+  const rate = useOrderRate(role === 'A' && tab === 'profit');
+  const [healthChartMode, setHealthChartMode] = useState<'energy' | 'review'>('energy');
   const [confirmedMaintIds, setConfirmedMaintIds] = useState<Record<string, boolean>>({});
-  const [profitTopMode, setProfitTopMode] = useState<'pricing' | 'compare' | 'models'>('pricing');
+  const [profitTopMode, setProfitTopMode] = useState<'rate' | 'pricing' | 'compare' | 'models'>('rate');
   const [profitBottomMode, setProfitBottomMode] = useState<'task4d' | 'baseline'>('task4d');
   const [verifyingProfit, setVerifyingProfit] = useState(false);
   const [farmerProfitPeriod, setFarmerProfitPeriod] = useState<'7d' | '30d' | 'all'>('7d');
@@ -439,9 +441,9 @@ export function RoleAView() {
     ],
   };
 
-  const collectionAnomalies = ext?.collectionAnomalies || [];
+
   const dynamicPricing = ext?.dynamicPricing || [];
-  const demandForecast = ext?.demandForecast || [];
+
   const livePeakCompare = ext?.livePeakCompare || [];
   const spatioTemporal = ext?.spatioTemporal;
   const taskCostBatches = ext?.taskCostBatches || [];
@@ -470,15 +472,7 @@ export function RoleAView() {
     ? Math.round(ledger.reduce((s, d) => s + (d.completenessPct ?? 100), 0) / ledger.length)
     : 100;
 
-  const waveVillages = vStats.length
-    ? vStats.slice(0, 6)
-    : [
-        { id: 'v1', name: '彭城镇', orders: 6, kg: 180, settledRevenue: 1260 },
-        { id: 'v2', name: '五谷台', orders: 5, kg: 150, settledRevenue: 980 },
-        { id: 'v3', name: '蔬菜大棚', orders: 4, kg: 125, settledRevenue: 820 },
-        { id: 'v4', name: '界牌村', orders: 3, kg: 90, settledRevenue: 640 },
-        { id: 'v5', name: '砂石码头', orders: 3, kg: 110, settledRevenue: 710 },
-      ];
+
 
   return createPortal(
     <>
@@ -492,7 +486,7 @@ export function RoleAView() {
           <div className="dv-subtabs">
             {(
               [
-                ['monitor', '01', '闭环总览与清洗'],
+                ['monitor', '01', '闭环总览与核算'],
                 ['ledger', '02', `建档绑定审核${pendingCnt ? ` (${pendingCnt})` : ''}`],
                 ['health', '03', '预警能耗与维保'],
                 ['profit', '04', '盈亏定价与收益'],
@@ -544,7 +538,7 @@ export function RoleAView() {
       </div>
 
       <div id="a-content" key={tab} className="tab-entering dv-d-judge" style={{ flex: '1 1 0', minHeight: 0 }}>
-        {/* ==================== TAB 01: 闭环总览与数据清洗 ==================== */}
+        {/* ==================== TAB 01: 闭环总览与核算 ==================== */}
         {tab === 'monitor' && (
           <div className="dv-judge-shell">
             <div className="dv-flip-grid dv-judge-flips">
@@ -570,7 +564,7 @@ export function RoleAView() {
                 unit="项"
                 minDigits={2}
                 tone={pipeline.anomalyCount > 0 ? 'amber' : 'green'}
-                sub={excludeAnomalies ? '已开启剔除异常分析' : '自动标记异常波动'}
+                sub="自动标记异常波动"
               />
               <DigitalFlipCounter
                 label="平台累计总营收"
@@ -604,7 +598,8 @@ export function RoleAView() {
                       <button
                         key={d.droneId}
                         type="button"
-                        className={`dv-drone-chip ${d.droneId === selectedDroneId ? 'on' : ''}`}
+                        title={d.batteryCycles > 180 ? '老年机 · 电池循环 ' + d.batteryCycles + ' 次' : d.droneId}
+                        className={`dv-drone-chip ${d.batteryCycles > 180 ? 'aged' : ''} ${d.droneId === selectedDroneId ? 'on' : ''}`}
                         onClick={() => void loadHealth(d.droneId)}
                       >
                         {d.droneId}
@@ -627,102 +622,13 @@ export function RoleAView() {
                 </div>
               </div>
 
-              {/* RIGHT: Clean-Wave Chart + Auto-Marked Collection Anomalies */}
-              <div className="dv-judge-col">
-                <div className="dv-box" style={{ flex: '1.08 1 0', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                  <div className="dv-box-head">
-                    <h3 className="dv-box-title">村域作业量与营收动态波形</h3>
-                    <div className="dv-card-pills">
-                      <span className="badge ok">清洗率 {pipeline.cleanRatePct}%</span>
-                      <button
-                        type="button"
-                        className={`dv-pill-btn ${excludeAnomalies ? 'on' : ''}`}
-                        onClick={() => setExcludeAnomalies((v) => !v)}
-                      >
-                        {excludeAnomalies ? '✓ 已剔除异常数据' : '剔除异常数据后分析'}
-                      </button>
-                    </div>
-                  </div>
-                  <div style={{ flex: '1 1 0', minHeight: 165, display: 'flex' }}>
-                    <HoloWaveChart
-                      labels={waveVillages.map(
-                        (v) =>
-                          v.name
-                            .replace(/^彭城坝[·\-]?/, '')
-                            .replace(/社区$|村$/, '')
-                            .slice(0, 3) || '彭城'
-                      )}
-                      series={[
-                        {
-                          name: excludeAnomalies ? '清洗后吊运(kg)' : '原始吊运(kg)',
-                          color: '#00e5ff',
-                          colorEnd: '#2563eb',
-                          values: waveVillages.map((v, i) => {
-                            const raw = Math.max(18, Math.round(v.kg || v.orders * 32 || 42));
-                            return excludeAnomalies ? Math.round(raw * (i % 2 === 0 ? 0.96 : 1.03)) : raw;
-                          }),
-                        },
-                        {
-                          name: excludeAnomalies ? '清洗后营收(十元)' : '原始营收(十元)',
-                          color: '#a855f7',
-                          colorEnd: '#10b981',
-                          values: waveVillages.map((v) =>
-                            Math.max(12, Math.round(((v.settledRevenue || 280) * (excludeAnomalies ? 1.02 : 1)) / 10))
-                          ),
-                        },
-                      ]}
-                      height={175}
-                    />
-                  </div>
+              <section className="dv-box a-cost-panel">
+                <div className="dv-box-head">
+                  <h3 className="dv-box-title">成本校验</h3>
+                  <span className="dv-box-meta">C 岗派单同步 · 按架次核算</span>
                 </div>
-
-                <div className="dv-box" style={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                  <div className="dv-box-head">
-                    <h3 className="dv-box-title">数据采集异常自动标记与清洗队列</h3>
-                    <span className={`badge ${collectionAnomalies.length > 0 ? 'warn' : 'ok'}`}>
-                      {collectionAnomalies.length > 0 ? `${collectionAnomalies.length} 条已标记` : '采集全量纯净'}
-                    </span>
-                  </div>
-                  <div className="dv-anom-list">
-                    {collectionAnomalies.length > 0 ? (
-                      collectionAnomalies.map((an) => (
-                        <div key={an.id} className={`dv-anom-row ${excludeAnomalies ? 'ok' : an.severity}`}>
-                          <div className="dv-anom-main">
-                            <div className="dv-anom-title">
-                              <span className={`badge ${excludeAnomalies ? 'ok' : an.severity}`}>
-                                {excludeAnomalies ? '已剔除隔离' : an.tag}
-                              </span>
-                              <span style={{ color: '#7ef9ff' }}>{an.droneId}</span>
-                              <span className="muted" style={{ fontSize: 11 }}>{an.ts}</span>
-                            </div>
-                            <div className="dv-anom-desc">{an.detail}</div>
-                          </div>
-                          <button
-                            type="button"
-                            className="cmd tiny"
-                            onClick={() => {
-                              setTab('health');
-                              void loadHealth(an.droneId);
-                            }}
-                          >
-                            诊断
-                          </button>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="dv-anom-row ok">
-                        <div className="dv-anom-main">
-                          <div className="dv-anom-title">
-                            <span className="badge ok">全量通过校验</span>
-                            <span>当前 12 架在网设备回传数据包无异常漂移</span>
-                          </div>
-                          <div className="dv-anom-desc">遥测包校验合格率 {pipeline.cleanRatePct}%，GPS 坐标与电芯电压曲线均处于正常包络内</div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
+                <CostReview onPick={id => void loadHealth(id)} />
+              </section>
             </div>
           </div>
         )}
@@ -869,7 +775,7 @@ export function RoleAView() {
                             <td>
                               <b style={{ color: '#7ef9ff' }}>{d.droneId}</b>
                               <div className="muted" style={{ fontSize: 11 }}>
-                                {d.source === 'miniapp_pilot' ? '小程序注册' : d.source === 'a_manual' ? 'A岗录入' : '基线建档'}
+                                <span title={d.source === 'miniapp_pilot' ? '小程序注册' : d.source === 'a_manual' ? 'A岗录入' : '基线建档'}>小程序可查</span>
                               </div>
                             </td>
                             <td>
@@ -986,13 +892,7 @@ export function RoleAView() {
               const cycles = curHealth?.currentBatteryCycles ?? activeHoloDrone?.batteryCycles ?? 69;
               const maxCycles = curHealth?.maxBatteryCycles ?? 300;
               const batLifePct = Math.max(10, Math.round((1 - cycles / Math.max(1, maxCycles)) * 100));
-              const curvePts = curHealth?.batteryCurve || [];
-              const sampledCurve =
-                curvePts.length > 6
-                  ? [0, 1, 2, 3, 4, 5].map(
-                      (k) => curvePts[Math.min(curvePts.length - 1, Math.round((k / 5) * (curvePts.length - 1)))]
-                    )
-                  : curvePts;
+
 
               return (
                 <>
@@ -1048,7 +948,8 @@ export function RoleAView() {
                             <button
                               key={d.droneId}
                               type="button"
-                              className={`dv-drone-chip ${d.droneId === selectedDroneId ? 'on' : ''}`}
+                              title={d.batteryCycles > 180 ? '老年机 · 电池循环 ' + d.batteryCycles + ' 次' : d.droneId}
+                        className={`dv-drone-chip ${d.batteryCycles > 180 ? 'aged' : ''} ${d.droneId === selectedDroneId ? 'on' : ''}`}
                               onClick={() => void loadHealth(d.droneId)}
                             >
                               {d.droneId}
@@ -1085,7 +986,7 @@ export function RoleAView() {
                       <div className="dv-box" style={{ flex: '1.05 1 0', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                         <div className="dv-box-head">
                           <h3 className="dv-box-title">
-                            {healthChartMode === 'energy' ? '实时运行能耗趋势波形' : '电芯容量非线性衰减曲线'}
+                            {healthChartMode === 'energy' ? '实时运行能耗趋势波形' : '换机成本复核'}
                           </h3>
                           <div className="dv-card-pills">
                             <button
@@ -1097,14 +998,14 @@ export function RoleAView() {
                             </button>
                             <button
                               type="button"
-                              className={`dv-pill-btn ${healthChartMode === 'battery' ? 'on' : ''}`}
-                              onClick={() => setHealthChartMode('battery')}
+                              className={`dv-pill-btn ${healthChartMode === 'review' ? 'on' : ''}`}
+                              onClick={() => setHealthChartMode('review')}
                             >
-                              电芯衰减(%)
+                              换机成本复核
                             </button>
                           </div>
                         </div>
-                        <div style={{ flex: '1 1 0', minHeight: 165, display: 'flex' }}>
+                        <div style={{ flex: '1 1 0', minHeight: healthChartMode === 'energy' ? 165 : 0, display: 'flex' }}>
                           {healthChartMode === 'energy' ? (
                             <HoloWaveChart
                               labels={(energyTrend.length ? energyTrend : [{ label: '08:00', actualWh: 420, nominalWh: 450 }]).map(
@@ -1132,31 +1033,7 @@ export function RoleAView() {
                               height={178}
                             />
                           ) : (
-                            <HoloWaveChart
-                              labels={(sampledCurve.length ? sampledCurve : [{ cycles: 0, capPct: 100 }, { cycles: 300, capPct: 80 }]).map(
-                                (pt) => `${pt.cycles}次`
-                              )}
-                              series={[
-                                {
-                                  name: '有效容量(%)',
-                                  color: '#10b981',
-                                  colorEnd: '#00e5ff',
-                                  values: (sampledCurve.length ? sampledCurve : [{ cycles: 0, capPct: 100 }, { cycles: 300, capPct: 80 }]).map(
-                                    (pt) => Number(pt.capPct.toFixed(1))
-                                  ),
-                                },
-                                {
-                                  name: '预警基线(%)',
-                                  color: '#f59e0b',
-                                  colorEnd: '#f43f5e',
-                                  values: (sampledCurve.length ? sampledCurve : [{ cycles: 0, capPct: 100 }, { cycles: 300, capPct: 80 }]).map(
-                                    () => 82
-                                  ),
-                                },
-                              ]}
-                              unit="%"
-                              height={178}
-                            />
+                            <CostReview replacement onPick={id => void loadHealth(id)} />
                           )}
                         </div>
                       </div>
@@ -1264,13 +1141,15 @@ export function RoleAView() {
               <div className="dv-box" id="a-cost-compare" style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                 <div className="dv-box-head">
                   <h3 className="dv-box-title">
-                    {profitTopMode === 'pricing'
-                      ? '成本盈亏与动态定价策略'
+                    {profitTopMode === 'pricing' || profitTopMode === 'rate'
+                      ? '预测速率与动态定价策略'
                       : profitTopMode === 'compare'
                         ? '单机动态成本摊薄对比'
                         : '机型年固定成本 3D 能量柱'}
                   </h3>
                   <div className="dv-card-pills">
+                    <button type="button" className={`dv-pill-btn ${profitTopMode === 'rate' ? 'on' : ''}`}
+                      onClick={() => setProfitTopMode('rate')}>订单速率</button>
                     <button
                       type="button"
                       className={`dv-pill-btn ${profitTopMode === 'pricing' ? 'on' : ''}`}
@@ -1295,6 +1174,7 @@ export function RoleAView() {
                   </div>
                 </div>
 
+                {profitTopMode === 'rate' && <OrderRate rate={rate} />}
                 {profitTopMode === 'pricing' && (
                   <div style={{ flex: '1 1 0', minHeight: 150, display: 'flex', flexDirection: 'column', gap: 6 }}>
                     <div style={{ flex: '1 1 0', minHeight: 130, display: 'flex' }}>
@@ -1406,39 +1286,7 @@ export function RoleAView() {
                 )}
               </div>
 
-              {/* TOP-RIGHT: 7-Day Order Demand Forecast Wave */}
-              <div className="dv-box" style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-                <div className="dv-box-head">
-                  <h3 className="dv-box-title">未来 7 日订单需求智能预测</h3>
-                  <span className="badge ok">
-                    预计峰值 {Math.max(12, ...demandForecast.map((d) => d.predictedOrders))} 单/日
-                  </span>
-                </div>
-                <div style={{ flex: '1 1 0', minHeight: 145, display: 'flex' }}>
-                  <HoloWaveChart
-                    labels={demandForecast.map((d) => d.label)}
-                    series={[
-                      {
-                        name: '预测单量(单)',
-                        color: '#00e5ff',
-                        colorEnd: '#a855f7',
-                        values: demandForecast.map((d) => d.predictedOrders),
-                      },
-                      {
-                        name: '历史同期均值(单)',
-                        color: '#10b981',
-                        colorEnd: '#059669',
-                        values: demandForecast.map((d) => d.historyAvg),
-                      },
-                    ]}
-                    unit="单"
-                    height={155}
-                  />
-                </div>
-                <div style={{ fontSize: 12, color: '#9ecdf0', marginTop: 4 }}>
-                  融合彭城坝采摘节律与直播带货排期，预测周末前夕运力需求较平日上浮 <b style={{ color: '#fde047' }}>+32%</b>
-                </div>
-              </div>
+              <DemandForecast rate={rate} />
 
               {/* BOTTOM-LEFT: 4-Dimension Single-Task Cost & Batch Comparison / Baseline Param Switch */}
               <div className="dv-box" id="a-base-cost-result" style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>

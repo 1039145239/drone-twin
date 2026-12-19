@@ -1,0 +1,58 @@
+.dv-drone-strip .dv-drone-chip { font-size: 12px; }
+.dv-drone-strip .dv-drone-chip.aged { color: #ff7a88; border-color: #ef526a; background: #411e36; }
+.dv-drone-strip .dv-drone-chip.aged.on { color: #fff; background: #bc2949; box-shadow: 0 0 10px #ed325980; }
+.a-cost-panel, .a-rate-panel, .a-review, .a-rate { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.a-review, .a-rate { flex: 1; gap: 8px; font-size: 12px; color: #bbd6eb; overflow: auto; }
+.a-flight-list { display: flex; flex-direction: column; gap: 4px; overflow: auto; flex: 1; min-height: 72px; }
+.a-flight-list button { display: flex; align-items: center; gap: 10px; text-align: left; background: #0b2142; border: 1px solid #214b6d; border-radius: 5px; cursor: pointer; padding: 8px; color: #c7edff; font-size: 12px; }
+.a-flight-list button span { flex: 1; overflow-wrap: anywhere; }
+.a-flight-list button:hover, .a-flight-list button[aria-pressed=true] { border-color: #3fd4ff; background: #104365; }
+.a-flight-list b, .a-flight-info strong, .a-rate b { color: #76edff; }
+.a-flight-info { flex: 0 1 auto; min-height: 90px; max-height: 68%; overflow: auto; line-height: 1.65; overflow-wrap: anywhere; padding: 10px; background: #081831ab; border: 1px solid #244563; border-radius: 5px; }
+.a-flight-spec { display: flex; gap: 4px 14px; flex-wrap: wrap; padding: 6px 0; }
+.a-flight-spec b { color: white; }
+.a-flight-result { border-top: 1px solid #25516a; padding: 5px 0; }
+.a-review .ok { color: #5ef3bc; }
+.a-review .gold, .a-rate em { color: #ffca6e; font-style: normal; }
+.a-placeholder { padding: 14px; text-align: center; color: #94b5d4; }
+.a-review.compact { display: grid; grid-template-columns: minmax(120px, 32%) 1fr; grid-template-rows: minmax(0, 1fr); }
+.a-review.compact .a-flight-info { max-height: none; padding: 5px 8px; }
+.a-review.compact .a-flight-list button { flex-wrap: wrap; gap: 3px 8px; }
+.a-review.compact .a-flight-list button span { flex-basis: 100%; }
+.a-rate-line { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+.a-rate select { background: #0b2545; color: #cbf3ff; border: 1px solid #376082; border-radius: 4px; padding: 4px; }
+.a-rate-chart { display: flex; flex: 1; min-height: 124px; }
+.a-rate small { font-size: 11px; color: #9fc4e1; }
+#a-cost-compare .dv-box-head, .a-rate-panel .dv-box-head { flex-wrap: wrap; }
+@media (max-width: 980px) {
+  .a-cost-panel, .a-rate-panel { min-height: 340px; }
+  .a-rate select, .a-rate button { min-height: 36px; }
+}
+
+@media (max-width: 980px) {
+  body[data-role="A"] .board-a { padding: 6px; }
+  #react-board-a .dv-subbar { flex-wrap: wrap; gap: 4px; padding: 5px; }
+  #react-board-a .dv-subbar-title { display: none; }
+  #react-board-a .dv-subbar-left, #react-board-a .dv-subtabs { width: 100%; }
+  #react-board-a .dv-subtabs { display: grid; grid-template-columns: 1fr 1fr; }
+  #react-board-a .dv-subtab { padding: 6px; justify-content: center; }
+  #react-board-a .dv-subbar-actions { justify-content: flex-end; flex-wrap: wrap; }
+  #react-board-a .dv-judge-shell { height: auto; }
+  #react-board-a .dv-judge-grid2x2, #react-board-a .dv-judge-split { flex: none; grid-template-columns: minmax(0, 1fr) !important; }
+  #react-board-a .dv-judge-grid2x2 > .dv-box { min-width: 0; min-height: 350px !important; }
+  #react-board-a .dv-judge-col { min-height: 530px; }
+  #react-board-a .dv-judge-grid2x2 > .a-rate-panel { grid-row: 1; }
+  #react-board-a .dv-card-pills { flex-wrap: wrap; }
+  #react-board-a .dv-flip-card { min-width: 0; }
+  #react-board-a .a-review.compact { grid-template-columns: 108px minmax(0, 1fr); }
+  .a-rate-line { justify-content: flex-start; }
+}
+
+@media (max-width: 660px) {
+  body[data-role="A"] .dv-tb-miniapp, body[data-role="A"] .dv-tb-user-slot .ub-name { display: none; }
+  body[data-role="A"] .dv-topbar { height: 82px; align-items: flex-start; padding-top: 8px; }
+  body[data-role="A"] .dv-tb-center { position: absolute; top: 41px; left: 0; right: 0; transform: none; justify-content: center; }
+  body[data-role="A"] .dv-topbar .role-tab { font-size: 10px; padding: 6px 4px; }
+  body[data-role="A"] .board-a { top: 82px; overflow: hidden; }
+  #react-board-a #a-content { padding-bottom: 64px; }
+}

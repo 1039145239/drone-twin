@@ -419,7 +419,10 @@ test('fleet and individual resume skip a fault-frozen delivery while its recover
   step(drone, 2);
   assert.equal(drone.paused, true);
   assert.equal(drone.prog, progress);
-  assert.equal(order.status, 'fault_pending');
+  assert.equal(order.status, 'pending');
+  assert.equal(order.hold, true);
+  assert.equal(order.extra.replacementFor, droneId);
+  assert.equal(drone.orderId, null);
 
   await sim.handleFaultBAction(incident.id, 'rtb');
   await sim.droneCommand(droneId, 'pause', { source: 'B' });
@@ -937,4 +940,173 @@ test('A uses the split share including cents and deducts the same workload cost 
   const summary = after.platformAnnualSummary;
   assert.equal(Number((before.totalTripNetIncome - summary.totalTripNetIncome).toFixed(2)), row.totalTaskCost);
   assert.equal(summary.annualRealProfit, Number((summary.totalTripNetIncome - summary.totalFixedCost).toFixed(2)));
+});
+
+test('battery drill only permits maintenance after landing, cooling and logging, even across retries', async t => {
+  const { order, droneId } = await dispatchFixture(t);
+  const drone = sim.state.drones.get(droneId);
+  const previous = sim.state.faultIncidents;
+  sim.state.faultIncidents = [];
+  t.after(() => { sim.state.faultIncidents = previous; });
+  await sim.dispatchManual(order.id, droneId, 'confirm_b');
+  const { incident } = await sim.injectFault(droneId);
+  const act = action => sim.handleFaultBAction(incident.id, action);
+  assert.equal((await sim.injectFault(droneId)).alreadyFaulted, true);
+  assert.equal(sim.snapshot().awaitingBOrders.length, 0);
+  await assert.rejects(act('rtb'), { statusCode: 409 });
+  await sim.handleFaultCAction(incident.id);
+  assert.equal((await sim.handleFaultCAction(incident.id)).duplicate, true);
+  for (const action of ['cool', 'export_log', 'confirm_maintenance']) {
+    await assert.rejects(act(action), { statusCode: 409 });
+  }
+  assert.throws(() => sim.manualControl(droneId, { on: true }), { statusCode: 409 });
+  assert.deepEqual((await sim.fleetBatchCommand('return_all')).affected, []);
+  assert.equal(drone.paused, true);
+  await act('rtb');
+  await assert.rejects(act('cool'), { statusCode: 409 });
+  for (let i = 0; i < 2000 && incident.step === 'b_returning'; i++) step(drone, 0.1);
+  assert.equal(incident.step, 'b_landed');
+  await assert.rejects(act('rtb'), { statusCode: 409 });
+  await assert.rejects(sim.droneCommand(droneId, 'reset'), { statusCode: 409 });
+  assert.deepEqual((await sim.fleetBatchCommand('reset_faults')).affected, []);
+  await act('cool');
+  await assert.rejects(act('confirm_maintenance'), { statusCode: 409 });
+  const first = await act('export_log');
+  const second = await act('export_log');
+  assert.equal(second.logContent, first.logContent);
+  assert.ok(first.logContent.includes(order.id));
+  const confirmations = await Promise.allSettled([act('confirm_maintenance'), act('confirm_maintenance')]);
+  assert.equal(confirmations.filter(c => c.status === 'fulfilled').length, 1);
+  assert.equal(incident.step, 'resolved');
+  assert.equal((await act('confirm_maintenance')).duplicate, true);
+  assert.equal(drone.phase, 'fault');
+  await sim.droneCommand(droneId, 'reset');
+  assert.equal(drone.phase, 'idle');
+  assert.equal(order.hold, true);
+});
+
+test('a full fleet alert in the same millisecond preserves every open incident and ignores unconfirmed orders', async t => {
+  const { order, droneId } = await dispatchFixture(t);
+  order.confirmStatus = 'unconfirmed';
+  const prior = sim.state.faultIncidents;
+  sim.state.faultIncidents = [];
+  const ids = [droneId];
+  t.after(async () => {
+    sim.state.faultIncidents = prior;
+    await require('../server/db').drainDatabase();
+    for (const id of ids.slice(1)) {
+      sim.state.drones.delete(id);
+      await query('DELETE FROM event_log WHERE drone_id=?', [id]);
+    }
+  });
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  while (ids.length < 12) {
+    const id = fixtureId('D');
+    sim.state.drones.set(id, { ...sim.state.drones.get(droneId), id });
+    ids.push(id);
+  }
+  const incidents = await Promise.all(ids.map(id => sim.injectFault(id)));
+  assert.equal(order.status, 'pending');
+  assert.equal(new Set(incidents.map(r => r.incident.id)).size, ids.length);
+  const open = sim.snapshot().faultIncidents;
+  assert.deepEqual(open.map(i => i.droneId).sort(), [...ids].sort());
+  await sim.handleFaultCAction(incidents[0].incident.id);
+  assert.equal(sim.state.drones.get(droneId).faultFrozen, true);
+});
+
+test('recovery aborts stale tasks, releases the matching aircraft and prevents cost approval', async t => {
+  const { recoverInterruptedOrder } = require('../server/sim/persistence');
+  const { approveCost } = require('../server/cost_review');
+  const { order, droneId } = await dispatchFixture(t);
+  await sim.dispatchManual(order.id, droneId, 'confirm_b');
+  const taskId = sim.state.drones.get(droneId).taskId;
+  t.after(async () => query('DELETE FROM audit_log WHERE target_id=?', [taskId]));
+  const recover = () => recoverInterruptedOrder({ id: order.id, status: 'assigned' }, 'confirmed', false, 'confirm_b');
+  assert.equal(await recover(), true);
+  assert.equal(await recover(), false);
+  const [row] = await query(`SELECT o.status, t.status task_status, d.current_task_id
+    FROM task t JOIN drone d ON t.drone_id=d.id JOIN delivery_order o ON t.order_id=o.id WHERE t.id=?`, [taskId]);
+  assert.equal(row.status, 'pending');
+  assert.equal(row.task_status, 'aborted');
+  assert.equal(row.current_task_id, null);
+  assert.equal(sim.state.drones.get(droneId).persistedTaskId, null);
+  await assert.rejects(approveCost({ taskId, replacement: false }), { statusCode: 409 });
+});
+
+test('admin and miniapp show only the replacement aircraft, even when the original task was planned later', async t => {
+  const user = { id: fixtureId('U') };
+  const extra = { source: 'miniapp', serviceType: 'lift', payMode: 'credit', userId: user.id };
+  const { id } = await insertOrder(t, { extra });
+  const oldDrone = fixtureId('D'), newDrone = fixtureId('D');
+  const admin = require('../server/routes/orders').getRoutes;
+  const mini = require('../server/routes/miniapp').getRoutes;
+  const addTask = (drone, status, depart) => query(
+    'INSERT INTO task (id,order_id,drone_id,status,planned_depart) VALUES (?,?,?,?,?)',
+    [fixtureId('T'), id, drone, status, depart]);
+  await addTask(oldDrone, 'aborted', new Date(Date.now() + 60000));
+  const check = async expected => {
+    const { orders } = await admin['/api/orders']({ limit: 200 });
+    const order = orders.find(o => o.id === id);
+    assert.equal(order.drone_id, expected);
+    assert.equal(order.assignedDrone, expected);
+    const mine = await mini['/api/miniapp/orders']({}, null, null, user);
+    assert.equal(mine.orders.length, 1);
+    assert.equal(mine.orders[0].droneId, expected);
+    const detail = await mini['/api/miniapp/order/track']({ id }, null, null, user);
+    assert.equal(detail.order.sorties[0].droneId, expected);
+  };
+  await check(null);
+  await addTask(newDrone, 'assigned', new Date());
+  await query("UPDATE delivery_order SET status='assigned' WHERE id=?", [id]);
+  await check(newDrone);
+});
+
+test('snapshots retain older open batches and prioritize replacements, limiting only history', t => {
+  const previous = sim.state.orders;
+  t.after(() => { sim.state.orders = previous; });
+  const orders = Array.from({ length: 113 }, (_, i) => ({
+    id: 'Wbatch-' + i, status: 'pending', weight_kg: 50, from_port: 'P04', to_port: 'P08',
+    extra: { batch: 'B' + Math.floor(i / 28), serviceType: 'lift' },
+  }));
+  orders.at(-1).extra.replacementFor = 'D03';
+  sim.state.orders = [{ id: 'old', status: 'delivered' }, ...orders];
+  const snap = sim.snapshot();
+  assert.equal(snap.orderStats.pending, orders.length);
+  assert.equal(snap.orders[0].id, orders.at(-1).id);
+  assert.deepEqual(new Set(snap.orders.map(o => o.id)), new Set(orders.map(o => o.id)));
+});
+
+test('D preflight agrees with the C battery budget and blocks a new no-fly zone at a later stop', async t => {
+  const { computeMergeSuggestions, executeMergedDispatch } = require('../server/sim/merge_engine');
+  const { order, droneId } = await dispatchFixture(t);
+  const secondary = await insertOrder(t, { extra: { serviceType: 'lift', cargoName: '农产品' } });
+  const prior = { zones: sim.state.noflyZones, p6: sim.state.ports.get('P06') };
+  t.after(() => {
+    sim.state.noflyZones = prior.zones;
+    if (prior.p6) sim.state.ports.set('P06', prior.p6);
+    else sim.state.ports.delete('P06');
+  });
+  sim.state.noflyZones = [];
+  sim.state.ports.set('P05', { id: 'P05', name: '首站', lat: 31.466, lon: 106.012 });
+  const last = { id: 'P06', name: '次站', lat: 31.467, lon: 106.012 };
+  sim.state.ports.set('P06', last);
+  secondary.to_port = last.id;
+  sim.state.orders.push(secondary);
+  await query("UPDATE delivery_order SET to_port='P06' WHERE id=?", [secondary.id]);
+  const pair = computeMergeSuggestions().suggestions.find(s => s.canMerge && s.primaryOrder.id === order.id);
+  assert.ok(pair);
+  await executeMergedDispatch({ ...pair, primaryOrderId: order.id, secondaryOrderId: secondary.id, mode: 'confirm_b' });
+  const board = () => sim.snapshot().awaitingBOrders.find(o => o.id === order.id);
+  const initial = board();
+  assert.equal(initial.combinedKg, 40);
+  assert.equal(initial.estBatteryPct, pair.metrics.needBatteryPct);
+  assert.equal(initial.preflightOk, true);
+  sim.state.noflyZones = [{ ...last, id: 'closed', active: true, radiusM: 30 }];
+  assert.equal(board().nfzClear, false);
+  await assert.rejects(sim.confirmByB(order.id, 'B', initial.taskId), { statusCode: 409 });
+  assert.equal(sim.state.drones.get(droneId).phase, 'awaiting_b');
+  sim.state.noflyZones = [];
+  await sim.confirmByB(order.id, 'B', initial.taskId);
+  assert.equal(sim.state.drones.get(droneId).phase, 'loading');
 });

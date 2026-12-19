@@ -18,7 +18,7 @@ const stamp = (v: string) =>
 const initial = () => ({
   seed: Date.now(),
   day: new Date(Date.now() + 28800000).toISOString().slice(0, 10),
-  hour: 18,
+  hour: Math.min(24, Math.max(18, new Date(Date.now() + 28800000).getUTCHours() + 2)),
   threshold: 10,
   cap: 50,
   sourceCap: 50,
@@ -33,10 +33,11 @@ const initial = () => ({
   written: false,
   enabled: false,
   sent: false,
+  forecastSent: false,
 });
 type State = ReturnType<typeof initial>;
 type Batch = ReturnType<typeof planBatch>;
-const key = 'ops-demo-v2';
+const key = 'ops-demo-v3';
 function readState(ports: PortItem[]): State {
   try {
     const stored = JSON.parse(sessionStorage.getItem(key) || 'null');
@@ -167,7 +168,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
   useEffect(() => {
     if (models.length && !models.some(([cap]) => cap === s.cap) && !s.count) update({ cap: models[0][0] });
   }, [models.length]);
-  async function send(action: 'prepare' | 'write' | 'transfer' | 'late', patch: Partial<State> = {}) {
+  async function send(action: 'prepare' | 'write' | 'transfer' | 'late' | 'forecast', patch: Partial<State> = {}) {
     if (busy) return;
     const config = { ...s, ...patch };
     wait(true);
@@ -184,6 +185,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
         select([]);
       }
       msg(data.summary);
+      if (action === 'forecast') update({ forecastSent: true });
       if (action === 'write') update({ written: true });
       if (action === 'transfer') update({ sent: true });
       if (action === 'late') update({ enabled: true });
@@ -333,12 +335,13 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                     .reverse()
                     .map((o, idx) => (
                       <tr key={o.n} className={idx === 0 && s.running ? 'ops-row-enter ops-row-latest' : 'ops-row-enter'}>
-                        <td className="ops-ord-id">{o.id}</td>
+                        <td className="ops-ord-id">{o.id}{o.extra.cargoName === '急需药品' &&
+                          <small style={{ color: '#54bcff' }}> 公益档期 · 优先派单</small>}</td>
                         <td>
                           <span className="ops-ch-pill">{o.channel}</span>
                         </td>
                         <td>{o.kg != null ? `${o.kg} kg` : <span className="badge bad">缺失</span>}</td>
-                        <td>{o.dest}</td>
+                        <td>{o.dest}{o.extra.priorityBatch && <small> · {o.extra.cargoName}</small>}</td>
                         <td>
                           <span className={o.wave === 2 ? 'ops-tier-next' : 'ops-tier-today'}>
                             {o.wave === 2 ? '次日达' : '当日达'}
@@ -355,7 +358,14 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
           <div className="dv-judge-col">
             <section className="dv-box ops-clean">
               <BoxTitle
-                tools={
+                tools={<>
+                  <button
+                    className="dv-glow-btn"
+                    disabled={!ready || busy || s.forecastSent}
+                    onClick={() => void send('forecast')}
+                  >
+                    {s.forecastSent ? '已传 A 岗 · ' + orders.length + ' 单' : '预测速率接口'}
+                  </button>
                   <button
                     className="dv-glow-btn"
                     disabled={busy || s.rules.length !== 3 || s.count !== 34 || !!s.logs}
@@ -365,7 +375,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                   >
                     {ready ? '清洗完成' : s.logs ? '正在清洗…' : '运行清洗'}
                   </button>
-                }
+                </>}
               >
                 验真去重
               </BoxTitle>
@@ -594,7 +604,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
 
                           // 3. 普通待处理 / 可执行订单
                           const ff = flights.filter((f) => f.ids.includes(o.id));
-                          const canMergePeer = orders.some(
+                          const canMergePeer = !o.extra.priorityBatch && orders.some(
                             (p) => p.n !== o.n && !groupedSet.has(p.n) && p.plot === o.plot && o.wave === p.wave,
                           );
                           tableRows.push(
@@ -604,11 +614,11 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                                   <input
                                     aria-label={o.id}
                                     type="checkbox"
-                                    disabled={busy || s.generated}
+                                    disabled={busy || s.generated || (!!o.extra.priorityBatch && o.kg <= s.cap)}
                                     checked={checked.includes(o.n)}
                                     onChange={() => select(toggle(checked, o.n))}
                                   />
-                                  <span className="ops-ord-id">{o.id}</span>
+                                  <span className="ops-ord-id">{o.id}{o.extra.cargoName === '急需药品' && <small style={{ color: '#54bcff' }}> 公益档期 · 优先派单</small>}</span>
                                 </label>
                               </td>
                               <td>{o.plot}</td>
@@ -692,7 +702,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                           <strong>{o.id}</strong>
                           <span>{o.dest}</span>
                           <small className={i === 2 ? 'ops-tier-next' : 'ops-tier-today'}>
-                            {i === 0 ? o.crop + ' · 当日达' : i === 1 ? '中心仓 · 当日达' : '次日 ' + s.hour + ':00'}
+                            {i === 0 ? o.crop + ' · 当日达' : i === 1 ? '中心仓 · 当日达' : '次日 ' + (s.hour === 24 ? '23:59' : s.hour + ':00')}
                           </small>
                         </div>
                       ))}
@@ -789,9 +799,9 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                   value={s.hour}
                   onChange={(e) => update({ hour: +e.target.value, written: false })}
                 >
-                  {Array.from({ length: 24 }, (_, i) => (
+                  {Array.from({ length: 25 }, (_, i) => (
                     <option key={i} value={i}>
-                      当日 {i} 点前送达
+                      当日 {i === 24 ? '23:59' : i + ' 点'}前送达
                     </option>
                   ))}
                 </select>
@@ -857,7 +867,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                         <tr key={o.id}>
                           <td>{o.id}</td>
                           <td>{o.crop}</td>
-                          <td>{o.dest}</td>
+                          <td>{o.dest}{o.extra.priorityBatch && <small> · {o.extra.cargoName}</small>}</td>
                           <td>{stamp(o.promise_time)}</td>
                           <td>{actual(o)}</td>
                           <td className={late(o.id) ? 'red' : s.enabled ? 'green' : ''}>
@@ -932,7 +942,9 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
 
 export function OpsQueue({ dispatch = false }: { dispatch?: boolean }) {
   const [data, set] = useState<{ batch: Batch | null; alarm?: string; draft?: string }>();
+  const permitted = useTwinSelector(s => s.authUser?.isSuper || s.authUser?.permissions?.includes(dispatch ? 'C' : 'B'));
   useEffect(() => {
+    if (!permitted) return;
     let alive = true;
     async function load() {
       try {
@@ -949,8 +961,8 @@ export function OpsQueue({ dispatch = false }: { dispatch?: boolean }) {
       alive = false;
       clearInterval(t);
     };
-  }, []);
-  if (!data) return null;
+  }, [permitted]);
+  if (!permitted || !data) return null;
   const { batch, alarm } = data;
   if (!dispatch && data.draft) return <span title={data.draft}>{data.draft}</span>;
   if (!batch && !alarm) return null;
@@ -958,7 +970,7 @@ export function OpsQueue({ dispatch = false }: { dispatch?: boolean }) {
     <div className="ops-queue">
       {alarm && <div className="red">{alarm}</div>}
       {batch && (
-        <details open={dispatch}>
+        <details>
           <summary>
             运营交接 · {batch.orders.length} 单 / {batch.flights.length} 架次 / 3 波次 / {batch.orders.length} 承诺
           </summary>

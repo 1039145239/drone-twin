@@ -152,6 +152,8 @@ export interface OrderItem {
 }
 
 export interface AwaitingBOrder {
+  combinedIds?: string[];
+  combinedKg?: number;
   id: string;
   taskId?: string | number | null;
   from_port: string;
@@ -677,6 +679,7 @@ export interface MatchComplianceGate {
 }
 
 export interface MatchCandidate {
+  previewPath?: Array<{ lon: number; lat: number }>;
   drone: string;
   model?: string;
   reject?: string;
@@ -880,6 +883,7 @@ export interface MergeSuggestionItem {
     incrementalDistM: number;
     incrementalKm: number;
     totalKm: number;
+    workloadKm: number;
     minAnchorDistM: number;
     proximityThresholdM: number;
     sameDirection: boolean;
@@ -893,6 +897,9 @@ export interface MergeSuggestionItem {
     currentBatteryPct: number;
     needBatteryPct: number;
     combinedWeightKg: number;
+    combinedRevenue: number;
+    combinedCost: number;
+    combinedNetIncome: number;
     maxPayloadKg: number;
     loadFactorPct: number;
   };

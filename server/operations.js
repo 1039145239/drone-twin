@@ -1,6 +1,6 @@
 const { isDeepStrictEqual } = require('node:util');
 const { query, orderTransaction } = require('./db');
-const { state, pushAlert, requireOrderPool } = require('./sim/state');
+const { state, pushAlert, requireOrderPool, addPoolOrders } = require('./sim/state');
 const { planBatch, waves } = require('../shared/operations.mjs');
 const { writeAuditLog } = require('./d_service');
 const { invalidateReports } = require('./lib/report_cache');
@@ -25,6 +25,24 @@ async function latest() {
         : alarm?.summary,
   };
 }
+async function publishRate(config, orders) {
+  const key = 'B' + config.seed;
+  return orderTransaction(async (tx) => {
+    // 清洗成功的批次是速率的唯一来源，重复点击不叠加。
+    const [prepared] = await tx(
+      "SELECT meta FROM audit_log WHERE batch_id=? AND action_type='ops_prepare' ORDER BY id LIMIT 1 FOR UPDATE", [key]);
+    const original = typeof prepared?.meta === 'string' ? JSON.parse(prepared.meta) : prepared?.meta;
+    if (!original || (original.sourceCap || original.cap) !== (config.sourceCap || config.cap))
+      throw new AppError('请先完成本批次的验真去重', 409);
+    const [sent] = await tx("SELECT summary FROM audit_log WHERE batch_id=? AND action_type='ops_forecast' LIMIT 1", [key]);
+    if (sent) return { ok: true, summary: sent.summary, duplicate: true };
+    const summary = '已向 A 岗传输近 30 分钟有效订单 ' + orders.length + ' 单';
+    await writeAuditLog({ query: tx, actor: 'B岗平台运营', actionType: 'ops_forecast',
+      batchId: key, targetId: key, summary, required: true,
+      meta: { count: orders.length, minutes: 30, ids: orders.map(o => o.id) } });
+    return { ok: true, summary };
+  });
+}
 async function save({ action, config }) {
   if (action === 'transfer') requireOrderPool();
   const ports = [...state.ports.values()]
@@ -44,6 +62,7 @@ async function save({ action, config }) {
   }
   const { orders, flights } = batch;
   if (!orders.length) throw new AppError('请检查起降点与订单池', 409);
+  if (action === 'forecast') return publishRate(config, orders);
   if (action !== 'prepare' && orders.some((o) => !flights.some((f) => f.ids.includes(o.id)))) {
     throw new AppError('还有超重订单未拆分', 400);
   }
@@ -89,7 +108,7 @@ async function save({ action, config }) {
           to_port: f.to,
           weight_kg: f.kg,
           deadline: new Date(f.promise_time),
-          priority: 'normal',
+          priority: f.extra.cargoName === '急需药品' ? 'urgent' : 'normal',
           status: 'pending',
           confirmStatus: 'unconfirmed',
           hold: true,
@@ -99,7 +118,7 @@ async function save({ action, config }) {
             source: 'ops_demo',
             batch: key,
             serviceType: 'lift',
-            cargoName: f.crop + '农产品',
+            ...f.extra,
             wave: waves[f.wave],
             originIds: f.ids,
             promise_time: f.promise_time,
@@ -153,8 +172,8 @@ async function save({ action, config }) {
       }
       for (const o of tasks)
         await tx(
-          "INSERT INTO delivery_order (id,from_port,to_port,weight_kg,deadline,status,extra,confirm_status,dispatch_hold,dispatch_mode) VALUES (?,?,?,?,?,'pending',?,'unconfirmed',1,?)",
-          [o.id, o.from_port, o.to_port, o.weight_kg, o.deadline, JSON.stringify(o.extra), o.dispatchMode],
+          "INSERT INTO delivery_order (id,from_port,to_port,weight_kg,deadline,priority,status,extra,confirm_status,dispatch_hold,dispatch_mode) VALUES (?,?,?,?,?,?,'pending',?,'unconfirmed',1,?)",
+          [o.id, o.from_port, o.to_port, o.weight_kg, o.deadline, o.priority, JSON.stringify(o.extra), o.dispatchMode],
         );
       await writeAuditLog({ ...audit, query: tx, meta: { key, orders, flights } });
     });
@@ -165,9 +184,17 @@ async function save({ action, config }) {
   }
   if (action === 'late') pushAlert('warn', 'OPS_LATE', '时效承诺告警', summary, null, orders[0].id, false);
   if (action === 'transfer') {
-    state.orders.unshift(...tasks);
+    // 定时刷新可能已在事务提交后读到同一批订单。
+    const existing = new Set(state.orders.map(order => order.id));
+    addPoolOrders(...tasks.filter(task => !existing.has(task.id)));
     await invalidateReports();
   }
   return { ok: true, summary };
 }
-module.exports = { save, latest };
+async function orderRate() {
+  const [row] = await query("SELECT batch_id,ts,meta FROM audit_log WHERE action_type='ops_forecast' ORDER BY id DESC LIMIT 1");
+  if (!row) return { batch: null };
+  const meta = typeof row.meta === 'string' ? JSON.parse(row.meta) : row.meta;
+  return { batch: { id: row.batch_id, at: row.ts, count: meta.count, minutes: meta.minutes } };
+}
+module.exports = { save, latest, orderRate };

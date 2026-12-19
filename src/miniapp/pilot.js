@@ -15,9 +15,10 @@ export function syncPilotPortSelect() {
 export async function loadPilotDevices() {
   const listEl = $('#pilotDeviceList');
   if (!listEl) return;
-  const phone = ($('#pilotQueryPhone')?.value || '').trim();
+  const keyword = ($('#pilotQueryPhone')?.value || '').trim();
+  const filter = keyword ? '?' + (/^\d+$/.test(keyword) ? 'phone=' : 'droneId=') + encodeURIComponent(keyword) : '';
   try {
-    const r = await api('/api/pilot/my-devices' + (phone ? '?phone=' + encodeURIComponent(phone) : ''), { skipAuthReset: true });
+    const r = await api('/api/pilot/my-devices' + filter, { skipAuthReset: true });
     const devs = r.devices || [];
     if (!devs.length) {
       listEl.innerHTML = '<div style="font-size:12px;color:var(--muted)">暂无报备记录，请在下方提交飞手与无人机信息。</div>';
@@ -28,7 +29,7 @@ export async function loadPilotDevices() {
       const rej = d.reviewStatus === 'rejected';
       const badgeBg = ok ? '#e3f5eb' : rej ? '#fee2e2' : '#fef3c7';
       const badgeClr = ok ? '#16794c' : rej ? '#b91c1c' : '#b45309';
-      const badgeTxt = ok ? '✅ 已准入 · 可接单' : rej ? '❌ 已驳回' : '⏳ 待 A 岗审核';
+      const badgeTxt = ok ? (d.canAcceptOrders ? '✅ 已准入 · 可接单' : '已准入 · 暂不可接单') : rej ? '❌ 已驳回' : '⏳ 待 A 岗审核';
       return `
         <div style="border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
@@ -36,6 +37,7 @@ export async function loadPilotDevices() {
             <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:${badgeBg};color:${badgeClr}">${badgeTxt}</span>
           </div>
           <div style="font-size:12px;color:var(--ink);line-height:1.6">
+            常驻 ${escHtml(d.homePort)} · 电量 ${d.battery}% · 电池循环 ${d.batteryCycles}/300 · 健康分 ${d.healthScore}<br>
             飞手：${escHtml(d.pilotName || '—')} (${escHtml(d.pilotPhone || '—')}) · 载重 ${d.maxPayloadKg}kg · 半径 ${d.radiusKm}km
           </div>
           <div style="font-size:11.5px;color:${rej ? '#b91c1c' : 'var(--muted)'};margin-top:3px">
@@ -58,12 +60,12 @@ export function togglePilotMode(force) {
     $$('.page').forEach((p) => p.classList.toggle('active', p.id === 'page-pilot'));
     if (tabbar) tabbar.classList.add('is-hidden');
     $('#roleSwitchBtn').textContent = '⇄ 切换农户端';
-    $('#navTitle').textContent = '云翼农飞 · 飞手端';
+    $('#navTitle').textContent = '翼联新农 · 飞手端';
     syncPilotPortSelect();
     if (state.user) {
       if (!$('#pfName').value) $('#pfName').value = state.user.name || '';
       if (!$('#pfPhone').value) $('#pfPhone').value = state.user.phone || '';
-      if (!$('#pilotQueryPhone').value) $('#pilotQueryPhone').value = state.user.phone || '';
+
     } else {
       const savedPhone = localStorage.getItem(PILOT_PHONE_KEY) || '';
       if (savedPhone && !$('#pfPhone').value) $('#pfPhone').value = savedPhone;

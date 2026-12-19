@@ -128,7 +128,7 @@ export function switchTab(tab) {
   if (vp) vp.scrollTop = 0;
   $$('.page').forEach((p) => p.classList.toggle('active', p.id === 'page-' + tab));
   $$('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  $('#navTitle').textContent = tab === 'home' ? '云翼农飞' : tab === 'orders' ? '我的订单' : '个人中心';
+  $('#navTitle').textContent = tab === 'home' ? '翼联新农' : tab === 'orders' ? '我的订单' : '个人中心';
   if (tab === 'orders' || tab === 'mine') hooks.loadOrders?.();
 }
 

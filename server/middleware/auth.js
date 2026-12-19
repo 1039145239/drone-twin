@@ -1,6 +1,8 @@
 const { requireAdminAuth } = require('../admin_auth');
 
 const GET_ADMIN_PERMS = {
+  '/api/a/cost-reviews': ['A'],
+  '/api/a/order-rate': ['A'],
   '/api/operations': ['B','C'],
   '/api/config': [],
   '/api/overview': [],
@@ -37,6 +39,7 @@ const GET_ADMIN_PERMS = {
 };
 
 const POST_ADMIN_PERMS = {
+  '/api/a/cost-reviews': ['A'],
   '/api/admin/auth/change-password': [],
   '/api/admin/users/create': 'SUPER',
   '/api/admin/users/update': 'SUPER',

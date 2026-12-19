@@ -29,7 +29,7 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
   const cfg = {
     seed: Date.now(),
     day: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10),
-    hour: 18,
+    hour: 24,
     threshold: 10,
     cap: 50,
     sourceCap: 50,
@@ -49,7 +49,12 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
   }
   await post('prepare', { split: [11, 11] }, 400);
   await post('write', { split: [] }, 400);
+  await post('forecast', {}, 409);
   await post('prepare');
+  const rateSends = await Promise.all([post('forecast', { split: [] }), post('forecast')]);
+  assert.equal(rateSends.filter(s => s.duplicate).length, 1);
+  assert.match(rateSends[0].summary, /29 单/);
+  await post('forecast', { sourceCap: 30 }, 409);
   await post('transfer', {}, 409);
   await post('late', {}, 409);
   await post('write');
@@ -67,4 +72,37 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
   assert.equal(latest.batch.orders.length, 29);
   assert.equal(new Set(latest.batch.flights.map((f) => f.task)).size, 28);
   assert.match(latest.alarm, /NY001/);
+
+  const loginA = await fetch(new URL('/api/admin/auth/login', base), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'role_a', password: 'demo123' }),
+  });
+  const aCookie = loginA.headers.get('set-cookie').split(';')[0];
+  t.after(() => fetch(new URL('/api/admin/auth/logout', base), { method: 'POST', headers: { cookie: aCookie } }));
+  const get = async (path, auth) => {
+    const response = await fetch(new URL('/api/' + path, base), { headers: { cookie: auth } });
+    assert.equal(response.status, 200, path);
+    return response.json();
+  };
+  const rate = await get('a/order-rate', aCookie);
+  assert.equal(rate.batch.count, 29);
+  assert.equal(rate.batch.id, latest.batch.key);
+  const snapshot = await get('snapshot', cCookie);
+  const arrivals = snapshot.orders.filter(o => o.extra?.batch === latest.batch.key);
+  assert.equal(arrivals[0].extra.cargoName, '急需药品');
+  assert.equal(arrivals.filter(o => o.extra.priorityBatch).length, 9);
+  const pair = snapshot.mergeGroups.find(g => g.ids.length === 2 && g.ids.includes(arrivals[7].id) && g.ids.includes(arrivals[8].id));
+  assert.ok(pair, 'expected the two P05 priority tasks to form a flight');
+  const { item } = await get('orders/merge-suggestions?pairKey=' + encodeURIComponent(pair.pairKey), cCookie);
+  assert.equal(item.metrics.combinedWeightKg, 21);
+  assert.equal(item.metrics.combinedRevenue, 121);
+  assert.equal(item.corridor.workloadKm, 2.7);
+  assert.equal(item.metrics.combinedCost, 116);
+  assert.equal(item.metrics.combinedNetIncome, 5);
+  assert.equal(item.checks.cost.ok, true);
+  assert.equal(Object.keys(item.checks).length, 5);
+  const pilot = await get('pilot/my-devices?droneId=d02', cookie);
+  assert.equal(pilot.devices[0].droneId, 'D02');
+  assert.equal(pilot.devices[0].pilotCertNo, undefined);
+  assert.equal((await fetch(new URL('/api/a/cost-reviews', base), { headers: { cookie: cCookie } })).status, 403);
 });

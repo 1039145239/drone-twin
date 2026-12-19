@@ -64,8 +64,8 @@ DELETE FROM drone_profile;
 INSERT INTO drone_profile
   (drone_id,model,max_payload_kg,age_years,weekly_slots,ops_days,battery_cycles,insurance_expiry,last_maint,health_score,loss_score,ops_score,review_status,reject_reason,airspace_zone,radius_km,unit_cost,service_types,pilot_name,pilot_phone,home_port,preferred_routes,source)
 VALUES
-('D01','DJI T100S',     50.0,0.6,'全周 全天',             64, 63,'2027-06-30','2026-11-20',96.0, 4.5,95.0,'approved','','全区适飞走廊',3.8,24.0,'lift,spray,spread','彭城坝飞手01','138****8101','P04','全区骨干航线','seed'),
-('D02','DJI T100S',     50.0,1.0,'全周 全天',             75, 77,'2027-06-30','2026-11-20',93.9, 6.3,93.1,'approved','','全区适飞走廊',3.8,24.0,'lift,spray,spread','彭城坝飞手02','138****8102','P04','全区骨干航线','seed'),
+('D01','DJI T100S',     50.0,0.6,'全周 全天',             64, 63,'2027-06-30','2026-11-20',96.0, 4.5,95.0,'approved','','全区适飞走廊',7.8,24.0,'lift,spray,spread','彭城坝飞手01','138****8101','P04','全区骨干航线','seed'),
+('D02','DJI T100S',     50.0,1.0,'全周 全天',             75,183,'2027-06-30','2026-11-20',93.9, 6.3,93.1,'approved','','全区适飞走廊',7.8,24.0,'lift,spray,spread','彭城坝飞手02','138****8102','P04','全区骨干航线','seed'),
 ('D03','DJI T100S',     50.0,1.4,'全周 全天',             86, 71,'2027-06-30','2026-11-20',91.8, 8.1,91.2,'approved','','全区适飞走廊',3.8,24.0,'lift,spray,spread','彭城坝飞手03','138****8103','P04','全区骨干航线','seed'),
 ('D04','DJI T100S',     50.0,1.8,'周一至周日 07:00-19:00', 97, 74,'2027-06-30','2026-11-20',89.7, 9.9,89.3,'approved','','全区适飞走廊',3.8,24.0,'lift,spray,spread','彭城坝飞手04','138****8104','P04','全区骨干航线','seed'),
 ('D05','DJI T100S',     50.0,0.6,'周一至周日 07:00-19:00',108, 83,'2027-06-30','2026-11-20',87.6,11.7,95.0,'approved','','全区适飞走廊',3.8,24.0,'lift,spray,spread','彭城坝飞手05','138****8105','P04','全区骨干航线','seed'),

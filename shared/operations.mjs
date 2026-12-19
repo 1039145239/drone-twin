@@ -1,9 +1,20 @@
+import { logicalRouteKm } from './pricing.mjs';
 import { evaluateCargoPurpose } from './compliance.mjs';
 export const waves = ['产地直发', '分仓调拨', '次日达'];
 export const channels = ['直播间', '小程序', '合作社批量', '老客户复购'];
 export function receive(seed, cap, ports) {
   const [base, ...sites] = ports;
   if (!base || sites.length < 2) return [];
+  // 保留原来的 3 组重复、2 单异常、超重拆单及 NY001–003 合单演练。
+  const town = ports.find(p => p.id === 'P04') || base;
+  const village = (id, name, fallback) =>
+    ports.find(p => p.id === id || p.name?.includes(name)) || sites[fallback];
+  const liu = village('P08', '刘家庙', 1);
+  const wu = village('P05', '五谷台', 0);
+  const destinations = ports.filter(p => p !== town && p !== liu && p !== wu &&
+    (p.lat == null || town.lat == null || logicalRouteKm(town, p) <= 7.8));
+  const medicine = destinations[seed % destinations.length] || wu;
+  const citrusIds = [14, 15, 16, 18, 19, 20];
   const rows = [];
   for (let n = 1; n <= 34; n++) {
     const ref = { 7: 3, 17: 13, 28: 24 }[n];
@@ -30,9 +41,22 @@ export function receive(seed, cap, ports) {
       dest: dest.name,
       from: base.id,
       to: dest.id,
-      minute: n * 3,
+      minute: n <= 7 ? (n - 1) * 3 : 18 + Math.floor((n - 7) * 11 / 27),
       extra: { cargoName: crop + '农产品' },
     };
+    const citrus = citrusIds.includes(n);
+    if (citrus || [21, 22, 23].includes(n)) {
+      const drug = n === 23;
+      const parcel = drug || n === 21;
+      const target = drug ? medicine : citrus ? liu : wu;
+      const cargoName = drug ? '急需药品' : parcel ? '普通包裹' : citrus ? '柑橘农产品' : '农产品吊运';
+      Object.assign(row, {
+        from: town.id, to: target.id, dest: target.name, plot: target.name + ' · ' + cargoName,
+        wave: 0, kg: drug ? 1 + (seed % 10) : citrus ? 5 : parcel ? 6 : 15,
+        crop: citrus ? '柑橘' : cargoName,
+        extra: { cargoName, serviceType: parcel ? 'downlink' : 'lift', priorityBatch: true },
+      });
+    }
     rows.push(ref ? { ...rows[ref - 1], id: row.id, n, minute: row.minute, channel: row.channel } : row);
   }
   return rows;
@@ -61,9 +85,11 @@ export function planBatch(config, ports) {
   const rows = receive(seed, config.sourceCap || cap, ports);
   const { valid, logs } = clean(rows);
   if (!rows.length) return { rows, orders: [], logs, flights: [] };
-  if (!Number.isFinite(cap) || cap <= 0) throw Error('机型载荷无效');
+  // 与 delivery_order.weight_kg 的两位小数精度一致，避免浮点余数生成 0 kg 架次。
+  const capacityUnits = Math.round(cap * 100);
+  if (!Number.isFinite(cap) || capacityUnits <= 0) throw Error('机型载荷无效');
   const orders = valid.map((o) => {
-    const due = new Date(day + 'T' + String(hour).padStart(2, '0') + ':00:00+08:00');
+    const due = new Date(day + 'T' + (hour === 24 ? '23:59:59' : String(hour).padStart(2, '0') + ':00:00') + '+08:00');
     return { ...o, promise_time: new Date(+due + (o.wave === 2 ? 86400000 : 0)).toISOString() };
   });
   const flights = [],
@@ -74,7 +100,7 @@ export function planBatch(config, ports) {
     if (
       ids.length < 2 ||
       new Set(ids).size !== ids.length ||
-      members.some((o) => !o || used.has(o.n) || o.plot !== first.plot || o.wave !== first.wave)
+      members.some((o) => !o || o.extra.priorityBatch || used.has(o.n) || o.plot !== first.plot || o.wave !== first.wave)
     )
       throw Error('仅支持同地块、同波次、同时效的未处理订单');
     const kg = members.reduce((s, o) => s + o.kg, 0);
@@ -88,9 +114,12 @@ export function planBatch(config, ports) {
   for (const o of orders) {
     if (used.has(o.n)) continue;
     if (o.kg > cap && !split.includes(o.n)) continue;
-    for (let left = o.kg; left > 0; left -= cap) flights.push({ ...o, kg: Math.min(cap, left), ids: [o.id] });
+    for (let left = Math.round(o.kg * 100); left > 0; left -= capacityUnits) {
+      flights.push({ ...o, kg: Math.min(capacityUnits, left) / 100, ids: [o.id] });
+    }
   }
-  flights.sort((a, b) => a.wave - b.wave || a.n - b.n);
+  const rank = f => f.extra.cargoName === '急需药品' ? 0 : f.extra.priorityBatch ? 1 : 2;
+  flights.sort((a, b) => rank(a) - rank(b) || a.wave - b.wave || a.n - b.n);
   return {
     rows,
     orders,

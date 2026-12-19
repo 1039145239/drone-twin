@@ -49,7 +49,7 @@ Page({
       const st = app.globalData.user?.certStatus;
       if (st !== 'approved') {
         const msg = st === 'pending'
-          ? '您的实名认证正在 A/D 岗审核中，审核通过后方可下单。'
+          ? '您的实名认证正在 A/B 岗审核中，审核通过后方可下单。'
           : st === 'rejected'
           ? '您的实名认证未通过，请前往「我的」重新提交审核后再下单。'
           : '未进行实名认证不能下单，请先前往「我的」提交实名认证。';

@@ -127,7 +127,7 @@ function loadInitialOrbPos(): OrbPos | null {
 
 function makeWelcomeMessage(): AgentMessage {
   const welcomeText =
-    '您好，我是「云翼智脑 · AI Agent」。已接入彭城坝低空数字孪生实时遥测、Dijkstra 6:4 调度引擎、四约束组合拆单与三维沙盘控制总线。\n您可以直接点击下方快捷指令，或语音/文字下达调度、巡检、大风熔断与 3D 导览任务。';
+    '您好，我是「翼联新农 · AI Agent」。已接入彭城坝低空数字孪生实时遥测、Dijkstra 6:4 调度引擎、四约束组合拆单与三维沙盘控制总线。\n您可以直接点击下方快捷指令，或语音/文字下达调度、巡检、大风熔断与 3D 导览任务。';
   return {
     id: 'welcome',
     role: 'agent',
@@ -135,7 +135,7 @@ function makeWelcomeMessage(): AgentMessage {
     activeAgent: 'analytics',
     text: welcomeText,
     shownText: welcomeText,
-    speechText: '您好，我是云翼智脑 AI Agent。已接入彭城坝低空数字孪生系统，随时为您执行智能调度、应急推演与三维导览。',
+    speechText: '您好，我是翼联新农 AI Agent。已接入彭城坝低空数字孪生系统，随时为您执行智能调度、应急推演与三维导览。',
   };
 }
 
@@ -804,7 +804,7 @@ export function YunyiAgentDock() {
                     const res = await fetch('/api/weather/meltdown', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ active: true, reason: '云翼智脑 AI Agent · 12 米/秒阵风应急熔断' }),
+                      body: JSON.stringify({ active: true, reason: '翼联新农 AI Agent · 12 米/秒阵风应急熔断' }),
                     });
                     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
                     if (!res.ok || data.ok === false) {
@@ -1307,12 +1307,12 @@ export function YunyiAgentDock() {
             }
             setOpen(true);
           }}
-          aria-label="打开云翼智脑 AI Agent（支持拖动移动位置）"
-          title="拖动可自由移动位置 · 点击唤醒「云翼智脑 · AI Agent」"
+          aria-label="打开翼联新农 AI Agent（支持拖动移动位置）"
+          title="拖动可自由移动位置 · 点击唤醒「翼联新农 · AI Agent」"
         >
           <AgentOrb />
           <span className="ya-orb-tag">
-            <b>云翼智脑</b>
+            <b>翼联新农</b>
             <small>AI Agent</small>
           </span>
         </button>
@@ -1320,7 +1320,7 @@ export function YunyiAgentDock() {
 
       {/* 右侧旗舰全息 AI 指挥抽屉 */}
       {open && (
-        <aside className="ya-drawer" id="yunyi-agent-drawer" aria-label="云翼智脑 AI Agent 指挥舱">
+        <aside className="ya-drawer" id="yunyi-agent-drawer" aria-label="翼联新农 AI Agent 指挥舱">
           <span className="ya-laser-top" aria-hidden="true" />
           <span className="ya-laser-bottom" aria-hidden="true" />
 
@@ -1328,7 +1328,7 @@ export function YunyiAgentDock() {
             <div className="ya-head-left">
               <span className={`ya-head-orb${busy || speaking ? ' active' : ''}`} aria-hidden="true" />
               <div>
-                <h3 className="ya-title">云翼智脑 · AI Agent</h3>
+                <h3 className="ya-title">翼联新农 · AI Agent</h3>
                 <div className="ya-sub">
                   {busy ? 'MULTI-AGENT ORCHESTRATING…' : speaking ? 'VOICE BRIEFING ACTIVE…' : 'PENGCHENGBA AGENTIC COPILOT · ONLINE'}
                 </div>
@@ -1397,7 +1397,7 @@ export function YunyiAgentDock() {
             {messages.map((m) => (
               <div key={m.id} className={`ya-msg ${m.role}`}>
                 <div className="ya-msg-meta">
-                  <b>{m.role === 'user' ? '指挥官指令' : '云翼智脑 · AI Agent'}</b>
+                  <b>{m.role === 'user' ? '指挥官指令' : '翼联新农 · AI Agent'}</b>
                   <span>{m.ts}</span>
                   {m.role === 'agent' && m.speechText && (
                     <button

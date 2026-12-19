@@ -6,6 +6,14 @@ function parseOrderExtra(raw) {
   try { return JSON.parse(raw) ?? {}; } catch { return {}; }
 }
 
+// 每单只返回一次。待补派单不能带出旧机号，已补派单按最新有效任务跟踪。
+const currentTaskJoinSql = `LEFT JOIN task t ON t.id = (
+  SELECT candidate.id FROM task candidate
+  WHERE candidate.order_id = o.id AND o.status IN ('assigned','in_flight','delivered')
+    AND candidate.status <> 'aborted'
+  ORDER BY candidate.planned_depart DESC, candidate.id DESC LIMIT 1
+)`;
+
 // 自动拆单沿用主单号，旧直播拆单按组号与起终点归并。
 const orderGroupKeySql = `CASE
   WHEN o.extra->>'$.splitGroupId' IS NULL THEN CONCAT('order:', o.id)
@@ -86,4 +94,4 @@ function deliveryDueAt(order, plannedArrival) {
   return Number.isFinite(time) ? time : null;
 }
 
-module.exports = { parseOrderExtra, orderGroupKeySql, lockOrderGroups, getOrderGroup, summarizeFulfillment, groupOrderRows, deliveryDueAt };
+module.exports = { currentTaskJoinSql, parseOrderExtra, orderGroupKeySql, lockOrderGroups, getOrderGroup, summarizeFulfillment, groupOrderRows, deliveryDueAt };

@@ -396,7 +396,7 @@ export function RoleBView() {
       } else if (action === 'cool') {
         flashGlobalNotice(true, `${inc.droneId} 已完成断电冷却隔离，请导出飞行日志`);
       } else if (action === 'confirm_maintenance') {
-        flashGlobalNotice(true, `${inc.droneId} 已置为「检修冻结」，订单已退回 C 岗待派池补派`);
+        flashGlobalNotice(true, `${inc.droneId} 已置为「检修冻结」，C 岗补派进度保持不变`);
       }
       await refreshSnapshot();
     } catch (err) {
@@ -605,7 +605,7 @@ export function RoleBView() {
                         disabled={busy}
                         onClick={() => void runFaultStep(inc, 'confirm_maintenance')}
                       >
-                        {busy ? '提交中…' : '③ 确认电池异常 · 检修冻结并退回订单至 C 岗'}
+                        {busy ? '提交中…' : '③ 确认电池异常 · 检修冻结并结束处置'}
                       </button>
                     )}
                   </div>
@@ -1128,7 +1128,7 @@ export function RoleBView() {
                     <span className="badge info">七项翻牌核验</span>
                   </div>
                   <div className="muted small" style={{ marginBottom: 6 }}>
-                    {bo.id} · {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} ({bo.weight_kg}kg · 耗电{bo.estBatteryPct || 0}%)
+                    {bo.id} · {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} ({bo.combinedKg ?? bo.weight_kg}kg · 耗电{bo.estBatteryPct || 0}%)
                   </div>
                   <div style={{ fontSize: 10, color: '#b8f0d0', marginBottom: 6 }}>
                     电量 {bo.batteryPct}%{bo.batteryOk ? '✓' : '✗'} · 健康 {bo.healthScore}

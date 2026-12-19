@@ -193,7 +193,7 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
       km = routeKm.get(key) ?? (Number(extra.km) || 1.8);
     }
     const model = extra.workloadModel || fleetMap.get(row.task_drone_id)?.model || extra.droneModel || 'DJI T100S';
-    return sortieWorkload(Number(row.weight_kg || 20), Number(km), model);
+    return sortieWorkload(Number(extra.flightWeightKg || row.weight_kg || 20), Number(km), model);
   }
   const today = dayKey(new Date());
   const yearFrom = `${today.slice(0, 4)}-01-01`;
@@ -207,6 +207,7 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
   const yearReceivableByDrone = new Map();
   let variableCostCents = 0;
   let actualDeliveredSorties = 0;
+  const countedFlights = new Set();
   let unattributedYearRevenue = 0;
   let unattributedYearReceivable = 0;
 
@@ -219,6 +220,9 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
     const members = order.members || [];
     for (const member of members) {
       if (member.status !== 'delivered' || !member.actual_arrive) continue;
+      const flightId = member.extra?.mergedFlightId;
+      if (flightId && countedFlights.has(flightId)) continue;
+      if (flightId) countedFlights.add(flightId);
       const droneId = member.task_drone_id;
       if (inRange(member.actual_arrive, yearFrom, today)) {
         actualDeliveredSorties++;
@@ -616,7 +620,15 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
     }),
   }));
 
-  const taskCostBatches = (recentOrdersRows.length ? recentOrdersRows.slice(0, 6) : [
+  const uniqueFlights = new Set();
+  const recentFlights = recentOrdersRows.filter(r => {
+    const key = (typeof r.extra === 'string' ? JSON.parse(r.extra) : r.extra)?.mergedFlightId;
+    if (!key) return true;
+    if (uniqueFlights.has(key)) return false;
+    uniqueFlights.add(key);
+    return true;
+  });
+  const taskCostBatches = (recentFlights.length ? recentFlights.slice(0, 6) : [
     { id: 'BAT-01', from_name: '场镇', to_name: '五谷台', weight_kg: 35, extra: { amount: 230, km: 1.8 } },
     { id: 'BAT-02', from_name: '场镇', to_name: '大棚', weight_kg: 22, extra: { amount: 175, km: 1.2 } },
     { id: 'BAT-03', from_name: '五谷台', to_name: '界牌村', weight_kg: 45, extra: { amount: 285, km: 2.3 } },
@@ -632,7 +644,7 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
     const manualCost = varBreakdown.pilot;
     // 核算成本 = 变动成本四项（电费 + 电池损耗 + 飞手 + 装卸）实际相加，不再写死 100
     const totalTaskCost = varBreakdown.floatingTotal;
-    const actualPrice = Number(ex.sortieAmount ?? orderQuote(r, portById));
+    const actualPrice = Number(ex.flightRevenue ?? ex.sortieAmount ?? orderQuote(r, portById));
     const suggestedPrice = Math.round(totalTaskCost * 1.42);
     return {
       batchId: r.id,

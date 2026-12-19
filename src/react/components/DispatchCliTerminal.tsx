@@ -1410,7 +1410,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           type="button"
           className={`dcli-fab${fabDragging ? ' is-dragging' : ''}`}
           style={fabStyle}
-          title="打开云翼调度内核终端"
+          title="打开翼联新农调度内核终端"
           onPointerDown={onFabPointerDown}
           onPointerMove={onFabPointerMove}
           onPointerUp={onFabPointerUp}
@@ -1434,7 +1434,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           className={`dcli-backdrop${closing ? ' is-closing' : ''}`}
           role="dialog"
           aria-modal="true"
-          aria-label="云翼调度内核全息终端"
+          aria-label="翼联新农调度内核全息终端"
           onClick={(e) => {
             if (e.target === e.currentTarget && !busy) {
               closeAnimated();

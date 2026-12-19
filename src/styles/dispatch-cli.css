@@ -11,7 +11,7 @@ body.nfz-drawing-overlay #dispatch-cli-fab {
   display: none !important;
 }
 
-/* 独立可拖动全息终端悬浮入口（C 岗三维视口左下角，与右侧云翼智脑光球对称，绝不改动或遮挡原有面板） */
+/* 独立可拖动全息终端悬浮入口（C 岗三维视口左下角，与右侧翼联新农光球对称，绝不改动或遮挡原有面板） */
 .dcli-fab {
   position: fixed;
   left: calc(clamp(248px, 22vw, 310px) + 24px);

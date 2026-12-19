@@ -1,6 +1,6 @@
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { pool } = require('../server/db');
+const { pool, drainDatabase } = require('../server/db');
 const sim = require('../server/sim');
 const { state } = require('../server/sim/state');
 const pathfinding = require('../server/sim/pathfinding');
@@ -22,6 +22,7 @@ const originalZones = state.noflyZones.map((z) => ({ ...z }));
 describe('Sim Modular Architecture & Facade Compatibility', () => {
   after(async () => {
     state.noflyZones = originalZones;
+    await drainDatabase();
     await pool.end();
   });
 

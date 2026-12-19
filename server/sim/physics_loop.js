@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const { query, transaction } = require('../db');
 const { AppError } = require('../lib/errors');
 const { logger } = require('../lib/logger');
@@ -504,7 +505,7 @@ function step(d, dt) {
 
     case 'enroute':
     case 'returning': {
-      if (d.phase === 'enroute' && d.stage === 'to_dest' && d.prog >= 1) {
+      if (!d.paused && d.phase === 'enroute' && d.stage === 'to_dest' && d.prog >= 1) {
         const order = state.orders.find((o) => o.id === d.orderId);
         if (order) void recordDelivery(d, order);
         break;
@@ -872,6 +873,9 @@ function manualControl(droneId, cmd) {
     if (cmd.on === false && !d.manual) return { ok: true, manual: false };
     throw dispatchConflict('当前处于气象熔断状态，已停止手动操控');
   }
+  if (d.faultIncidentId || d.faultFrozen || d.maintenanceFrozen || d.phase === 'fault') {
+    throw dispatchConflict('故障处置或检修期间不能手动接管');
+  }
   if (d.phase === 'awaiting_b' || d._confirming || d._assigning) {
     throw dispatchConflict('接单安检完成后才能手动操控');
   }
@@ -1118,6 +1122,12 @@ function faultBlocksResume(d) {
 async function droneCommand(droneId, cmd, opts = {}) {
   const d = state.drones.get(droneId);
   if (!d) throw new AppError('机体不存在: ' + droneId, 404);
+  if (d.faultIncidentId && !d.maintenanceFrozen && !['pause', 'resume', 'estop'].includes(cmd)) {
+    throw dispatchConflict('请先完成故障处置流程');
+  }
+  if (cmd === 'reset' && !['fault', 'landed'].includes(d.phase)) {
+    throw dispatchConflict('仅可复位已落地或已检修冻结的机体');
+  }
   if (cmd === 'takeoff' && state.weatherMeltdown.active) {
     throw dispatchConflict('当前处于气象熔断状态，禁止起飞');
   }
@@ -1414,7 +1424,7 @@ async function droneCommand(droneId, cmd, opts = {}) {
   throw new AppError('未知指令: ' + cmd, 400);
 }
 
-// ---- 故障补派 6 步协同闭环：触发电池温压报警 -> C 岗异常冻结通知 B -> D 岗就近返航/断电冷却/导出日志/检修冻结退单 -> C 岗重新五约束补派 ----
+// 故障机交给 D 岗返航检修，未完成的订单同时交回 C 岗补派。
 function findNearestAnyPort(lat, lon) {
   let best = null;
   let bestDist = Infinity;
@@ -1431,22 +1441,28 @@ function findNearestAnyPort(lat, lon) {
 async function injectFault(droneId) {
   let d = droneId ? state.drones.get(droneId) : null;
   if (droneId && !d) throw Object.assign(new Error('设备不存在'), { statusCode: 404 });
+  const available = x => !x._assigning && !x._confirming && !x._recordingArrival &&
+    !x.faultIncidentId && !x.faultFrozen && !x.maintenanceFrozen && !x.manual &&
+    ['idle', 'enroute', 'takeoff', 'loading', 'awaiting_takeoff', 'awaiting_b'].includes(x.phase);
   if (!d) {
     d =
       [...state.drones.values()].find(
-        (x) => !x.faultFrozen && !x.maintenanceFrozen && ['enroute', 'takeoff', 'loading', 'awaiting_takeoff'].includes(x.phase)
+        (x) => x.orderId && available(x)
       ) ||
-      [...state.drones.values()].find((x) => !x.faultFrozen && !x.maintenanceFrozen && x.phase === 'idle');
+      [...state.drones.values()].find((x) => x.phase === 'idle' && available(x));
   }
   if (!d) throw new AppError('当前无可用正常机体用于故障补派演练', 409);
 
   const existing = state.faultIncidents.find((x) => x.droneId === d.id && x.step !== 'resolved');
   if (existing) return { ok: true, faultDrone: d.id, incident: existing, alreadyFaulted: true };
 
+  if (!available(d) || state.weatherMeltdown.active) throw dispatchConflict('该机体当前不可发起故障演练');
+
   // 若选中机体尚未起飞，模拟刚离开起运点（离地 18m）并绑定/创建一笔在途任务以便完整演示 6 步闭环
   let orderId = d.orderId;
   if (!orderId) {
-    const pendingOrd = state.orders.find((o) => o.status === 'pending');
+    const pendingOrd = state.orders.find((o) => o.status === 'pending' && !o._assigning && !o._updatingControl &&
+      o.confirmStatus === 'confirmed' && !o._splitting && !o.extra?.replacementFor && (!o.extra?.paymentRequired || o.paymentStatus === 'succeeded'));
     if (pendingOrd) {
       pendingOrd.status = 'in_flight';
       pendingOrd.assignedDrone = d.id;
@@ -1463,12 +1479,12 @@ async function injectFault(droneId) {
     d.lon = Number(d.lon) + 0.00045;
   }
   d.paused = true;
-  if (d.phase === 'idle' || d.phase === 'awaiting_takeoff') d.phase = 'enroute';
+  if (['idle','awaiting_takeoff','awaiting_b','loading','takeoff'].includes(d.phase)) d.phase = 'enroute';
   const { port: nearestPort, distM } = findNearestAnyPort(d.lat, d.lon);
   const batteryTempC = Number((66.5 + Math.random() * 5.2).toFixed(1));
   const cellDeltaV = Number((0.38 + Math.random() * 0.14).toFixed(2));
   const incident = {
-    id: 'FLT-' + String(Date.now()).slice(-6),
+    id: 'FLT-' + randomUUID().replaceAll('-', '').slice(0, 20),
     droneId: d.id,
     model: state.profiles.get(d.id)?.model || d.model,
     orderId: orderId || null,
@@ -1486,7 +1502,9 @@ async function injectFault(droneId) {
   };
   d.faultIncidentId = incident.id;
   state.faultIncidents.unshift(incident);
-  if (state.faultIncidents.length > 10) state.faultIncidents.pop();
+  // 未结单始终可操作，只限制历史记录的数量。
+  let history = 0;
+  state.faultIncidents = state.faultIncidents.filter(x => x.step !== 'resolved' || ++history <= 10);
 
   const title = `🔋 ${d.id} 离港电池温压异常报警`;
   const detail = `电芯温度 ${batteryTempC}°C · 压差 ${cellDeltaV}V 超限！已悬停暂停航线，请 C 岗立即标记异常待处置并冻结该机、通知 D 岗就近返航`;
@@ -1498,19 +1516,42 @@ async function injectFault(droneId) {
 async function handleFaultCAction(incidentId) {
   const inc = state.faultIncidents.find((x) => x.id === incidentId);
   if (!inc) throw new AppError('未找到对应故障处置单', 404);
-  if (inc.step !== 'alerted') return { ok: true, incident: inc };
+  if (inc.step !== 'alerted') return { ok: true, incident: inc, duplicate: true };
   const d = state.drones.get(inc.droneId);
   if (d) {
     d.paused = true;
     d.faultFrozen = true;
   }
-  if (inc.orderId) {
-    const o = state.orders.find((x) => x.id === inc.orderId);
-    if (o) {
-      o.status = 'fault_pending';
-      o.hold = true;
-      o.reason = '电池温压异常 · 待 D 岗返航核查后补派';
-      await query("UPDATE delivery_order SET status='pending', dispatch_hold=1 WHERE id=? AND status IN ('assigned','in_flight')", [o.id]).catch(reportStateWriteFailure);
+  if (inc.orderId && d) {
+    if (inc.freezing) throw dispatchConflict('正在冻结故障机，请勿重复操作');
+    inc.freezing = true;
+    try {
+      const stops = [{ orderId: inc.orderId, taskId: d.taskId }, ...(d.loadedStops || [])];
+      const affected = stops.map(stop => state.orders.find(o => o.id === stop.orderId))
+        .filter(o => o && o.assignedDrone === d.id && ['assigned','in_flight','awaiting_b'].includes(o.status));
+      await Promise.all(affected.map(o => o._insertPromise));
+      await transaction(async tx => {
+        for (const o of affected) {
+          const updated = await tx(
+            `UPDATE delivery_order SET status='pending', dispatch_hold=1, confirm_status='confirmed',
+               extra=JSON_SET(COALESCE(extra,JSON_OBJECT()), '$.replacementFor', ?, '$.faultId', ?)
+             WHERE id=? AND status IN ('pending','assigned','in_flight')`, [d.id, inc.id, o.id]);
+          if (!updated.affectedRows) throw dispatchConflict('订单状态已变化，请刷新');
+        }
+        for (const stop of stops) {
+          if (stop.taskId) await tx("UPDATE task SET status='aborted' WHERE id=? AND drone_id=? AND status NOT IN ('done','arrived')", [stop.taskId, d.id]);
+        }
+        await tx("UPDATE drone SET current_task_id=NULL WHERE id=? AND current_task_id=?", [d.id, d.taskId || null]);
+      });
+      for (const o of affected) {
+        Object.assign(o, { status: 'pending', hold: true, assignedDrone: null, confirmStatus: 'confirmed',
+          etaTargetAt: null, reason: '原机已冻结 · 待备选派单',
+          extra: { ...o.extra, replacementFor: d.id, faultId: inc.id } });
+        state.automaticMatchFailures.delete(o);
+      }
+      Object.assign(d, { orderId: null, taskId: null, persistedTaskId: null, mergeIds: [], loadedStops: [], extraPickups: [] });
+    } finally {
+      delete inc.freezing;
     }
   }
   inc.step = 'c_frozen';
@@ -1519,7 +1560,7 @@ async function handleFaultCAction(incidentId) {
     'critical',
     'FAULT_NOTIFY_B',
     `C 岗已冻结 ${inc.droneId} · 通知 D 岗就近返航`,
-    `订单 ${inc.orderId || '无关联单'} 已置为「异常待处置」，请 D 岗核对电池(${inc.batteryTempC}°C / 压差 ${inc.cellDeltaV}V)并执行就近降点「${inc.nearestPortName}」返航`,
+    `订单 ${inc.orderId || '无关联单'} 已进入备选派单队列，请 D 岗核对电池(${inc.batteryTempC}°C / 压差 ${inc.cellDeltaV}V)并执行就近降点「${inc.nearestPortName}」返航`,
     inc.droneId,
     inc.orderId || null
   );
@@ -1532,6 +1573,14 @@ async function handleFaultBAction(incidentId, action) {
   const d = state.drones.get(inc.droneId);
   if (!d) throw new AppError('关联无人机不存在', 404);
 
+  if (inc.step === 'alerted') throw dispatchConflict('请先由 C 岗冻结并通知返航');
+  if (inc.step === 'resolved') return { ok: true, incident: inc, duplicate: true };
+  const requiredStep = { rtb: 'c_frozen', cool: 'b_landed', export_log: 'b_cooled', confirm_maintenance: 'b_logged' };
+  if (!Object.hasOwn(requiredStep, action)) throw new AppError('未知故障处置动作', 400);
+  const repeatExport = action === 'export_log' && inc.step === 'b_logged';
+  if (!repeatExport && (inc.step !== requiredStep[action] || inc.finishing)) {
+    throw dispatchConflict('故障处置进度已变化，请按返航落地、断电冷却、导出日志、确认检修的顺序操作');
+  }
   if (action === 'rtb') {
     const targetPort = state.ports.get(inc.nearestPortId) || d.home;
     d.paused = false;
@@ -1568,7 +1617,7 @@ async function handleFaultBAction(incidentId, action) {
 
   if (action === 'export_log') {
     inc.step = 'b_logged';
-    inc.loggedAt = Date.now();
+    inc.loggedAt ??= Date.now();
     const lines = [
       `=== 彭城坝低空物流数字孪生 · 异常飞行遥测日志 ===`,
       `故障单号: ${inc.id}`,
@@ -1583,12 +1632,17 @@ async function handleFaultBAction(incidentId, action) {
       `诊断建议: 确认电芯内阻与温控异常，建议置为「检修冻结」并更换电池包`,
     ];
     const logContent = lines.join('\r\n');
-    logEvent('maint_log_export', 1, d.id, { incidentId: inc.id });
-    return { ok: true, incident: inc, filename: `flight-fault-${inc.droneId}-${inc.id}.txt`, logContent };
+    if (!repeatExport) logEvent('maint_log_export', 1, d.id, { incidentId: inc.id });
+    return { ok: true, incident: inc, duplicate: repeatExport, filename: `flight-fault-${inc.droneId}-${inc.id}.txt`, logContent };
   }
 
   if (action === 'confirm_maintenance') {
-    await query("UPDATE drone SET status='fault', current_task_id=NULL WHERE id=?", [d.id]).catch(reportStateWriteFailure);
+    inc.finishing = true;
+    try {
+      await query("UPDATE drone SET status='fault', current_task_id=NULL WHERE id=?", [d.id]);
+    } finally {
+      delete inc.finishing;
+    }
     d.phase = 'fault';
     d.maintenanceFrozen = true;
     d.faultFrozen = true;
@@ -1597,22 +1651,12 @@ async function handleFaultBAction(incidentId, action) {
     d.taskId = null;
     inc.step = 'resolved';
     inc.resolvedAt = Date.now();
-    if (inc.orderId) {
-      const o = state.orders.find((x) => x.id === inc.orderId);
-      if (o && o.status !== 'delivered' && o.status !== 'cancelled') {
-        o.status = 'pending';
-        o.hold = true;
-        o.assignedDrone = null;
-        o.confirmStatus = 'confirmed';
-        o.reason = '原机检修冻结 · 待 C 岗五约束重新撮合补派';
-        await query("UPDATE delivery_order SET status='pending', dispatch_hold=1, confirm_status='confirmed' WHERE id=?", [o.id]).catch(reportStateWriteFailure);
-      }
-    }
+    // C 岗可能已经派出备选机，检修只结束原机事件，不能再次退单。
     pushAlert(
       'info',
       'FAULT_REQUEUE_C',
-      `${inc.droneId} 已置为「检修冻结」· 订单退回 C 岗待派池`,
-      `订单 ${inc.orderId || '—'} 已退回待派池，请 C 岗重新运行五约束与排序交由其他健康无人机执行`,
+      `${inc.droneId} 已置为「检修冻结」· 原机处置完成`,
+      `订单 ${inc.orderId || '—'} 的补派进度可在 C 岗订单池查看`,
       inc.droneId,
       inc.orderId || null
     );
@@ -1699,7 +1743,9 @@ async function applyWeatherMeltdown(active, reason = '阵风12米/秒，超过�
   const writes = [];
   const activeOrders = new Map();
   for (const d of state.drones.values()) {
-    const normalReturn = d.phase === 'returning' && !d.faultFrozen && !d.faultIncidentId;
+    // 故障处置由独立返航流程接管，不能解锁、清空其订单或覆盖降点。
+    if (d.faultFrozen || d.faultIncidentId) continue;
+    const normalReturn = d.phase === 'returning';
     if (!normalReturn && !['enroute', 'takeoff', 'loading', 'awaiting_b', 'awaiting_takeoff', 'manual', 'hovering', 'delivering'].includes(d.phase)) continue;
     // Capture unfinished stops before clearing the aircraft. Do not release them back to the pool.
     if (!normalReturn && d.orderId && d.taskId) {
@@ -1923,7 +1969,7 @@ async function fleetBatchCommand(action) {
   }
   if (action === 'return_all') {
     for (const d of state.drones.values()) {
-      if (d.manual || d.phase === 'manual' || d.phase === 'fault') continue;
+      if (d.manual || d.phase === 'manual' || d.phase === 'fault' || d.faultIncidentId) continue;
       const airborne = ['enroute', 'takeoff', 'hovering', 'loading', 'awaiting_b', 'awaiting_takeoff'].includes(d.phase) && d.phase !== 'returning';
       const parkedAway = (d.phase === 'idle' || d.phase === 'awaiting_return') && d.parkPort && d.home && d.parkPort.id !== d.home.id;
       if (airborne) {
@@ -1979,6 +2025,7 @@ async function fleetBatchCommand(action) {
   if (action === 'reset_faults') {
     for (const d of state.drones.values()) {
       if (d.manual || d.phase === 'manual') continue;
+      if (d.faultIncidentId && !d.maintenanceFrozen) continue;
       if (d.phase === 'fault' || d.phase === 'landed') {
         await droneCommand(d.id, 'reset', { source: 'B' });
         affected.push(d.id);

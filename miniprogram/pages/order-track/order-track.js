@@ -150,7 +150,7 @@ Page({
         etaText:
           postponed || transfer ? t.stageLabel :
           o.status === 'delivered'
-            ? '任务已完成，感谢使用云翼农飞'
+            ? '任务已完成，感谢使用翼联新农'
             : t.etaSec != null
             ? `预计约 ${t.etaSec} 秒到达作业终点`
             : '正在规划安全低空航线...',

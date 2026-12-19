@@ -16,6 +16,24 @@
     <view class="kbox"><text class="knum">{{stats.totalAcres || 0}}亩</text><text class="klbl">累计飞防</text></view>
   </view>
 
+  <view class="card" style="padding:24rpx;margin-bottom:20rpx">
+    <view bindtap="toggleFleet" style="color:#16794c;font-weight:700">飞手端 · 运力档案查询　{{showFleet ? '收起' : '展开'}}</view>
+    <view wx:if="{{showFleet}}">
+      <form bindsubmit="queryFleet"><view style="display:flex;align-items:center;margin:18rpx 0">
+        <input style="flex:1" name="droneId" placeholder="输入机号，留空查全部" />
+        <button size="mini" form-type="submit">查询</button>
+      </view></form>
+      <view wx:for="{{fleet}}" wx:key="droneId" style="padding:16rpx 0;border-top:1px solid #e4ede9;font-size:24rpx">
+        <view style="font-weight:700">{{item.droneId}} · {{item.model}} · {{item.homePort}}</view>
+        <view>{{item.pilotName}} · 载重 {{item.maxPayloadKg}} kg · 半径 {{item.radiusKm}} km</view>
+        <view>电量 {{item.battery}}% · 循环 {{item.batteryCycles}}/300 · 健康分 {{item.healthScore}}</view>
+        <view style="color:#16794c">{{item.eligibilityText}}</view>
+        <view>{{item.maintHint}}</view>
+      </view>
+      <view wx:if="{{fleet && !fleet.length}}">未查到该机号</view>
+    </view>
+  </view>
+
   <!-- 先用后付授信额度、临期/逾期提醒与待付款账单 -->
   <view class="card" wx:if="{{loggedIn && credit}}" style="padding:24rpx;margin-bottom:20rpx">
     <view style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14rpx">
@@ -93,7 +111,7 @@
         <input class="inp" value="{{certForm.realName}}" placeholder="真实姓名 *" bindinput="onCertInput" data-k="realName" />
         <input class="inp" maxlength="18" value="{{certForm.idCard}}" placeholder="18 位身份证号（脱敏保存）*" bindinput="onCertInput" data-k="idCard" />
         <input class="inp" value="{{certForm.villageName}}" placeholder="所属村社 *" bindinput="onCertInput" data-k="villageName" />
-        <button class="btn-pine mbtn" bindtap="submitCert">提交给后台 A/D 岗审核</button>
+        <button class="btn-pine mbtn" bindtap="submitCert">提交给后台 A/B 岗审核</button>
       </block>
     </view>
   </view>

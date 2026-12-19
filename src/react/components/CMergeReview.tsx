@@ -33,7 +33,7 @@ export function CMergeReview({ item, busy, stale, toD, onClose, onConfirm }: Pro
             <div className="c-match-holo-badge" aria-hidden="true">
               <span className="c-match-holo-ring" /><span className="c-match-holo-core" />
             </div>
-            <h3 id="merge-review-title" className="c-match-modal-title">拼单校验指挥舱</h3>
+            <h3 id="merge-review-title" className="c-match-modal-title">五约束撮合 · 拼载单</h3>
           </div>
           <span className={`badge ${passed ? 'ok' : 'warn'}`} role="status">
             {busy ? '派单中' : stale ? '方案已变化' : passed ? '五项通过' : '校验未通过'}
@@ -45,8 +45,8 @@ export function CMergeReview({ item, busy, stale, toD, onClose, onConfirm }: Pro
             {orders.map(o => o && <div key={o.id}>{o.id}　{o.fromName} → {o.toName}　{o.weightKg} kg</div>)}
           </div>
           <div className="c-review-stats">
-            <span>总载荷 <b>{metrics.combinedWeightKg} / {metrics.maxPayloadKg} kg</b></span>
-            <span>增量里程 <b>{corridor.incrementalKm} km</b></span>
+            <span>机型载荷 <b>{orders.map(o => o?.weightKg).filter(Boolean).join(' + ')} = {metrics.combinedWeightKg} / {metrics.maxPayloadKg} kg</b></span>
+            <span>{item.mergeType === 'return_backhaul' ? '增量里程' : '载货航程'} <b>{item.mergeType === 'return_backhaul' ? corridor.incrementalKm : corridor.workloadKm} km</b></span>
             <span>预计余电 <b>{metrics.batteryReservePct}%</b></span>
           </div>
           {Object.entries(checks).map(([key, check]) => (

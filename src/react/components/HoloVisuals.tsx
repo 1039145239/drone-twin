@@ -336,8 +336,12 @@ export function HoloWaveChart({
       <div
         ref={boxRef}
         className="dv-chart-stage"
-        onMouseLeave={() => setHoverIdx(null)}
-        onMouseMove={(e) => {
+        onPointerLeave={e => { if (e.pointerType === 'mouse') setHoverIdx(null); }}
+        onPointerDown={e => {
+          const x = e.clientX - e.currentTarget.getBoundingClientRect().left - padL;
+          setHoverIdx(Math.max(0, Math.min(count - 1, Math.round((x / Math.max(1, cw)) * (count - 1)))));
+        }}
+        onPointerMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           const relX = e.clientX - rect.left - padL;
           const idx = Math.max(0, Math.min(count - 1, Math.round((relX / Math.max(1, cw)) * (count - 1))));

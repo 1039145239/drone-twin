@@ -1,7 +1,7 @@
 const { query } = require('../db');
 const sim = require('../sim');
 const { DISTANCE_SCALE } = require('../../shared/pricing.mjs');
-const { orderGroupKeySql, summarizeFulfillment, parseOrderExtra } = require('../order_fulfillment');
+const { currentTaskJoinSql, orderGroupKeySql, summarizeFulfillment, parseOrderExtra } = require('../order_fulfillment');
 const { AppError } = require('../lib/errors');
 const { withAuthAttemptLimit } = require('../middleware/rate_limit');
 const { getBillingOrders, getPortsMap, orderFinancialState } = require('../order_reporting');
@@ -147,7 +147,7 @@ const getRoutes = {
       FROM delivery_order o
       LEFT JOIN vertiport vp1 ON vp1.id = o.from_port
       LEFT JOIN vertiport vp2 ON vp2.id = o.to_port
-      LEFT JOIN task t ON t.order_id = o.id
+      ${currentTaskJoinSql}
       WHERE ${orderGroupKeySql} IN (
         SELECT order_group FROM (
           SELECT ${orderGroupKeySql} AS order_group, MAX(o.created_at) AS newest
@@ -382,7 +382,7 @@ const getRoutes = {
       FROM delivery_order o
       LEFT JOIN vertiport vp1 ON vp1.id = o.from_port
       LEFT JOIN vertiport vp2 ON vp2.id = o.to_port
-      LEFT JOIN task t ON t.order_id = o.id
+      ${currentTaskJoinSql}
       WHERE o.id = ?
       LIMIT 1
     `, [orderId]);
@@ -400,7 +400,7 @@ const getRoutes = {
         FROM delivery_order o
         LEFT JOIN vertiport vp1 ON vp1.id = o.from_port
         LEFT JOIN vertiport vp2 ON vp2.id = o.to_port
-        LEFT JOIN task t ON t.order_id = o.id
+        ${currentTaskJoinSql}
         WHERE ${orderGroupKeySql} = (SELECT ${orderGroupKeySql} FROM delivery_order o WHERE o.id=?)
         ORDER BY o.created_at ASC, o.id ASC, (t.status = 'done') DESC, t.planned_depart DESC
       `, [r.id]);

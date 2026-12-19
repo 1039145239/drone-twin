@@ -10,7 +10,7 @@ const {
 } = require('../sim/merge_engine');
 const { normalizeBooking } = require('../dispatch_policy');
 const { readReport, invalidateReports } = require('../lib/report_cache');
-const { parseOrderExtra } = require('../order_fulfillment');
+const { currentTaskJoinSql, parseOrderExtra } = require('../order_fulfillment');
 const { refundCancelledMiniappOrder } = require('../miniapp_payments');
 const { calcCostModel, getFullAnalytics } = require('../analytics');
 const { getFarmerProfitSummary } = require('../miniapp_credit');
@@ -67,6 +67,8 @@ function bookingForNewOrder(raw) {
 
 const getRoutes = {
   '/api/operations': require('../operations').latest,
+  '/api/a/cost-reviews': require('../cost_review').listReviews,
+  '/api/a/order-rate': require('../operations').orderRate,
   '/api/cost': async () => {
     const rows = await query('SELECT * FROM cost_param ORDER BY id LIMIT 1');
     const p = rows[0] || null;
@@ -95,15 +97,15 @@ const getRoutes = {
       FROM delivery_order o
       LEFT JOIN vertiport vp1 ON vp1.id = o.from_port
       LEFT JOIN vertiport vp2 ON vp2.id = o.to_port
-      LEFT JOIN task t ON t.order_id = o.id
+      ${currentTaskJoinSql}
     `;
     const rows = status
       ? await query(
-          `${baseSql} WHERE o.status = ? ORDER BY o.created_at DESC LIMIT ${limit}`,
+          `${baseSql} WHERE o.status = ? ORDER BY o.created_at DESC, o.id DESC LIMIT ${limit}`,
           [status]
         )
       : await query(
-          `${baseSql} ORDER BY o.created_at DESC LIMIT ${limit}`
+          `${baseSql} ORDER BY o.created_at DESC, o.id DESC LIMIT ${limit}`
         );
 
     const memMap = new Map(sim.state.orders.map((m) => [m.id, m]));
@@ -222,6 +224,7 @@ const getRoutes = {
 
 const postRoutes = {
   '/api/operations': require('../operations').save,
+  '/api/a/cost-reviews': require('../cost_review').approveCost,
   // 成本参数写回数据库，并留一条修改历史（改了什么、旧值→新值、什么时候）
   '/api/cost/param': async (body) => {
     const rows = await query('SELECT * FROM cost_param ORDER BY id LIMIT 1');

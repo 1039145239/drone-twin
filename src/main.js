@@ -433,6 +433,38 @@ async function init(currentUser) {
   }
 
   // 监听订单锚点与大屏多视角预设跳转
+  // 仅显示本次补派的安全路径，收起订单或切换岗位时立即释放预览资源。
+  const backupLayer = new THREE.Group();
+  scene.add(backupLayer);
+  window.addEventListener('twin:backup-route', ({ detail }) => {
+    for (const mesh of backupLayer.children) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+    backupLayer.clear();
+    for (const [index, candidate] of (detail || []).entries()) {
+      const points = [];
+      for (const loc of candidate.previewPath || []) {
+        const { x, z } = terrain.project(Number(loc.lon), Number(loc.lat));
+        const point = new THREE.Vector3(x, terrain.sampleHeight(x, z) + 24, z);
+        if (!points.length || point.distanceTo(points.at(-1)) > 0.1) points.push(point);
+      }
+      if (points.length < 2) continue;
+      const path = new THREE.CurvePath();
+      for (let i = 1; i < points.length; i++) path.add(new THREE.LineCurve3(points[i - 1], points[i]));
+      const material = new THREE.MeshBasicMaterial({ color: index ? 0x52b7ff : 0x44ffbe,
+        transparent: true, opacity: index ? 0.46 : 0.94, depthTest: false, depthWrite: false });
+      const mesh = new THREE.Mesh(new THREE.TubeGeometry(path, 128, index ? 1.8 : 3, 6, false), material);
+      mesh.renderOrder = 100 - index;
+      backupLayer.add(mesh);
+      if (index === 0) {
+        const bounds = new THREE.Box3().setFromPoints(points);
+        const center = bounds.getCenter(new THREE.Vector3());
+        cam.exitFollow(true, { smooth: false });
+        cam.flyToPoint(center.x, center.y, center.z, Math.max(400, bounds.getSize(new THREE.Vector3()).length() * 1.5));
+      }
+    }
+  });
   window.addEventListener('twin:fly-port', (e) => {
     const pid = e?.detail?.portId;
     const pt = projected.find((x) => x.id === pid);

@@ -266,7 +266,7 @@ function setAuthMode(mode) {
   const isCode = mode === 'code';
   const isReset = mode === 'reset';
   $$('#authModeTabs .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.amode === mode));
-  $('#authSheetTitle').textContent = isReset ? '重置登录密码' : isReg ? '注册农户账号' : '登录云翼农飞';
+  $('#authSheetTitle').textContent = isReset ? '重置登录密码' : isReg ? '注册农户账号' : '登录翼联新农';
   $('#authNameRow').style.display = isReg ? 'flex' : 'none';
   $('#authVillageRow').style.display = isReg ? 'flex' : 'none';
   $('#authCodeRow').style.display = (isCode || isReset) ? 'flex' : 'none';

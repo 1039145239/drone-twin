@@ -12,7 +12,7 @@ const {
   DISTANCE_SCALE,
   FULL_BATTERY_RANGE_KM,
   CRUISE_MPS,
-  BATTERY_PER_M,
+  plannedBatteryUse,
   DISPATCH_CONFIG_KEY,
   AUTO_GEN_ORDERS,
   REFRESH_MS,
@@ -386,6 +386,31 @@ async function loadStatic({ recoverOrphans = false } = {}) {
   state.loadedAt = Date.now();
 }
 
+// 恢复订单和中止上次运行的未完成任务必须一起提交，否则旧架次仍可被复核。
+async function recoverInterruptedOrder(o, confirmStatus, hold, dispatchMode) {
+  const interrupted = await orderTransaction(async tx => {
+    const result = await tx(
+      "UPDATE delivery_order SET status='pending', confirm_status=?, dispatch_hold=?, dispatch_mode=? WHERE id=? AND status=?",
+      [confirmStatus, Number(hold), dispatchMode, o.id, o.status]
+    );
+    if (!result.affectedRows) return null;
+    const tasks = await tx(
+      "SELECT id, drone_id FROM task WHERE order_id=? AND status IN ('assigned','takeoff','enroute','returning') FOR UPDATE", [o.id]
+    );
+    for (const task of tasks) {
+      await tx("UPDATE task SET status='aborted' WHERE id=?", [task.id]);
+      await tx("UPDATE drone SET current_task_id=NULL WHERE id=? AND current_task_id=?", [task.drone_id, task.id]);
+    }
+    return tasks;
+  });
+  if (!interrupted) return false;
+  for (const task of interrupted) {
+    const drone = state.drones.get(task.drone_id);
+    if (drone?.persistedTaskId === task.id) drone.persistedTaskId = null;
+  }
+  return true;
+}
+
 async function refreshOpenOrders(recoverOrphans = false) {
   // 只有服务启动时才能将上次运行遗留的任务复位。定时刷新仅补入新待派单，
   // 不能因当前内存里暂时没有订单，就把数据库里的在途任务退回订单池。
@@ -403,11 +428,7 @@ async function refreshOpenOrders(recoverOrphans = false) {
       const hold = confirmStatus === 'unconfirmed' || Boolean(o.dispatch_hold);
       const dispatchMode = o.dispatch_mode ?? 'confirm_b';
       if (o.status !== 'pending') {
-        const result = await query(
-          "UPDATE delivery_order SET status='pending', confirm_status=?, dispatch_hold=?, dispatch_mode=? WHERE id=? AND status=?",
-          [confirmStatus, Number(hold), dispatchMode, o.id, o.status]
-        );
-        if (!result.affectedRows) continue;
+        if (!await recoverInterruptedOrder(o, confirmStatus, hold, dispatchMode)) continue;
       }
       let extra = parseOrderExtra(o.extra);
       if (extra.splitGroupId && extra.sortieAmount == null) {
@@ -622,7 +643,7 @@ function snapshot() {
         fromName: pickupPort?.name || order.from_port,
         toName: destPort?.name || order.to_port,
         routeDistM: Math.round(rawRouteM * DISTANCE_SCALE),
-        estBatteryPct: Math.round(rawRouteM * 2 * BATTERY_PER_M * 1.3),
+        estBatteryPct: Math.round(plannedBatteryUse(rawRouteM * 2)),
         etaTargetAt: order.etaTargetAt || null,
         etaSec,
         bConfirmed: !!order.bConfirmed,
@@ -633,6 +654,10 @@ function snapshot() {
       ? preflightChecks(order, d)
       : null;
 
+    if (preflight && planMeta) {
+      planMeta.routeDistM = preflight.routeDistM;
+      planMeta.estBatteryPct = preflight.estBatteryPct;
+    }
     drones.push({
       id: d.id,
       lon: Number(d.lon.toFixed(7)),
@@ -712,7 +737,15 @@ function snapshot() {
   }
   const avgElapsedMs = state.stats.matchCount > 0 ? Math.round(state.stats.totalMatchMs / state.stats.matchCount) : 1;
   const maxPayloadCap = getMaxApprovedPayloadKg();
-  const enrichedOrders = state.orders.slice(0, 64).map((o) => {
+  // 只截断历史单。多批同时待派时，旧批次和仍在执行的架次必须可操作。
+  const replacements = [], active = [], history = [];
+  for (const order of state.orders) {
+    if (order.status === 'pending' && order.extra?.replacementFor) replacements.push(order);
+    else if (['delivered', 'cancelled'].includes(order.status)) history.push(order);
+    else active.push(order);
+  }
+  const historyLimit = Math.max(0, 64 - active.length - replacements.length);
+  const enrichedOrders = [...replacements, ...active, ...history.slice(0, historyLimit)].map((o) => {
     const fp = state.ports.get(o.from_port);
     const tp = state.ports.get(o.to_port);
     const needsSplitConfirm =
@@ -764,7 +797,7 @@ function snapshot() {
     completed: state.stats.completed,
     drones,
     orders: enrichedOrders,
-    awaitingBOrders: state.orders.filter((o) => o.status === 'awaiting_b').map((o) => {
+    awaitingBOrders: state.orders.filter((o) => o.status === 'awaiting_b' && !state.drones.get(o.assignedDrone)?.faultIncidentId).map((o) => {
       const d = state.drones.get(o.assignedDrone);
       const prof = state.profiles.get(o.assignedDrone);
       const fp = state.ports.get(o.from_port);
@@ -776,6 +809,9 @@ function snapshot() {
         fromName: fp?.name || o.from_port,
         toName: tp?.name || o.to_port,
         weight_kg: o.weight_kg,
+        combinedIds: d?.mergeIds?.length > 1 ? d.mergeIds :
+          (o.extra?.originIds?.length > 1 ? o.extra.originIds : []),
+        combinedKg: o.extra?.flightWeightKg || o.weight_kg,
         droneId: o.assignedDrone,
         taskId: d?.taskId,
         model: prof?.model || d?.model || 'DJI T100S',
@@ -804,7 +840,7 @@ function snapshot() {
       approvedCount: [...state.profiles.values()].filter((p) => p.reviewStatus === 'approved').length,
     },
     conflicts: state.conflicts || [],
-    faultIncidents: (state.faultIncidents || []).slice(0, 8),
+    faultIncidents: state.faultIncidents,
     bConflictNotices: (state.bConflictNotices || []).filter((n) => Date.now() - n.ts < 120000).slice(0, 6),
   };
 }
@@ -1081,22 +1117,25 @@ async function judgeProfile(droneId, decision, reason, writeReviewAudit) {
 function getPilotDevices({ phone = '', droneId = '' } = {}) {
   const all = [...state.profiles.values()];
   const filtered = all.filter((p) => {
-    if (droneId && p.droneId === droneId) return true;
-    if (phone && p.pilotPhone && p.pilotPhone.includes(phone.trim())) return true;
-    return !phone && !droneId && p.source === 'miniapp_pilot';
+    if (droneId && p.droneId.toUpperCase() !== droneId.trim().toUpperCase()) return false;
+    if (phone && !String(p.pilotPhone || '').includes(phone.trim())) return false;
+    return true;
   });
   return filtered.map((p) => {
     const d = state.drones.get(p.droneId);
     const cycles = Number(p.batteryCycles || 0);
-    const canAcceptOrders = p.reviewStatus === 'approved' && !!d && !['fault', 'landed'].includes(d.phase);
+    const canAcceptOrders = p.reviewStatus === 'approved' && d?.phase === 'idle' && !d.faultFrozen && !d.maintenanceFrozen;
     return {
-      ...p,
+      droneId: p.droneId, model: p.model, homePort: p.homePort, radiusKm: p.radiusKm,
+      maxPayloadKg: p.maxPayloadKg, batteryCycles: cycles, healthScore: p.healthScore,
+      pilotName: p.pilotName, pilotPhone: p.pilotPhone?.replace(/^(\d{3})\d{4}/, '$1****'),
+      reviewStatus: p.reviewStatus, rejectReason: p.rejectReason,
       liveStatus: d?.phase || 'idle',
       battery: d ? Number(d.battery.toFixed(1)) : 100,
       canAcceptOrders,
       eligibilityText:
         p.reviewStatus === 'approved'
-          ? (canAcceptOrders ? '已准入 · 可正常接单' : '设备当前停运 · 暂不可接单')
+          ? (canAcceptOrders ? '已准入 · 可正常接单' : '设备忙碌或停运 · 暂不可接单')
           : p.reviewStatus === 'rejected'
           ? `未通过审核 · 不可接单`
           : '待 A 岗人工审核中 · 暂不可接单',
@@ -1182,6 +1221,7 @@ module.exports = {
   refreshDispatchCostModel,
   loadStatic,
   refreshOpenOrders,
+  recoverInterruptedOrder,
   recordTelemetry,
   persist,
   snapshot,

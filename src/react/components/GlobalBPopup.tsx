@@ -47,6 +47,7 @@ export function GlobalBPopup() {
   const role = useTwinSelector((s) => s.role);
   const rawList = useTwinSelector((s) => s.snapshot?.awaitingBOrders);
   const list = rawList ?? EMPTY_LIST;
+  const [expanded, setExpanded] = useState('');
   const [pendingKeys, setPendingKeys] = useState<string[]>([]);
   const [boards, setBoards] = useState<Record<string, BoardState>>({});
   const cascadeTimersRef = useRef<Map<string, number[]>>(new Map());
@@ -115,7 +116,7 @@ export function GlobalBPopup() {
     });
   }, [list]);
 
-  if (!list.length) {
+  if (!list.length || role === 'A') {
     return <div className="b-global-popup" id="b-global-popup" />;
   }
 
@@ -273,13 +274,22 @@ export function GlobalBPopup() {
 
               <div className="b-fb-order-meta">
                 <span>
-                  单号 <b>{bo.id}</b> · {bo.receiverName} · {bo.cargoName} <b>{bo.weight_kg} kg</b>
+                  {bo.cargoName?.includes('急需药品') && <span className="badge warn">公益档期</span>}
+                  {bo.combinedIds?.length ? <>
+                    <span className="badge info">拼载单</span>{' '}
+                    <button className="dv-pill-btn on" aria-expanded={expanded === key}
+                      onClick={() => setExpanded(expanded === key ? '' : key)}>单号 {bo.id} {expanded === key ? '▴' : '▾'}</button>
+                  </> : <>单号 <b>{bo.id}</b></>} · {bo.receiverName} · {bo.cargoName} <b>{bo.combinedIds?.length ? '合计 ' : ''}{bo.combinedKg ?? bo.weight_kg} kg</b>
                 </span>
                 <span className="b-fb-route">
                   {bo.fromName || bo.from_port} → {bo.toName || bo.to_port}（{routeKmTxt} · 预计耗电 {bo.estBatteryPct || 0}%）
                 </span>
               </div>
 
+              {expanded === key && !!bo.combinedIds?.length &&
+                <div className="b-fb-order-meta" style={{ overflowWrap: 'anywhere' }}>
+                  同架次单号　{bo.combinedIds.join('　/　')}
+                </div>}
               <div className="b-flip-grid" role="group" aria-label="出库检查七项翻牌板">
                 {OUTBOUND_CHECKS.map((item, idx) => {
                   const passed = board.checked[idx];

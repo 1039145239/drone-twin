@@ -24,6 +24,7 @@ function request(path, method = 'GET', data, opts = {}) {
 }
 
 module.exports = {
+  pilotDevices: id => request('/pilot/my-devices?droneId=' + encodeURIComponent(id)),
   getHome: () => request('/miniapp/home', 'GET', undefined, { skipAuthReset: true }),
   getDemoAccounts: () => request('/miniapp/auth/demo-accounts', 'GET', undefined, { skipAuthReset: true }),
   sendCode: (body) => request('/miniapp/auth/send-code', 'POST', body, { skipAuthReset: true }),

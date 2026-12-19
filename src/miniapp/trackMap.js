@@ -455,7 +455,7 @@ function updateTrackSheet() {
   $('#trackEta').textContent =
     postponed || transfer ? d.tracking?.stageLabel :
     o.status === 'delivered'
-      ? '无人机已完成本次服务，感谢使用云翼农飞'
+      ? '无人机已完成本次服务，感谢使用翼联新农'
       : etaSec != null && etaSec > 0
       ? (allPickup ? `预计约 ${etaSec} 秒到达取货点装货` : `预计约 ${etaSec} 秒后${(o.splitCount || 1) > 1 ? '全部' : ''}到达终点`)
       : estFlightSec

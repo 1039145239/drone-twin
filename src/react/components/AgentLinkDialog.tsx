@@ -66,7 +66,7 @@ export function AgentLinkDialog({ link, onConfirm, onClose, onHide }: Props) {
         <section>
           <div className="ya-link-agent">
             <AgentOrb />
-            <div><strong>云翼智脑</strong><p>由 B 岗（平台运营）搭建</p></div>
+            <div><strong>翼联新农</strong><p>由 B 岗（平台运营）搭建</p></div>
           </div>
           <label htmlFor="agent-link-address">智能体链接</label>
           <div className="ya-link-field">
@@ -79,7 +79,7 @@ export function AgentLinkDialog({ link, onConfirm, onClose, onHide }: Props) {
               onChange={e => { setAddress(e.target.value); setError(false); }} />
           </div>
           <p id="agent-link-hint" role="status" className={error ? 'error' : done ? 'success' : ''}>
-            {error ? '请输入完整的 HTTP 或 HTTPS 链接' : done ? '✓ 云翼智脑已置入，可从右下角打开。' : '确认后，调度大屏将显示云翼智脑入口。'}
+            {error ? '请输入完整的 HTTP 或 HTTPS 链接' : done ? '✓ 翼联新农已置入，可从右下角打开。' : '确认后，调度大屏将显示翼联新农入口。'}
           </p>
         </section>
         <footer>

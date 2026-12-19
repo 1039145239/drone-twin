@@ -168,6 +168,8 @@ export function RoleCView() {
   const [importDevices, setImportDevices] = useState<LedgerDevice[]>([]);
   const cPool = useCPoolState();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [backup, setBackup] = useState<OrderMatchPending | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
   const [review, setReview] = useState<MergeSuggestionItem | null>(null);
   const [merging, setMerging] = useState(false);
   const mergeRule = `merge rule ${snap?.mergeProximityM ?? 500} ${snap?.mergeMinBatteryPct ?? 20} ${snap?.mergeMaxOrders ?? 8}`;
@@ -326,6 +328,33 @@ export function RoleCView() {
   const combinedOrderRows = [...memOrders, ...orders];
   const cancelledIds = new Set(combinedOrderRows.filter((o) => o?.status === 'cancelled').map((o) => o.id));
   const previewRow = pending ? combinedOrderRows.find((o) => o?.id === pending.order.id) : null;
+  const backupOrder = backup && combinedOrderRows.find(o => o.id === backup.order.id);
+  const backupVisible = role === 'C' && activeTab === 'dispatch' && !snap?.weatherMeltdown?.active &&
+    backupOrder?.status === 'pending' && !!backupOrder.extra?.replacementFor;
+  const alternates = backupVisible ? (backup?.candidates || []) : [];
+  const nearby = alternates.map(c => c.drone);
+  useEffect(() => {
+    if (!backup || !backupVisible) { setBackup(null); return; }
+    window.dispatchEvent(new CustomEvent('twin:backup-route', { detail: backup.candidates }));
+    return () => { window.dispatchEvent(new CustomEvent('twin:backup-route')); };
+  }, [backup, backupVisible]);
+  useEffect(() => { setBackup(null); }, [cDispatchMode]);
+
+  async function previewBackup(id: string) {
+    setBackupBusy(true);
+    try {
+      const query = new URLSearchParams({ orderId: id, mode: cDispatchMode, phase: 'match' });
+      const result = await fetchOrderMatchData('/api/orders/score?' + query, { cache: 'no-store' });
+      const candidates = result.candidates.filter(c => !c.reject || c.businessOverrideEligible)
+        .sort((a, b) => Number(!!a.reject) - Number(!!b.reject) || (a.dist_m ?? 0) - (b.dist_m ?? 0) || b.score - a.score);
+      if (!candidates.length) throw new Error(result.candidates[0]?.reject || '没有通过合规校验的备选运力，请稍后重试');
+      setBackup({ ...result, candidates: candidates.slice(0, 3) });
+    } catch (error) {
+      setBackup(null);
+      await showAlert(error instanceof Error ? error.message : '备选撮合失败', { title: '备选派单', tone: 'warn' });
+    } finally { setBackupBusy(false); }
+  }
+
   const canShowMatch = pending !== null;
   const matchOrderId = pending?.order.id;
   const matchKey = matchOrderId ? `${matchOrderId}:${cDispatchMode}` : null;
@@ -779,6 +808,9 @@ export function RoleCView() {
     merged.push(o);
   }
 
+  const rank = (o: OrderItem) => o.status !== 'pending' ? 4 :
+    String(o.extra?.cargoName || '').includes('急需药品') ? 0 : o.extra?.replacementFor ? 1 : o.extra?.priorityBatch ? 2 : 3;
+  merged.sort((a, b) => rank(a) - rank(b));
   const isMelt = Boolean(snap?.weatherMeltdown?.active);
   const aborted = memOrders.filter((o) => (o as OrderItem & { aborted?: boolean }).aborted && !cancelledIds.has(o.id)) as Array<OrderItem & { reason?: string }>;
   const conflicts = snap?.conflicts || [];
@@ -822,6 +854,7 @@ export function RoleCView() {
         )}
       {createPortal(
         <FleetPool
+          nearby={nearby}
           stagedForC
           onTriggerImport={() =>
             cliRef.current?.openInteractive({
@@ -997,7 +1030,7 @@ export function RoleCView() {
                   <span>已选 {selectedIds.length} 单{!selection ? ' · 请继续勾选' : selection.ids.length === 1 ? ' · 回程捎带' : ''}</span>
                   <button type="button" className="cmd tiny" onClick={() => setSelectedIds([])}>清空</button>
                   <button type="button" className="cmd tiny" disabled={!selection || isMelt || merging}
-                    onClick={openMergeCheck}>拼单并校验</button>
+                    onClick={openMergeCheck}>五约束撮合</button>
                 </div>
               )}
 
@@ -1028,6 +1061,8 @@ export function RoleCView() {
                           ? '普通包裹'
                           : '吊运';
                 const isDownlinkOrder = ex.serviceType === 'downlink' || Boolean(ex.isDownlinkParcel);
+                const isBackup = st === 'pending' && Boolean(ex.replacementFor);
+                const medicine = String(ex.cargoName || '').includes('急需药品');
                 const isDemo = ex.source === DEMO_ORDER_SOURCE;
                 const src = ex.source === 'miniapp' ? '小程序' : ex.source === 'd_live' ? 'B岗直播' : '调度';
                 const srcCls = ex.source === 'miniapp' ? 'info' : ex.source === 'd_live' ? 'warn' : 'ok';
@@ -1045,6 +1080,7 @@ export function RoleCView() {
                 const suggestedBatches = Number(mem.suggestedBatches ?? o.suggestedBatches ?? 2);
                 const waitingForTakeoff = (snap?.drones || []).some((d) => d.orderId === o.id && d.status === 'awaiting_takeoff');
                 const chainTxt =
+                  (isBackup ? '待补派' : null) ||
                   (st!=='delivered' && snap?.drones.some(d=>d.mergeIds?.includes(o.id))?'拼单作业中':null) ||
                   (waitingForTakeoff ? '待 D 岗起飞放行' : null) ||
                   mem.taskChainStage ||
@@ -1101,9 +1137,11 @@ export function RoleCView() {
                           passing.has(o.id) ? '可拼单' : '拼单待校验'}
                       </label>
                     )}
+                    {medicine && <div className="c-order-top"><span className="badge warn">公益档期</span>
+                      <small style={{ color: '#54bcff', whiteSpace: 'nowrap' }}>优先派单</small></div>}
                     <div className="c-order-top">
-                      {!isDemo && <span className={`badge ${srcCls}`}>{src}</span>}
-                      {isDownlinkOrder && <span className="badge ok" style={{ fontSize: 10 }}>普通包裹·顺路下行</span>}
+                      {!isDemo && !medicine && <span className={`badge ${srcCls}`}>{ex.source === 'ops_demo' ? 'B岗' : src}</span>}
+                      {isDownlinkOrder && <span className="badge ok" style={{ fontSize: 10 }}>顺路下行</span>}
                       {ex.serviceType === 'patrol' && <span className="badge info" style={{ fontSize: 10 }}>植保巡田{ex.operationRadiusKm === 10 && ' · 10 km'}</span>}
                       <b className="c-order-id">{o.id}</b>
                       <span className={`badge ${stCls}`} style={{ marginLeft: 'auto' }}>
@@ -1173,7 +1211,33 @@ export function RoleCView() {
                       </div>
                     )}
 
-                    {st === 'pending' && !needsSplitConfirm && (canCancel || manualMatching || canRelease) && (
+                    {isBackup && !needsSplitConfirm && (
+                      <div className="c-backup" onClick={ev => ev.stopPropagation()}>
+                        <button type="button" className="cmd tiny warn" disabled={backupBusy || isMelt || dispatchControlsBusy}
+                          onClick={() => void previewBackup(o.id)}>备选派单</button>
+                        <span>　{String(ex.replacementFor)} 已冻结</span>
+                        {backupVisible && backup?.order.id === o.id && <>
+                          <button type="button" className="cmd tiny" onClick={() => setBackup(null)}>收起</button>
+                          {alternates.map(c => <button type="button" key={c.drone} className="c-alt-flight"
+                            disabled={backupBusy || dispatchControlsBusy}
+                            onClick={async () => {
+                              if (c.businessOverrideEligible) {
+                                setOverrideConfirm({ orderId: o.id, droneId: c.drone, fromPort: fromTxt, toPort: plotTxt,
+                                  weightKg: o.weight_kg, model: c.model || '', yearSorties: c.year_sorties || 0,
+                                  mode: cDispatchMode, estRevenue: c.est_revenue, unitCost: c.unit_cost, estMargin: c.est_margin });
+                                return;
+                              }
+                              setBackupBusy(true);
+                              try { await sendDispatchAction('/api/orders/dispatch', o.id, { droneId: c.drone, mode: cDispatchMode }); }
+                              finally { setBackupBusy(false); }
+                            }}>
+                            <b>{c.drone}</b>　距取货点 {((c.dist_m || 0) / 1000).toFixed(2)} km · 电量 {c.battery}%
+                            <span>{c.businessOverrideEligible ? '经营特批' : '确认派单'}</span>
+                          </button>)}
+                        </>}
+                      </div>
+                    )}
+                    {st === 'pending' && !isBackup && !needsSplitConfirm && (canCancel || manualMatching || canRelease) && (
                       <div className="c-order-actions">
                         {isUnconfirmed ? (
                           <button
@@ -1331,7 +1395,7 @@ export function RoleCView() {
                         b_returning: `④ D 岗正执行返航 → ${inc.nearestPortName}`,
                         b_landed: '④ 已就近落地 · 等待 D 岗断电冷却',
                         b_cooled: '④ 已断电冷却 · 等待 D 岗导出飞行日志',
-                        b_logged: '⑤ 已导出日志 · 等待 D 岗确认检修冻结并退单',
+                        b_logged: '⑤ 已导出日志 · 等待 D 岗确认检修冻结',
                       };
                       return (
                         <div key={inc.id} className="alert-card critical" style={{ marginBottom: 6 }}>
@@ -1352,12 +1416,18 @@ export function RoleCView() {
                               className="ctrl small danger"
                               style={{ width: '100%' }}
                               onClick={async () => {
-                                await fetch('/api/fault/c-action', {
+                                const reply = await fetch('/api/fault/c-action', {
                                   method: 'POST',
                                   headers: { 'Content-Type': 'application/json' },
                                   body: JSON.stringify({ incidentId: inc.id }),
-                                }).catch(() => {});
+                                }).catch(() => null);
+                                if (!reply?.ok) {
+                                  await showAlert('冻结通知发送失败，请刷新后重试', { title: '故障补派', tone: 'bad' });
+                                  return;
+                                }
                                 await refreshOrdersAndSnap();
+                                setActiveTab('dispatch');
+                                setCDispatchNotice('已通知 D 岗就近返航' + (inc.orderId ? '，请在订单池点击「备选派单」' : ''));
                               }}
                             >
                               ⚡ 标记异常待处置 · 冻结 {inc.droneId} · 通知 D 岗就近返航
@@ -1517,7 +1587,7 @@ export function RoleCView() {
               <div className="c-drill-card">
                 <div className="c-drill-head">
                   <b>故障补派协同演练</b>
-                  <span>电池温压告警 → C 岗冻结通知 → D 岗返航检修 → 重新补派</span>
+                  <span>电池温压告警 → C 岗冻结通知 → 备选派单与 D 岗返航检修</span>
                 </div>
                 <div className="c-drill-grid">
                   <button

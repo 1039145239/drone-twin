@@ -47,6 +47,7 @@ function classifyPoolBucket(d: DroneSnapshot): BucketKey {
 const EMPTY_DRONES: DroneSnapshot[] = [];
 
 interface FleetPoolProps {
+  nearby?: string[];
   onPick?: (id: string) => void;
   stagedForC?: boolean;
   onTriggerImport?: () => void;
@@ -54,6 +55,7 @@ interface FleetPoolProps {
 }
 
 export function FleetPool({
+  nearby = [],
   onPick,
   stagedForC = false,
   onTriggerImport,
@@ -69,6 +71,19 @@ export function FleetPool({
   const pendingReviewCnt = rawList.length - approvedList.length;
 
   // C 岗三层动态建池视图（空池 -> 导入建档基础档案 -> 规则底座五色动态成型）
+  if (stagedForC && nearby.length) {
+    return <>
+      <h3 className="panel-title">邻近备选运力 · {nearby.length} 架</h3>
+      {nearby.map(id => {
+        const drone = approvedList.find(d => d.id === id);
+        if (!drone) return null;
+        return <button type="button" key={id} className="unit-card c-nearby" onClick={() => handlePick(id)}>
+          <b>{id}　{drone.model}</b>
+          <span>电量 {Math.round(drone.battery)}% · 载重 {drone.maxPayloadKg} kg · 半径 {drone.radiusKm} km</span>
+        </button>;
+      })}
+    </>;
+  }
   if (stagedForC) {
     const importedSet = new Set(cPool.importedIds);
     const importedDrones = approvedList.filter((d) => importedSet.has(d.id));

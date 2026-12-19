@@ -58,7 +58,7 @@ export function AuthGate() {
       <div className="auth-card">
         <div className="auth-brand">
           <h2>
-            云翼农飞 <span>后台权限登录</span>
+            翼联新农 <span>后台权限登录</span>
           </h2>
           <p>请登录后按岗位权限访问对应业务模块 · 未登录不加载任何调度与运营数据</p>
         </div>

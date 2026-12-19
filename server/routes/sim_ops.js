@@ -254,6 +254,7 @@ function createSimOpsRoutes({ getStreamStats }) {
 
     '/api/fault/c-action': async ({ incidentId }) => {
       const r = await sim.handleFaultCAction(incidentId);
+      if (r.duplicate) return r;
       await writeAuditLog({
         query,
         actor: 'C岗调度',
@@ -266,6 +267,7 @@ function createSimOpsRoutes({ getStreamStats }) {
 
     '/api/fault/b-action': async ({ incidentId, action }) => {
       const r = await sim.handleFaultBAction(incidentId, action);
+      if (r.duplicate) return r;
       await writeAuditLog({
         query,
         actor: 'D岗作业',

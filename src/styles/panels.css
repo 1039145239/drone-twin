@@ -3845,3 +3845,10 @@
     color: #6f8fab;
     padding: 2px 4px 0;
   }
+
+.unit-card.c-nearby { display: grid; width: 100%; gap: 6px; color: #87edff; text-align: left; cursor: pointer; margin: 8px 0; padding: 12px; font-size: 12px; border-color: #5dffd4 !important; box-shadow: inset 0 0 18px #13e3d142, 0 0 10px #00f7bf66; }
+.c-backup { margin-top: 6px; font-size: 12px; color: #ffc875; }
+.c-alt-flight { display: block; width: 100%; text-align: left; border: 1px solid #17829b; border-radius: 5px; margin-top: 5px; background: #0a344b; padding: 7px; color: #bcecff; font-size: 11px; cursor: pointer; }
+.c-alt-flight b, .c-alt-flight span { color: #6dffcd; }
+.c-alt-flight span { float: right; }
+.c-alt-flight:hover { background: #10546b; }

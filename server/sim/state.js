@@ -13,6 +13,8 @@ const DEFAULT_TIME_SCALE = 1;   // 默认 1x 拟真现实速度
 const AUTO_GEN_ORDERS = false;  // 关闭自动生成假订单，仅响应真实下单
 const FULL_BATTERY_RANGE_KM = 36; // 适配 8–10km 航距的满电逻辑续航 36km（物理飞行耗电节奏与原 9km 等效）
 const BATTERY_PER_M = 100 / (FULL_BATTERY_RANGE_KM * 1000 / DISTANCE_SCALE); // 按物理米计算，与逻辑 36km 等价
+// 派单、拼载与放行采用相同的 30% 航程耗电裕量。
+const plannedBatteryUse = physicalM => physicalM * BATTERY_PER_M * 1.3;
 const LOGICAL_BATTERY_PER_M = 100 / (FULL_BATTERY_RANGE_KM * 1000);
 const CHARGE_PCT_PER_S = 1.5;   // 仿真充电：约 33 s 充满（真实 30 min，演示压缩）
 const DISPATCH_CONFIG_KEY = 'dispatch.confirmation';
@@ -162,6 +164,7 @@ module.exports = {
   DEFAULT_TIME_SCALE,
   AUTO_GEN_ORDERS,
   BATTERY_PER_M,
+  plannedBatteryUse,
   CHARGE_PCT_PER_S,
   DISPATCH_CONFIG_KEY,
   REFRESH_MS,
