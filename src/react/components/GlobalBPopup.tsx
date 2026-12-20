@@ -276,7 +276,7 @@ export function GlobalBPopup() {
                 <span>
                   {bo.cargoName?.includes('急需药品') && <span className="badge warn">公益档期</span>}
                   {bo.combinedIds?.length ? <>
-                    <span className="badge info">拼载单</span>{' '}
+                    <span className="badge info">拼载单</span> {bo.combinedIds.length} 单{' '}
                     <button className="dv-pill-btn on" aria-expanded={expanded === key}
                       onClick={() => setExpanded(expanded === key ? '' : key)}>单号 {bo.id} {expanded === key ? '▴' : '▾'}</button>
                   </> : <>单号 <b>{bo.id}</b></>} · {bo.receiverName} · {bo.cargoName} <b>{bo.combinedIds?.length ? '合计 ' : ''}{bo.combinedKg ?? bo.weight_kg} kg</b>

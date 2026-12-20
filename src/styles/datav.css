@@ -4949,3 +4949,22 @@ body.scene-preload .bc-viewport-hud {
 .c-merge-actions { display: flex; gap: 8px; }
 .c-merge-actions .dv-glow-btn { min-height: 34px; justify-content: center; padding: 4px 12px; }
 .c-merge-actions .dv-glow-btn:first-child { flex: 1; white-space: normal; }
+
+/* 经营日报右栏随财务内容收紧，左侧趋势和日报维持原来的高度比例。 */
+.ops-audit-column { display: contents; }
+@media (min-width: 981px) {
+  .ops-audit-column {
+    display: grid; grid-area: 1 / 2 / 3 / 3; min-height: 0; min-width: 0;
+    grid-template-rows: max-content minmax(0, 1fr); gap: 10px;
+  }
+  .ops-audit-column > .dv-box:first-child { gap: 5px; }
+  .ops-audit-column > .dv-box { min-width: 0; }
+}
+
+.c-order-origins {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #a9dfea;
+  overflow-wrap: anywhere;
+}

@@ -134,20 +134,44 @@ test('multi-order suggestions count all added revenue, travel distance and actua
   }
 });
 
-test('priority arrivals remain individual until C selects a flight, including the charity slot', () => {
+test('priority arrivals stay separate by default and B cannot pre-merge the parcel, patrol or charity slot', () => {
   const { rows, orders, flights } = planBatch(config, ports);
   assert.ok(Math.max(...rows.map(o => o.minute)) < 30);
   const priority = orders.filter(o => o.extra.priorityBatch);
   assert.equal(priority.length, 9);
   assert.ok(priority.every(o => o.from === 'P04' && o.wave !== 2));
   assert.equal(priority.filter(o => o.kg === 5 && o.to === 'P08' && o.extra.cargoName === '柑橘农产品').length, 6);
-  assert.deepEqual(priority.filter(o => o.to === 'P05').map(o => [o.kg, o.extra.serviceType]), [[6, 'downlink'], [15, 'lift']]);
+  assert.deepEqual(priority.filter(o => o.to === 'P05').map(o => [o.kg, o.extra.serviceType]), [[6, 'downlink'], [15, 'patrol']]);
+  const patrol = priority.find(o => o.extra.serviceType === 'patrol');
+  assert.equal(patrol.extra.cargoName, '植保巡田');
+  assert.equal(patrol.extra.acreage, 16);
   assert.equal(flights[0].extra.cargoName, '急需药品');
   assert.ok(flights[0].kg > 0 && flights[0].kg <= 10);
   assert.ok(flights.slice(0, 9).every(f => f.extra.priorityBatch && f.ids.length === 1));
-  for (const ids of [[14, 15], [21, 22]]) {
+  for (const ids of [[14, 21], [14, 22], [14, 23], [21, 22]]) {
     assert.throws(() => planBatch({ ...config, groups: [ids] }, ports), /同地块/);
   }
+});
+
+test('B can consolidate six citrus orders into one 30 kg flight without losing the original orders', () => {
+  const citrus = [14, 15, 16, 18, 19, 20];
+  const ids = citrus.map(n => 'NY0' + n);
+  for (const cap of [30, 50]) {
+    const { orders, flights } = planBatch({ ...config, cap, groups: [[1, 2, 3], citrus] }, ports);
+    const group = flights.filter(f => f.ids.some(id => ids.includes(id)));
+    assert.equal(group.length, 1);
+    assert.deepEqual(group[0].ids, ids);
+    assert.equal(group[0].kg, 30);
+    assert.equal(group[0].to, 'P08');
+    assert.ok(group[0].extra.priorityBatch);
+    assert.equal(orders.length, 29);
+    assert.equal(orders.reduce((sum, o) => sum + o.kg, 0), flights.reduce((sum, f) => sum + f.kg, 0));
+  }
+  const partial = planBatch({ ...config, groups: [citrus.slice(0, 4)] }, ports);
+  assert.equal(partial.flights.find(f => f.ids.length === 4).kg, 20);
+  assert.equal(partial.flights.filter(f => f.ids.length === 1 && ids.includes(f.id)).length, 2);
+  assert.throws(() => planBatch({ ...config, cap: 29, groups: [citrus] }, ports), /载荷/);
+  assert.throws(() => planBatch({ ...config, groups: [citrus, [14, 15]] }, ports), /未处理/);
 });
 
 test('60-day demo history is stable, additive and responds to the cleaned batch', () => {
@@ -190,4 +214,67 @@ test('fractional payload limits never create a zero-weight extra flight on exact
   assert.ok(flights.every(f => f.kg >= 0.01 && f.kg <= cap));
   const sum = rows => rows.reduce((s, row) => s + Math.round(row.kg * 100), 0);
   assert.equal(sum(flights), sum(valid));
+});
+
+test('NY022 retains the original promise and only upgrades the fixed patrol task', () => {
+  const { upgradePatrolPromise } = require('../shared/operations.mjs');
+  const expected = planBatch(config, ports).orders.find(row => row.id === 'NY022');
+  const old = { ...expected, plot: expected.dest + ' · 农产品吊运', crop: '农产品吊运',
+    extra: { priorityBatch: true, serviceType: 'lift', cargoName: '农产品吊运' } };
+  assert.deepEqual(upgradePatrolPromise(old), expected);
+  const other = { ...old, id: 'NY021' };
+  assert.equal(upgradePatrolPromise(other), other);
+  assert.equal(upgradePatrolPromise(expected), expected);
+});
+
+test('C checks all eligible aircraft for patrol and the full manually selected cargo load', (t) => {
+  const { state } = require('../server/sim/state');
+  const { computeMergeSuggestions } = require('../server/sim/merge_engine');
+  const backup = { ...state };
+  t.after(() => {
+    for (const key of Object.keys(state)) if (!(key in backup)) delete state[key];
+    Object.assign(state, backup);
+  });
+  const home = { id: 'P04', lat: 31.4645, lon: 106.0133 };
+  const target = { id: 'P05', lat: 31.4693, lon: 106.0095 };
+  const drone = { home, lat: home.lat, lon: home.lon, battery: 100, phase: 'idle' };
+  const profile = {
+    model: 'DJI T100S', healthScore: 95, reviewStatus: 'approved', maxPayloadKg: 50,
+    weeklySlots: '全周 全天', serviceTypes: 'lift,spray', airspaceZone: '全区适飞走廊', radiusKm: 7.8,
+  };
+  const parcel = {
+    id: 'NY021', weight_kg: 6, from_port: home.id, to_port: target.id, status: 'pending',
+    extra: { serviceType: 'downlink', priorityBatch: true, cargoName: '普通包裹' },
+  };
+  const patrol = {
+    ...parcel, id: 'NY022', weight_kg: 15,
+    extra: { serviceType: 'patrol', priorityBatch: true, cargoName: '植保巡田', acreage: 16 },
+  };
+  Object.assign(state, {
+    ports: new Map([[home.id, home], [target.id, target]]),
+    drones: new Map([['D01', { ...drone, id: 'D01' }], ['D02', { ...drone, id: 'D02', battery: 99 }]]),
+    profiles: new Map([['D01', profile], ['D02', profile]]),
+    orders: [parcel, patrol], noflyZones: [], ignoredMergePairs: new Set(), mergeMaxOrders: 4,
+  });
+  const selected = () => computeMergeSuggestions({ orderIds: state.orders.map(o => o.id) }).suggestions[0];
+  assert.equal(selected().droneId, 'D01');
+  for (const change of [{ maxPayloadKg: 20 }, { serviceTypes: 'lift' }, { radiusKm: 1 }]) {
+    state.profiles.set('D01', { ...profile, ...change });
+    const item = selected();
+    assert.equal(item.droneId, 'D02');
+    assert.ok(item.canMerge);
+    assert.equal(item.metrics.combinedWeightKg, 21);
+  }
+  patrol.assignedDrone = 'D01';
+  assert.equal(selected().canMerge, false);
+  state.orders = Array.from({ length: 4 }, (_, i) => ({
+    ...parcel, id: 'X' + i, weight_kg: 5, extra: { ...parcel.extra, serviceType: 'lift', cargoName: '柑橘', price: 40 },
+  }));
+  state.profiles.set('D01', { ...profile, maxPayloadKg: 15 });
+  const group = selected();
+  assert.equal(group.droneId, 'D02');
+  assert.equal(group.metrics.combinedWeightKg, 20);
+  assert.ok(group.canMerge);
+  state.profiles.set('D02', { ...profile, maxPayloadKg: 19 });
+  assert.equal(selected().canMerge, false);
 });

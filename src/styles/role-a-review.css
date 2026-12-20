@@ -56,3 +56,27 @@
   body[data-role="A"] .board-a { top: 82px; overflow: hidden; }
   #react-board-a #a-content { padding-bottom: 64px; }
 }
+
+.a-demand-heading { display:flex; gap:10px; align-items:center; }
+.a-forecast-open, .a-command button {
+  cursor:pointer; color:#8bfbe1; border:1px solid #25d8b582; background:#0d353e; border-radius:5px;
+  padding:4px 10px; font-size:12px; font-weight:600; white-space:nowrap;
+}
+.a-forecast-open:disabled { cursor:not-allowed; background:#1a2b40; color:#8393a6; border-color:#42576b; }
+.a-forecast-open:enabled { box-shadow:0 0 12px #24ebc232, inset 0 0 9px #25d8b523; }
+.a-command {
+  margin:auto; box-sizing:border-box; width:min(510px,94vw); padding:20px; color:#d6f4ff;
+  background:linear-gradient(145deg,#0d2138,#071423); border:1px solid #368aa1; border-radius:12px;
+  box-shadow:0 22px 70px #0009; font:14px/1.6 "Microsoft YaHei",sans-serif;
+}
+.a-command::backdrop { background:#010b1cc9; backdrop-filter:blur(3px); }
+.a-command header,.a-command form,.a-command label { display:flex; align-items:center; gap:10px; }
+.a-command header { justify-content:space-between; font-size:16px; }
+.a-command p { margin:13px 0; color:#9dbdd3; overflow-wrap:anywhere; }
+.a-command p[role=alert] { color:#ffca84; }
+.a-command label { min-width:0; flex:1; background:#030e1c; border:1px solid #34809c; border-radius:6px; padding:10px; }
+.a-command label:focus-within { border-color:#57f2d3; }
+.a-command span,.a-command code { color:#75f2cb; }
+.a-command input { min-width:0; flex:1; background:transparent; color:white; border:0; outline:none; font:14px monospace; }
+.a-command footer { margin-top:16px; }
+.a-command button:hover,.a-forecast-open:enabled:hover { border-color:#71f5db; background:#145363; }

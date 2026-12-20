@@ -749,7 +749,22 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       if (args[0]?.toLowerCase() === 'yunyi' || args[0]?.toLowerCase() === 'dtctl') {
         args = args.slice(1);
       }
-      const cmd = (args[0] || '').toLowerCase();
+      let cmd = (args[0] || '').toLowerCase();
+      const context = cliCtxRef.current;
+      const override = cmd === 'override' || (cmd === 'dispatch' && args[1]?.toLowerCase() === 'override');
+      const requested = flags.order ?? flags.o ?? args.slice(1).find(a => orders.some(o => o.id === a));
+      // 快捷键、历史命令和手动输入均不可将已锁定的撮合切到另一单。
+      const checkSelected = context.pairKey && cmd === 'match';
+      if (checkSelected) {
+        cmd = 'merge';
+        args = ['merge', 'check'];
+      } else if ((context.pairKey && (override || cmd === 'split' || (cmd === 'merge' && args[1] !== 'check'))) ||
+          (context.orderId && (cmd === 'merge' || ((cmd === 'match' || override || cmd === 'split') &&
+            requested != null && requested !== context.orderId)))) {
+        appendLine('ERR', 'err', '当前已锁定所选订单，请关闭终端后再切换。', { tone: 'err' });
+        setBusy(false);
+        return;
+      }
 
       if (cmd === 'pool') {
         setBusy(true);
@@ -770,7 +785,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       if (cmd === 'merge') {
         setBusy(true);
         try {
-          if (Object.keys(flags).length) throw new Error('请输入 merge rule 500 20 8 或 merge check');
+          if (Object.keys(flags).length && !checkSelected) throw new Error('请输入 merge rule 500 20 8 或 merge check');
           if (args[1] === 'rule') {
             if (args.length === 2) {
               appendLine('POLICY', 'policy', `当前规则 · ${mergeRule}（邻近距离 m / 最低余电 % / 最多单数）`);
@@ -959,7 +974,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           }
 
           if (!orderId) {
-            orderId = splitCtx?.orderId || overweightOrders[0]?.id || '';
+            orderId = splitCtx?.orderId || context.orderId || overweightOrders[0]?.id || '';
           }
           if (!orderId) {
             appendLine('ERR', 'err', '未指定超载订单号，且当前订单池无待拆超载订单。示例：yunyi split --order O1266413 --batches 3', {
@@ -1241,12 +1256,15 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
       const m = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
       if (!m) return;
       const slot = Number(m[1]);
-      const pId = pendingOrders[0]?.id;
+      const { pairKey, orderId } = cliCtxRef.current;
+      const pId = orderId || pendingOrders[0]?.id;
+      if (pairKey && ![0, 5].includes(slot)) return;
+      if (orderId && slot === 0) return;
       const cmds: Record<number, string | null> = {
         0: 'yunyi merge check',
         9: 'yunyi orders',
         1: 'merge rule',
-        5: pId ? `yunyi match --order ${pId} --algo dijkstra-64 --gates 5` : null,
+        5: pairKey ? 'yunyi merge check' : pId ? `yunyi match --order ${pId} --algo dijkstra-64 --gates 5` : null,
         6: pId ? `yunyi dispatch override --order ${pId} --bypass gate5-margin --audit` : null,
         7: 'yunyi fleet import --source a-ledger --bind-pilot --uom-check',
         8: 'yunyi fleet rules --gates 5 --age-threshold 180 --color-tier 5',
@@ -1292,19 +1310,24 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
     if (e.key === 'Tab') {
       e.preventDefault();
       const trimmed = input.trimStart();
+      const { orderId, droneId, pairKey } = cliCtxRef.current;
+      if (pairKey) {
+        setInput('merge check');
+        return;
+      }
       if (!trimmed) {
-        setInput(cliCtxRef.current.pairKey ? 'merge check' : mergeRule);
+        setInput(splitCtx ? `yunyi split --order ${splitCtx.orderId} --batches ${splitCtx.suggestedBatches}`
+          : orderId ? droneId ? `override --order ${orderId} --drone ${droneId}` : `match --order ${orderId}` : mergeRule);
         return;
       }
       const lower = trimmed.toLowerCase();
-      const firstOverweight = splitCtx?.orderId || overweightOrders[0]?.id || 'O000001';
-      const firstPending = pendingOrders[0]?.id || 'O000001';
+      const firstOverweight = splitCtx?.orderId || orderId || overweightOrders[0]?.id || 'O000001';
+      const firstPending = orderId || pendingOrders[0]?.id || 'O000001';
       const candidates = [
-        mergeRule,
-        'merge check',
+        ...(orderId ? [] : [mergeRule, 'merge check']),
         `yunyi split --order ${firstOverweight} --batches ${splitCtx?.suggestedBatches || 3} --constraints 4`,
         `yunyi match --order ${firstPending} --algo dijkstra-64 --gates 5`,
-        `yunyi dispatch override --order ${firstPending} --drone D02 --bypass gate5-margin --audit`,
+        `yunyi dispatch override --order ${firstPending} ${droneId ? `--drone ${droneId} ` : ''}--bypass gate5-margin --audit`,
         'yunyi status',
         'yunyi orders',
         'yunyi help',
@@ -1341,8 +1364,9 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
 
   if (typeof document === 'undefined') return null;
 
-  const firstPendingId = pendingOrders[0]?.id;
-  const firstOverweight = overweightOrders[0];
+  const locked = cliCtxRef.current;
+  const firstPendingId = locked.pairKey || splitCtx ? undefined : locked.orderId || pendingOrders[0]?.id;
+  const firstOverweight = locked.pairKey || locked.orderId ? undefined : overweightOrders[0];
 
   const fabStyle: React.CSSProperties | undefined = fabPos
     ? { left: fabPos.x, top: fabPos.y, right: 'auto', bottom: 'auto' }
@@ -1534,7 +1558,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
         </div>
 
         {/* 场景三：检测到超载待拆单时自动浮现批次数快捷引导栏 */}
-        {activeSplitCtx && (
+        {activeSplitCtx && (splitCtx || (!locked.pairKey && !locked.orderId)) && (
           <div className="dcli-split-banner">
             <div className="dcli-split-info">
               <span>⚡ 超载拆合指定批次</span>
@@ -1638,12 +1662,16 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
             </div>
 
             <div className="dcli-quick-bar">
+              {locked.pairKey ? (
+                <button type="button" className="dcli-quick-chip" disabled={busy}
+                  onClick={() => void executeCommand('merge check')}><em>拼单</em> 五约束撮合 · 校验全部已选订单</button>
+              ) : <>
               <button type="button" className="dcli-quick-chip" disabled={busy}
                 onClick={() => { setInput('pool open'); inputRef.current?.focus(); }}>订单池通道接口</button>
-              <button type="button" className="dcli-quick-chip" disabled={busy}
+              {!locked.orderId && <button type="button" className="dcli-quick-chip" disabled={busy}
                 onClick={() => void executeCommand(/^(?:yunyi\s+)?merge\s+rule\s+/i.test(input.trim()) ? input : mergeRule)}>
                 拼单规则
-              </button>
+              </button>}
               {firstOverweight && (
                 <button
                   type="button"
@@ -1711,7 +1739,8 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
               >
                 <em>底座</em> 规则底座
               </button>
-              <button className="dcli-quick-chip" disabled={busy} onClick={()=>void executeCommand('yunyi merge check')}>0 · 拼单并校验</button>
+              {!locked.orderId && <button className="dcli-quick-chip" disabled={busy} onClick={()=>void executeCommand('yunyi merge check')}>0 · 拼单并校验</button>}
+              </>}
             </div>
           </div>
         )}

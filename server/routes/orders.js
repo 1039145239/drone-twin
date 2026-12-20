@@ -194,7 +194,15 @@ const getRoutes = {
     return { ok: true, profit };
   },
 
-  '/api/orders/merge-suggestions': async ({ proximityM, pairKey }) => {
+  '/api/orders/merge-suggestions': async ({ proximityM, pairKey, orderIds }) => {
+    if (orderIds) {
+      const ids = orderIds.split(',');
+      if (ids.length < 2 || ids.length > 8 || new Set(ids).size !== ids.length || ids.includes(''))
+        throw new AppError('请勾选有效的拼单组合', 400);
+      const item = computeMergeSuggestions({ includeAll: true, orderIds: ids }).suggestions[0];
+      if (!item) throw new AppError('已选订单不可合并，请重新选择', 409);
+      return { ok: true, item };
+    }
     if (pairKey) {
       const item = computeMergeSuggestions({ includeAll: true }).suggestions.find(s => s.pairKey === pairKey);
       if (!item) throw new AppError('拼单组合已变化，请返回订单池重新选择', 409);
@@ -489,8 +497,8 @@ const postRoutes = {
     return r;
   },
 
-  '/api/orders/merge-dispatch': async ({ pairKey, primaryOrderId, secondaryOrderId, droneId, mergeType, mode }) => {
-    const r = await executeMergedDispatch({ pairKey, primaryOrderId, secondaryOrderId, droneId, mergeType, mode });
+  '/api/orders/merge-dispatch': async ({ pairKey, orderIds, primaryOrderId, secondaryOrderId, droneId, mergeType, mode }) => {
+    const r = await executeMergedDispatch({ pairKey, orderIds, primaryOrderId, secondaryOrderId, droneId, mergeType, mode });
     await writeAuditLog({
       query,
       actor: 'C岗调度',

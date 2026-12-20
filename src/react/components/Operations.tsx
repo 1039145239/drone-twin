@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { useTwinSelector } from '../store/twinStore';
 import type { PortItem } from '../../types/twin';
 import { showAlert } from '../utils/dialog';
-import { planBatch, waves, channels } from '../../../shared/operations.mjs';
+import { canConsolidate, planBatch, waves, channels } from '../../../shared/operations.mjs';
 
 const rules = ['手机号一致', '地块相同', '30 分钟内'];
 const stamp = (v: string) =>
@@ -361,11 +361,13 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                 tools={<>
                   <button
                     className="dv-glow-btn"
-                    disabled={!ready || busy || s.forecastSent}
+                    disabled={busy}
+                    aria-pressed={s.forecastSent}
                     onClick={() => void send('forecast')}
                   >
-                    {s.forecastSent ? '已传 A 岗 · ' + orders.length + ' 单' : '预测速率接口'}
+                    预测速率接口
                   </button>
+                  {s.forecastSent && <span role="status" className="badge ok">{ready ? '已传 ' + orders.length + ' 单' : '已开通'}</span>}
                   <button
                     className="dv-glow-btn"
                     disabled={busy || s.rules.length !== 3 || s.count !== 34 || !!s.logs}
@@ -527,13 +529,17 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                               .filter((x): x is typeof o => Boolean(x));
                             const mergedFlight = flights.find((f) => members.every((m) => f.ids.includes(m.id)));
                             const mergedIds = members.map((m) => m.id).join('+');
-                            const mergedWeights = members.map((m) => `${m.kg}kg`).join('+');
+                            const mergedWeights = members.length > 3 && members.every(m => m.kg === o.kg)
+                              ? `${o.kg}kg × ${members.length}`
+                              : members.map((m) => `${m.kg}kg`).join('+');
                             tableRows.push(
                               <tr key={`merged-${groupIdx}`} className="ops-row-enter ops-row-merged">
                                 <td>
                                   <span className="ops-ord-cell">
                                     <span className="ops-tag-merged">已合并</span>
-                                    <b className="ops-merged-ids">{mergedIds}</b>
+                                    <b className="ops-merged-ids" title={mergedIds}>
+                                      {members.map((m, i) => <React.Fragment key={m.id}>{i > 0 && <>+<wbr /></>}{m.id}</React.Fragment>)}
+                                    </b>
                                   </span>
                                 </td>
                                 <td>{o.plot}</td>
@@ -604,8 +610,8 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
 
                           // 3. 普通待处理 / 可执行订单
                           const ff = flights.filter((f) => f.ids.includes(o.id));
-                          const canMergePeer = !o.extra.priorityBatch && orders.some(
-                            (p) => p.n !== o.n && !groupedSet.has(p.n) && p.plot === o.plot && o.wave === p.wave,
+                          const canMergePeer = canConsolidate(o) && orders.some(
+                            (p) => p.n !== o.n && canConsolidate(p) && !groupedSet.has(p.n) && p.plot === o.plot && o.wave === p.wave,
                           );
                           tableRows.push(
                             <tr key={o.n} className="ops-row-enter">
@@ -614,7 +620,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                                   <input
                                     aria-label={o.id}
                                     type="checkbox"
-                                    disabled={busy || s.generated || (!!o.extra.priorityBatch && o.kg <= s.cap)}
+                                    disabled={busy || s.generated || (!canConsolidate(o) && o.kg <= s.cap)}
                                     checked={checked.includes(o.n)}
                                     onChange={() => select(toggle(checked, o.n))}
                                   />

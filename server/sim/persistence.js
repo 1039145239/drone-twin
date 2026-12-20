@@ -1,4 +1,5 @@
 const { query, transaction, orderTransaction } = require('../db');
+const { patrolTask } = require('../../shared/operations.mjs');
 const { checkProfileCompleteness } = require('../analytics');
 const { logger } = require('../lib/logger');
 const { AppError } = require('../lib/errors');
@@ -431,6 +432,18 @@ async function refreshOpenOrders(recoverOrphans = false) {
         if (!await recoverInterruptedOrder(o, confirmStatus, hold, dispatchMode)) continue;
       }
       let extra = parseOrderExtra(o.extra);
+      // 仅升级尚未确认且从未派飞的旧版 NY022，保留真实农户订单和历史账单。
+      if (recoverOrphans && o.status === 'pending' && confirmStatus === 'unconfirmed' &&
+          extra.source === 'ops_demo' && extra.priorityBatch && extra.originIds?.length === 1 &&
+          extra.originIds[0] === 'NY022' && extra.cargoName === '农产品吊运' && extra.serviceType === 'lift' &&
+          Number(o.weight_kg) === 15 && o.from_port === 'P04' && o.to_port === 'P05') {
+        const patch = { ...patrolTask, plotName: (state.ports.get(o.to_port)?.name || o.to_port) + ' · ' + patrolTask.cargoName };
+        const updated = await query(
+          `UPDATE delivery_order SET extra=JSON_MERGE_PATCH(extra, ?)
+           WHERE id=? AND status='pending' AND confirm_status='unconfirmed'
+           AND NOT EXISTS (SELECT 1 FROM task WHERE order_id=?)`, [JSON.stringify(patch), o.id, o.id]);
+        if (updated.affectedRows) extra = { ...extra, ...patch };
+      }
       if (extra.splitGroupId && extra.sortieAmount == null) {
         const siblings = await getOrderGroup(query, o.id);
         const group = summarizeFulfillment(siblings);

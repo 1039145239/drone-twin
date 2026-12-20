@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { dailyHistory, forecastRate } from '../../../shared/order_rate.mjs';
+import { ACommandDialog } from './ACommandDialog';
 import { HoloWaveChart } from './HoloVisuals';
 
 type Batch = { at: string; count: number; minutes: number; id: string };
 
 export function useOrderRate(active: boolean) {
   const [batch, setBatch] = useState<Batch | null>(null);
+  const [connection, connect] = useState<string | null>(null);
+  const [accepted, accept] = useState('');
   const [now, setNow] = useState(Date.now);
   const [offline, setOffline] = useState(false);
   useEffect(() => {
@@ -17,18 +20,19 @@ export function useOrderRate(active: boolean) {
         const r = await fetch('/api/a/order-rate', { cache: 'no-store', signal: controller.signal });
         if (!r.ok) throw Error();
         const data = await r.json();
-        if (!controller.signal.aborted) { setBatch(data.batch); setOffline(false); }
+        if (!controller.signal.aborted) { setBatch(data.batch); connect(data.connection); setOffline(false); }
       } catch { if (!controller.signal.aborted) setOffline(true); }
-      if (!controller.signal.aborted) { setNow(Date.now()); timer = window.setTimeout(load, 5000); }
+      if (!controller.signal.aborted) { setNow(Date.now()); timer = window.setTimeout(load, 2000); }
     }
     void load();
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [active]);
   const day = Math.floor((now + 28800000) / 86400000);
   const history = useMemo(() => dailyHistory(now), [day]);
-  const recent = batch && now - Date.parse(batch.at) <= batch.minutes * 60000 ? batch.count : null;
+  const connected = !!connection && connection === accepted;
+  const recent = connected && batch && now - Date.parse(batch.at) <= batch.minutes * 60000 ? batch.count : null;
   const forecast = forecastRate(history, recent, now);
-  return { history, batch, offline, recent, ...forecast };
+  return { history, batch: connected ? batch : null, connection, connected, accept, offline, recent, ...forecast };
 }
 type Props = { rate: ReturnType<typeof useOrderRate> };
 
@@ -38,7 +42,7 @@ export function OrderRate({ rate }: Props) {
   return <div className="a-rate">
     <div className="a-rate-line">
       <span>{recent == null ? '同期基线' : '近 30 分钟'} <b>{current} 单</b></span>
-      <span>{rate.offline ? '同步中断' : batch ? 'B 岗批次 ' + batch.id.slice(-6) + ' · ' + batch.count + ' 单' + (recent == null ? '（已过期）' : '') : '等待 B 岗传输'}</span>
+      <span>{rate.offline ? '同步中断' : batch ? 'B 岗批次 ' + batch.id.slice(-6) + ' · ' + batch.count + ' 单' + (recent == null ? '（已过期）' : '') : rate.connected ? '等待 B 岗清洗' : rate.connection ? '请开启预测接口' : '等待 B 岗传输'}</span>
     </div>
     <div className="a-rate-chart">
       <HoloWaveChart labels={['当前', '未来 30 分', '未来 60 分']} unit="单" height={140} series={[
@@ -53,6 +57,9 @@ export function OrderRate({ rate }: Props) {
 
 export function DemandForecast({ rate }: Props) {
   const { history, normal, base, recent } = rate;
+  const [terminal, open] = useState('');
+  const available = !!rate.connection && !rate.offline;
+  useEffect(() => { if (!available || terminal !== rate.connection) open(''); }, [available, rate.connection, terminal]);
   const [date, choose] = useState(history[59].date);
   const [hourly, setHourly] = useState(false);
   const [hour, setHour] = useState(8);
@@ -64,7 +71,15 @@ export function DemandForecast({ rate }: Props) {
   const stop = start + 8 * step;
   return <section className="dv-box a-rate-panel">
     <div className="dv-box-head">
-      <h3 className="dv-box-title">订单需求预测</h3>
+      <div className="a-demand-heading">
+        <h3 className="dv-box-title">订单需求预测</h3>
+        <button type="button" className="a-forecast-open" disabled={!available}
+          title={available ? '打开 A 岗预测终端' : '等待 B 岗开通预测速率接口'}
+          onClick={() => open(rate.connection!)}>预测接口</button>
+      </div>
+      {terminal && terminal === rate.connection && available && <ACommandDialog action="forecast"
+        target={'B 岗批次 ' + terminal + '　·　订单需求预测'} onClose={() => open('')}
+        onRun={() => { rate.accept(terminal); open(''); }} />}
       <span className="badge ok">预计新增　30 分 {normal[0]} 单　60 分 {normal[1]} 单</span>
     </div>
     <div className="a-rate">
@@ -86,7 +101,7 @@ export function DemandForecast({ rate }: Props) {
             Math.round(history.reduce((sum, d) => sum + (hourly ? d.hours : d.halves)[i + start], 0) / history.length)) },
         ]} />
       </div>
-      <small>同档基线 {base} 单　{recent == null ? '按历史趋势预测' : 'B 岗有效 ' + recent + ' 单 / 30 分钟 · 较基线 ' + (recent >= base ? '+' : '') + (recent - base) + ' 单'}</small>
+      <small>同档基线 {base} 单　{recent == null ? rate.connected && !rate.batch ? '预测接口已接入，等待 B 岗清洗' : rate.connection && !rate.connected ? 'B 岗已开通，请点击预测接口' : '按历史趋势预测' : 'B 岗有效 ' + recent + ' 单 / 30 分钟 · 较基线 ' + (recent >= base ? '+' : '') + (recent - base) + ' 单'}</small>
     </div>
   </section>;
 }

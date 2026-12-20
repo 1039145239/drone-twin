@@ -933,7 +933,7 @@ export function RoleDView() {
                       />
                     </div>
 
-                    <div className="dv-judge-grid2x2">
+                    <div className="dv-judge-grid2x2 ops-audit-grid">
                       {/* TOP-LEFT: Huge 7-Day 3-Line Wave Chart */}
                       <div className="dv-box" style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                         <div className="dv-box-head">
@@ -948,36 +948,6 @@ export function RoleDView() {
                             { name: '每日结算', color: '#fbbf24', colorEnd: '#f59e0b', values: trendDays.map((d) => d.settled) },
                           ]}
                           unit="单"
-                        />
-                      </div>
-
-                      {/* TOP-RIGHT: Monthly Reconcile Matrix + Neon Rings */}
-                      <div className="dv-box" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minHeight: 0 }}>
-                        <div className="dv-box-head">
-                          <h3 className="dv-box-title">02 本月财务对账与经营效能</h3>
-                          <span className={`badge ${anomTotal > 0 ? 'warn' : 'ok'}`}>异常 {anomTotal} 次</span>
-                        </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                          <div className="kv">
-                            <span className="k">本月订单 / 应收总额</span>
-                            <b className="v">{rc.orders} 单 / ¥{fmt(rc.totalReceivable, 2)}</b>
-                          </div>
-                          <div className="kv">
-                            <span className="k">本月净实收 / 履约实收</span>
-                            <b className="v" style={{ color: '#34d399' }}>¥{fmt(rc.cashReceived, 2)} / ¥{fmt(rc.settledRevenue, 2)}</b>
-                          </div>
-                          <div className="kv">
-                            <span className="k">单票均价 / 同源单次成本</span>
-                            <b className="v" style={{ color: '#7ef9ff' }}>¥{rc.avgTicketPrice} / ¥{rc.perTripCost}</b>
-                          </div>
-                        </div>
-                        <HoloRingGauges
-                          items={[
-                            { label: '回款实收率', pct: collectRatePct, color: '#10b981', color2: '#059669' },
-                            { label: '机队利用率', pct: Math.max(8, rc.utilizationPct), valueText: `${rc.utilizationPct}%`, color: '#00e5ff', color2: '#2563eb' },
-                            { label: '零异常健康', pct: anomHealthPct, color: '#f59e0b', color2: '#f43f5e' },
-                            { label: '账目一致率', pct: 100, color: '#a855f7', color2: '#6366f1' },
-                          ]}
                         />
                       </div>
 
@@ -1025,6 +995,37 @@ export function RoleDView() {
                             </tbody>
                           </table>
                         </div>
+                      </div>
+
+                      <div className="ops-audit-column">
+                      {/* TOP-RIGHT: Monthly Reconcile Matrix + Neon Rings */}
+                      <div className="dv-box" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minHeight: 0 }}>
+                        <div className="dv-box-head">
+                          <h3 className="dv-box-title">02 本月财务对账与经营效能</h3>
+                          <span className={`badge ${anomTotal > 0 ? 'warn' : 'ok'}`}>异常 {anomTotal} 次</span>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <div className="kv">
+                            <span className="k">本月订单 / 应收总额</span>
+                            <b className="v">{rc.orders} 单 / ¥{fmt(rc.totalReceivable, 2)}</b>
+                          </div>
+                          <div className="kv">
+                            <span className="k">本月净实收 / 履约实收</span>
+                            <b className="v" style={{ color: '#34d399' }}>¥{fmt(rc.cashReceived, 2)} / ¥{fmt(rc.settledRevenue, 2)}</b>
+                          </div>
+                          <div className="kv">
+                            <span className="k">单票均价 / 同源单次成本</span>
+                            <b className="v" style={{ color: '#7ef9ff' }}>¥{rc.avgTicketPrice} / ¥{rc.perTripCost}</b>
+                          </div>
+                        </div>
+                        <HoloRingGauges
+                          items={[
+                            { label: '回款实收率', pct: collectRatePct, color: '#10b981', color2: '#059669' },
+                            { label: '机队利用率', pct: Math.max(8, rc.utilizationPct), valueText: `${rc.utilizationPct}%`, color: '#00e5ff', color2: '#2563eb' },
+                            { label: '零异常健康', pct: anomHealthPct, color: '#f59e0b', color2: '#f43f5e' },
+                            { label: '账目一致率', pct: 100, color: '#a855f7', color2: '#6366f1' },
+                          ]}
+                        />
                       </div>
 
                       {/* BOTTOM-RIGHT: Export Center + Audit Log Stream */}
@@ -1142,6 +1143,7 @@ export function RoleDView() {
                             ))}
                           </div>
                         )}
+                      </div>
                       </div>
                     </div>
                   </div>

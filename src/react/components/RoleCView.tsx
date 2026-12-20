@@ -175,7 +175,11 @@ export function RoleCView() {
   const mergeRule = `merge rule ${snap?.mergeProximityM ?? 500} ${snap?.mergeMinBatteryPct ?? 20} ${snap?.mergeMaxOrders ?? 8}`;
   const groups = snap?.mergeGroups ?? [];
   const compatible = groups.filter(g => selectedIds.every(id => g.ids.includes(id)));
-  const selection = compatible.find(g => g.ids.length === selectedIds.length);
+  const exactGroup = compatible.find(g => g.ids.length === selectedIds.length);
+  // 快照只传双单和推荐满载组。用户也可以只勾选其中几单。
+  const selection = exactGroup ?? (selectedIds.length >= 3 && compatible.length
+    ? { ids: selectedIds, pairKey: 'selection:' + [...selectedIds].sort().join(','), canMerge: undefined }
+    : undefined);
   const candidates = new Set(groups.flatMap(g => g.ids));
   const selectable = new Set(compatible.flatMap(g => g.ids));
   const passing = new Set(compatible.filter(g => g.canMerge).flatMap(g => g.ids));
@@ -273,21 +277,29 @@ export function RoleCView() {
     if (!selection || (pairKey && selection.pairKey !== pairKey)) {
       throw new Error('请返回订单池勾选完整且有效的拼单组合');
     }
-    const res = await fetch('/api/orders/merge-suggestions?' + new URLSearchParams({ pairKey: selection.pairKey }), { cache: 'no-store' });
+    const params: Record<string, string> = exactGroup ? { pairKey: selection.pairKey } : { orderIds: selection.ids.join(',') };
+    const res = await fetch('/api/orders/merge-suggestions?' + new URLSearchParams(params), { cache: 'no-store' });
     const data = await res.json();
     if (!res.ok || !data.item) throw new Error(data.error || '拼单已失效，请重新选择');
     return data.item as MergeSuggestionItem;
   }
 
+  function matchesSelection(item: MergeSuggestionItem) {
+    if (!selection) return false;
+    if (exactGroup) return item.pairKey === exactGroup.pairKey && item.canMerge === exactGroup.canMerge;
+    const ids = [item.primaryOrder?.id, item.secondaryOrder.id, ...(item.additionalOrders ?? []).map(o => o.id)];
+    return ids.length === selection.ids.length && selection.ids.every(id => ids.includes(id));
+  }
+
   async function confirmMerge(item: MergeSuggestionItem) {
-    if (merging || !item.canMerge || item.pairKey !== selection?.pairKey) return;
+    if (merging || !item.canMerge || !selection || !matchesSelection(item)) return;
     setMerging(true);
     try {
       const res = await fetch('/api/orders/merge-dispatch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          pairKey: item.pairKey, primaryOrderId: item.primaryOrder?.id || null,
+          pairKey: item.pairKey, orderIds: selection.ids, primaryOrderId: item.primaryOrder?.id || null,
           secondaryOrderId: item.secondaryOrder.id, droneId: item.droneId,
           mergeType: item.mergeType, mode: cDispatchMode,
         }),
@@ -1069,8 +1081,10 @@ export function RoleCView() {
                 const receiver = isDemo && ex.purposeBlocked ? '合作社顺带交来的建材单' : String(ex.farmerName || ex.receiverName || '彭城坝农户');
                 const phone = String(ex.farmerPhone || '180****6521');
                 const cargo = String(ex.cargoName || ex.material || ex.crop || svc);
-                const scaleTxt = ex.acreage ? `${ex.acreage}亩` : `${o.weight_kg}kg`;
-                const isPointToPoint = !ex.serviceType || ex.serviceType === 'lift' || ex.serviceType === 'downlink';
+                const sourceIds = Array.isArray(ex.originIds) ? ex.originIds : [];
+                const grouped = sourceIds.length > 1;
+                const scaleTxt = grouped ? `合计 ${o.weight_kg} kg` : ex.serviceType === 'patrol' && ex.priorityBatch ? `${o.weight_kg}kg · ${ex.acreage}亩` : ex.acreage ? `${ex.acreage}亩` : `${o.weight_kg}kg`;
+                const isPointToPoint = !ex.serviceType || ex.serviceType === 'lift' || ex.serviceType === 'downlink' || ex.priorityBatch === true;
                 const portNameById = (id?: string) => (id ? ports.find((p) => p.id === id)?.name || id : '');
                 const plotTxt = isPointToPoint
                   ? String(mem.toName || o.toName || portNameById(o.to_port) || o.to_port)
@@ -1143,12 +1157,16 @@ export function RoleCView() {
                       {!isDemo && !medicine && <span className={`badge ${srcCls}`}>{ex.source === 'ops_demo' ? 'B岗' : src}</span>}
                       {isDownlinkOrder && <span className="badge ok" style={{ fontSize: 10 }}>顺路下行</span>}
                       {ex.serviceType === 'patrol' && <span className="badge info" style={{ fontSize: 10 }}>植保巡田{ex.operationRadiusKm === 10 && ' · 10 km'}</span>}
-                      <b className="c-order-id">{o.id}</b>
+                      <b className="c-order-id" title={o.id}>{o.id}</b>
                       <span className={`badge ${stCls}`} style={{ marginLeft: 'auto' }}>
                         {matchFailure ? '撮合失败' : isUnconfirmed ? '待人工确认' : chainTxt}
                       </span>
                     </div>
-                    {Boolean(ex.promise_time)&&<div className="badge info">{String(ex.wave)} · {String(ex.originIds)} · 承诺 {new Date(String(ex.promise_time)).toLocaleString('zh-CN')}</div>}
+                    {grouped && <span className="badge info">拼载单 · {sourceIds.length} 单</span>}{' '}
+                    {Boolean(ex.promise_time) && <div className="badge info">
+                      {String(ex.wave)} · {!grouped && `${sourceIds.join(',')} · `}承诺 {new Date(String(ex.promise_time)).toLocaleString('zh-CN')}
+                    </div>}
+                    {grouped && <div className="c-order-origins">{sourceIds.join(' · ')}</div>}
                     <div className="c-order-route">
                       <span>{fromTxt}</span>
                       <i className="c-route-arrow">→</i>
@@ -2211,7 +2229,7 @@ export function RoleCView() {
         document.body
       )}
       {review && <CMergeReview item={review} busy={merging} toD={cDispatchMode === 'confirm_b'}
-        stale={isMelt || selection?.pairKey !== review.pairKey || selection.canMerge !== review.canMerge}
+        stale={isMelt || !matchesSelection(review)}
         onClose={() => setReview(null)} onConfirm={() => void confirmMerge(review)} />}
       <DispatchCliTerminal
         ref={cliRef}

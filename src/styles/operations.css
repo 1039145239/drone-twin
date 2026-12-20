@@ -752,6 +752,7 @@ body[data-role='C'] .unit-card:hover {
   box-shadow: 0 0 8px rgba(251, 191, 36, 0.28);
 }
 .ops-tag-merged {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
@@ -763,7 +764,11 @@ body[data-role='C'] .unit-card:hover {
   font-weight: 700;
   box-shadow: 0 0 8px rgba(52, 211, 153, 0.3);
 }
+.ops-row-merged .ops-ord-cell {
+  max-width: 100%;
+}
 .ops-merged-ids {
+  white-space: normal;
   color: #6ee7b7;
   font-family: Consolas, ui-monospace, monospace;
   font-size: 11.5px;

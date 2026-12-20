@@ -42,7 +42,7 @@ export function CMergeReview({ item, busy, stale, toD, onClose, onConfirm }: Pro
         <div className="c-review-body">
           <div className="c-review-route">
             <strong>{item.sceneBadge} · {item.droneId} / {item.droneModel}</strong>
-            {orders.map(o => o && <div key={o.id}>{o.id}　{o.fromName} → {o.toName}　{o.weightKg} kg</div>)}
+            {orders.map(o => o && <div key={o.id}>{o.id}　{o.serviceLabel}　{o.fromName} → {o.toName}　{o.weightKg} kg</div>)}
           </div>
           <div className="c-review-stats">
             <span>机型载荷 <b>{orders.map(o => o?.weightKg).filter(Boolean).join(' + ')} = {metrics.combinedWeightKg} / {metrics.maxPayloadKg} kg</b></span>

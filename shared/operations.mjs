@@ -2,6 +2,21 @@ import { logicalRouteKm } from './pricing.mjs';
 import { evaluateCargoPurpose } from './compliance.mjs';
 export const waves = ['产地直发', '分仓调拨', '次日达'];
 export const channels = ['直播间', '小程序', '合作社批量', '老客户复购'];
+// 只兼容旧版 B 岗固定演示单，保持原有订单号、载荷和时间承诺。
+export const patrolTask = { cargoName: '植保巡田', serviceType: 'patrol', acreage: 16 };
+export function upgradePatrolPromise(row) {
+  if (row.id !== 'NY022' || row.kg !== 15 || row.extra?.serviceType !== 'lift' ||
+      row.extra.cargoName !== '农产品吊运' || !row.extra.priorityBatch) return row;
+  return { ...row, crop: patrolTask.cargoName, plot: row.dest + ' · ' + patrolTask.cargoName,
+    extra: { ...row.extra, ...patrolTask } };
+}
+
+const citrusIds = [14, 15, 16, 18, 19, 20];
+
+export function canConsolidate(order) {
+  return !order.extra.priorityBatch || citrusIds.includes(order.n);
+}
+
 export function receive(seed, cap, ports) {
   const [base, ...sites] = ports;
   if (!base || sites.length < 2) return [];
@@ -14,7 +29,6 @@ export function receive(seed, cap, ports) {
   const destinations = ports.filter(p => p !== town && p !== liu && p !== wu &&
     (p.lat == null || town.lat == null || logicalRouteKm(town, p) <= 7.8));
   const medicine = destinations[seed % destinations.length] || wu;
-  const citrusIds = [14, 15, 16, 18, 19, 20];
   const rows = [];
   for (let n = 1; n <= 34; n++) {
     const ref = { 7: 3, 17: 13, 28: 24 }[n];
@@ -49,12 +63,14 @@ export function receive(seed, cap, ports) {
       const drug = n === 23;
       const parcel = drug || n === 21;
       const target = drug ? medicine : citrus ? liu : wu;
-      const cargoName = drug ? '急需药品' : parcel ? '普通包裹' : citrus ? '柑橘农产品' : '农产品吊运';
+      const cargoName = drug ? '急需药品' : parcel ? '普通包裹' : citrus ? '柑橘农产品' : patrolTask.cargoName;
       Object.assign(row, {
         from: town.id, to: target.id, dest: target.name, plot: target.name + ' · ' + cargoName,
         wave: 0, kg: drug ? 1 + (seed % 10) : citrus ? 5 : parcel ? 6 : 15,
         crop: citrus ? '柑橘' : cargoName,
-        extra: { cargoName, serviceType: parcel ? 'downlink' : 'lift', priorityBatch: true },
+        // 16 亩按巡田费率结算为 100 元，保留原固定单的报价和 15 kg 载荷。
+        extra: n === 22 ? { ...patrolTask, priorityBatch: true }
+          : { cargoName, serviceType: parcel ? 'downlink' : 'lift', priorityBatch: true },
       });
     }
     rows.push(ref ? { ...rows[ref - 1], id: row.id, n, minute: row.minute, channel: row.channel } : row);
@@ -100,7 +116,8 @@ export function planBatch(config, ports) {
     if (
       ids.length < 2 ||
       new Set(ids).size !== ids.length ||
-      members.some((o) => !o || o.extra.priorityBatch || used.has(o.n) || o.plot !== first.plot || o.wave !== first.wave)
+      members.some((o) => !o || !canConsolidate(o) || used.has(o.n) ||
+        o.plot !== first.plot || o.wave !== first.wave || o.from !== first.from || o.to !== first.to)
     )
       throw Error('仅支持同地块、同波次、同时效的未处理订单');
     const kg = members.reduce((s, o) => s + o.kg, 0);

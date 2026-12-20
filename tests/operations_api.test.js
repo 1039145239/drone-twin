@@ -49,10 +49,22 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
   }
   await post('prepare', { split: [11, 11] }, 400);
   await post('write', { split: [] }, 400);
-  await post('forecast', {}, 409);
+  const early = await Promise.all(Array.from({length: 6}, () => post('forecast')));
+  assert.ok(early.every(v => v.waiting));
+  assert.equal(early.filter(v => !v.duplicate).length, 1);
+  assert.equal((await post('forecast')).duplicate, true);
+  const loginA = await fetch(new URL('/api/admin/auth/login', base), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'role_a', password: 'demo123' }),
+  });
+  assert.equal(loginA.status, 200);
+  const aCookie = loginA.headers.get('set-cookie').split(';')[0];
+  t.after(() => fetch(new URL('/api/admin/auth/logout', base), { method: 'POST', headers: { cookie: aCookie } }));
+  const readRate = async () => (await fetch(new URL('/api/a/order-rate', base), { headers: { cookie: aCookie } })).json();
+  assert.deepEqual(await readRate(), { connection: 'B' + cfg.seed, batch: null });
   await post('prepare');
+  assert.equal((await readRate()).batch.count, 29);
   const rateSends = await Promise.all([post('forecast', { split: [] }), post('forecast')]);
-  assert.equal(rateSends.filter(s => s.duplicate).length, 1);
+  assert.equal(rateSends.filter(s => s.duplicate).length, 2);
   assert.match(rateSends[0].summary, /29 单/);
   await post('forecast', { sourceCap: 30 }, 409);
   await post('transfer', {}, 409);
@@ -73,12 +85,6 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
   assert.equal(new Set(latest.batch.flights.map((f) => f.task)).size, 28);
   assert.match(latest.alarm, /NY001/);
 
-  const loginA = await fetch(new URL('/api/admin/auth/login', base), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'role_a', password: 'demo123' }),
-  });
-  const aCookie = loginA.headers.get('set-cookie').split(';')[0];
-  t.after(() => fetch(new URL('/api/admin/auth/logout', base), { method: 'POST', headers: { cookie: aCookie } }));
   const get = async (path, auth) => {
     const response = await fetch(new URL('/api/' + path, base), { headers: { cookie: auth } });
     assert.equal(response.status, 200, path);
@@ -94,13 +100,75 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
   const pair = snapshot.mergeGroups.find(g => g.ids.length === 2 && g.ids.includes(arrivals[7].id) && g.ids.includes(arrivals[8].id));
   assert.ok(pair, 'expected the two P05 priority tasks to form a flight');
   const { item } = await get('orders/merge-suggestions?pairKey=' + encodeURIComponent(pair.pairKey), cCookie);
+  assert.equal(item.primaryOrder.serviceType, 'patrol');
+  assert.equal(item.primaryOrder.cargoName, '植保巡田');
+  assert.equal(item.mergeType, 'pre_work_piggyback');
   assert.equal(item.metrics.combinedWeightKg, 21);
+  const ids = [1, 2, 4, 6].map(i => arrivals[i].id);
+  const subset = await get('orders/merge-suggestions?orderIds=' + ids.join(','), cCookie);
+  assert.equal(subset.item.metrics.combinedWeightKg, 20);
+  assert.deepEqual(new Set([subset.item.primaryOrder, subset.item.secondaryOrder, ...subset.item.additionalOrders].map(o => o.id)), new Set(ids));
+  const duplicate = await fetch(new URL('/api/orders/merge-suggestions?orderIds=' + [ids[0], ids[0]].join(','), base), { headers: { cookie: cCookie } });
+  assert.equal(duplicate.status, 400);
+  const lateSends = await Promise.all([post('forecast', { seed: cfg.seed + 1 }), post('forecast', { seed: cfg.seed + 1 })]);
+  assert.equal(lateSends.filter(s => s.duplicate).length, 1);
+  assert.equal((await readRate()).batch.id, 'B' + (cfg.seed + 1));
+  await t.test('a late cleanup cannot replace the active forecast, and B can select a previous batch', async () => {
+    const older = { seed: cfg.seed + 2 }, newer = { seed: cfg.seed + 3 };
+    await post('forecast', older);
+    await post('forecast', newer);
+    await post('prepare', older);
+    assert.deepEqual(await readRate(), { connection: 'B' + newer.seed, batch: null });
+    await post('forecast', older);
+    assert.equal((await readRate()).batch.id, 'B' + older.seed);
+  });
+  await t.test('opening and preparing a fresh batch concurrently publishes exactly once', async () => {
+    const batch = { seed: cfg.seed + 4 };
+    const [first, second] = await Promise.all([
+      post('prepare', batch), post('prepare', batch), post('forecast', batch), post('forecast', batch),
+    ]);
+    assert.equal([first, second].filter(v => !v.duplicate).length, 1);
+    const active = await readRate();
+    assert.equal(active.batch.id, 'B' + batch.seed);
+    assert.equal(active.batch.count, 29);
+    assert.equal((await post('forecast', batch)).duplicate, true);
+  });
   assert.equal(item.metrics.combinedRevenue, 121);
   assert.equal(item.corridor.workloadKm, 2.7);
   assert.equal(item.metrics.combinedCost, 116);
   assert.equal(item.metrics.combinedNetIncome, 5);
   assert.equal(item.checks.cost.ok, true);
   assert.equal(Object.keys(item.checks).length, 5);
+  await t.test('B hands off a single 30 kg citrus flight and D receives the six original IDs after C dispatch', async () => {
+    const citrus = [14, 15, 16, 18, 19, 20];
+    const originIds = citrus.map(n => 'NY0' + n);
+    const batch = { seed: cfg.seed + 5, groups: [[1, 2, 3], citrus] };
+    for (const action of ['prepare', 'write', 'transfer']) await post(action, batch);
+    const c = await get('snapshot', cCookie);
+    const citrusOrders = c.orders.filter(o => o.extra?.batch === 'B' + batch.seed &&
+      o.extra.originIds.some(id => originIds.includes(id)));
+    assert.equal(citrusOrders.length, 1);
+    const [order] = citrusOrders;
+    assert.equal(Number(order.weight_kg), 30);
+    assert.deepEqual(order.extra.originIds, originIds);
+    const dispatch = await fetch(new URL('/api/orders/confirm', base), {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie: cCookie },
+      body: JSON.stringify({ orderId: order.id, action: 'to_b' }),
+    });
+    assert.equal(dispatch.status, 200, await dispatch.text());
+    const loginD = await fetch(new URL('/api/admin/auth/login', base), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'role_d', password: 'demo123' }),
+    });
+    assert.equal(loginD.status, 200);
+    const dCookie = loginD.headers.get('set-cookie').split(';')[0];
+    t.after(() => fetch(new URL('/api/admin/auth/logout', base), { method: 'POST', headers: { cookie: dCookie } }));
+    const d = await get('snapshot', dCookie);
+    const receipt = d.awaitingBOrders.find(o => o.id === order.id);
+    assert.ok(receipt, 'expected a flight ready for D inspection');
+    assert.deepEqual(receipt.combinedIds, originIds);
+    assert.equal(Number(receipt.combinedKg), 30);
+  });
   const pilot = await get('pilot/my-devices?droneId=d02', cookie);
   assert.equal(pilot.devices[0].droneId, 'D02');
   assert.equal(pilot.devices[0].pilotCertNo, undefined);

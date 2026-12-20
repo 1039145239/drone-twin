@@ -68,7 +68,7 @@ const getSchemas = {
   '/api/orders': z.object({ status: optionalText, limit: count }),
   '/api/orders/score': z.object({ ...orderId, mode, phase: z.enum(['compliance', 'match']).optional() }),
   '/api/orders/split-preview': z.object({ ...orderId, batches: splitBatches }),
-  '/api/orders/merge-suggestions': z.object({ proximityM: optionalNumber, pairKey: optionalText }),
+  '/api/orders/merge-suggestions': z.object({ proximityM: optionalNumber, pairKey: optionalText, orderIds: text.optional() }),
   '/api/c/import-ledger': empty,
   '/api/events': z.object({ limit: count }),
   '/api/replay': z.object({ sec: count }),
@@ -138,6 +138,7 @@ const postSchemas = {
   '/api/orders/confirm-split': z.object({ ...orderId, batches: splitBatches }),
   '/api/orders/merge-dispatch': z.object({
     pairKey: optionalText,
+    orderIds: z.array(id).min(1).max(8).optional(),
     primaryOrderId: text.nullish(),
     secondaryOrderId: id,
     droneId: id,

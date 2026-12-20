@@ -1,7 +1,7 @@
 const { isDeepStrictEqual } = require('node:util');
 const { query, orderTransaction } = require('./db');
 const { state, pushAlert, requireOrderPool, addPoolOrders } = require('./sim/state');
-const { planBatch, waves } = require('../shared/operations.mjs');
+const { planBatch, waves, upgradePatrolPromise } = require('../shared/operations.mjs');
 const { writeAuditLog } = require('./d_service');
 const { invalidateReports } = require('./lib/report_cache');
 const { AppError } = require('./lib/errors');
@@ -25,6 +25,16 @@ async function latest() {
         : alarm?.summary,
   };
 }
+async function sendCleanRate(tx, key, orders) {
+  const [sent] = await tx("SELECT summary FROM audit_log WHERE batch_id=? AND action_type='ops_forecast' LIMIT 1", [key]);
+  if (sent) return { ok: true, summary: sent.summary, duplicate: true };
+  const summary = '已向 A 岗传输近 30 分钟有效订单 ' + orders.length + ' 单';
+  await writeAuditLog({ query: tx, actor: 'B岗平台运营', actionType: 'ops_forecast',
+    batchId: key, targetId: key, summary, required: true,
+    meta: { count: orders.length, minutes: 30, ids: orders.map(o => o.id) } });
+  return { ok: true, summary };
+}
+
 async function publishRate(config, orders) {
   const key = 'B' + config.seed;
   return orderTransaction(async (tx) => {
@@ -32,18 +42,37 @@ async function publishRate(config, orders) {
     const [prepared] = await tx(
       "SELECT meta FROM audit_log WHERE batch_id=? AND action_type='ops_prepare' ORDER BY id LIMIT 1 FOR UPDATE", [key]);
     const original = typeof prepared?.meta === 'string' ? JSON.parse(prepared.meta) : prepared?.meta;
-    if (!original || (original.sourceCap || original.cap) !== (config.sourceCap || config.cap))
+    if (original && (original.sourceCap || original.cap) !== (config.sourceCap || config.cap))
       throw new AppError('请先完成本批次的验真去重', 409);
-    const [sent] = await tx("SELECT summary FROM audit_log WHERE batch_id=? AND action_type='ops_forecast' LIMIT 1", [key]);
-    if (sent) return { ok: true, summary: sent.summary, duplicate: true };
-    const summary = '已向 A 岗传输近 30 分钟有效订单 ' + orders.length + ' 单';
-    await writeAuditLog({ query: tx, actor: 'B岗平台运营', actionType: 'ops_forecast',
-      batchId: key, targetId: key, summary, required: true,
-      meta: { count: orders.length, minutes: 30, ids: orders.map(o => o.id) } });
-    return { ok: true, summary };
+
+    // 只有 B 岗主动选择才能切换 A 岗所看批次。清洗完成仅更新原批次的数据。
+    const [opened] = await tx("SELECT batch_id FROM audit_log WHERE action_type='ops_rate_open' ORDER BY id DESC LIMIT 1");
+    const duplicate = opened?.batch_id === key;
+    const summary = original ? '接入本批次预测速率' : '预测接口已开通，清洗后自动同步本批有效订单';
+    if (!duplicate) await writeAuditLog({ query: tx, actor: 'B岗平台运营', actionType: 'ops_rate_open',
+      batchId: key, targetId: key, summary, required: true, meta: { key } });
+    if (!original) return { ok: true, summary, waiting: true, duplicate };
+    return sendCleanRate(tx, key, orders);
   });
 }
-async function save({ action, config }) {
+// 同一批次的第一次开通和第一次清洗均可能还没有数据库行可锁。
+// 调度服务按批次排队，前一次请求回滚后也允许下一次继续。
+const pendingBatches = new Map();
+async function save(request) {
+  const key = request.config.seed;
+  const previous = pendingBatches.get(key);
+  const slot = Promise.withResolvers();
+  pendingBatches.set(key, slot.promise);
+  try {
+    if (previous) await previous;
+    return await saveBatch(request);
+  } finally {
+    if (pendingBatches.get(key) === slot.promise) pendingBatches.delete(key);
+    slot.resolve();
+  }
+}
+
+async function saveBatch({ action, config }) {
   if (action === 'transfer') requireOrderPool();
   const ports = [...state.ports.values()]
     .filter((p) => p.role !== 'standby')
@@ -146,7 +175,7 @@ async function save({ action, config }) {
       const samePlan =
         written &&
         isDeepStrictEqual(plan(written.config), plan(config)) &&
-        isDeepStrictEqual(written.orders, orders);
+        isDeepStrictEqual(written.orders.map(upgradePatrolPromise), orders);
       if (action === 'transfer' || action === 'late') {
         if (!written || events[0]?.action_type === 'ops_prepare')
           throw new AppError('请先写入本批次的时效承诺', 409);
@@ -168,6 +197,10 @@ async function save({ action, config }) {
       }
       if (action !== 'transfer') {
         await writeAuditLog({ ...audit, query: tx, meta: action === 'write' ? { config, orders } : config });
+        if (action === 'prepare') {
+          const [opened] = await tx("SELECT id FROM audit_log WHERE batch_id=? AND action_type='ops_rate_open' LIMIT 1", [key]);
+          if (opened) await sendCleanRate(tx, key, orders);
+        }
         return;
       }
       for (const o of tasks)
@@ -192,9 +225,16 @@ async function save({ action, config }) {
   return { ok: true, summary };
 }
 async function orderRate() {
-  const [row] = await query("SELECT batch_id,ts,meta FROM audit_log WHERE action_type='ops_forecast' ORDER BY id DESC LIMIT 1");
-  if (!row) return { batch: null };
+  // 老版在清洗后直接发送，没有单独的开通事件。
+  const [row] = await query(`SELECT chosen.batch_id, rate.ts, rate.meta FROM (
+    SELECT batch_id FROM audit_log WHERE action_type IN ('ops_rate_open','ops_forecast')
+    ORDER BY (action_type='ops_rate_open') DESC, id DESC LIMIT 1
+  ) chosen LEFT JOIN audit_log rate
+    ON rate.batch_id=chosen.batch_id AND rate.action_type='ops_forecast'
+  ORDER BY rate.id DESC LIMIT 1`);
+  if (!row) return { batch: null, connection: null };
+  if (!row.meta) return { batch: null, connection: row.batch_id };
   const meta = typeof row.meta === 'string' ? JSON.parse(row.meta) : row.meta;
-  return { batch: { id: row.batch_id, at: row.ts, count: meta.count, minutes: meta.minutes } };
+  return { connection: row.batch_id, batch: { id: row.batch_id, at: row.ts, count: meta.count, minutes: meta.minutes } };
 }
 module.exports = { save, latest, orderRate };
