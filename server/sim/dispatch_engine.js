@@ -1,3 +1,4 @@
+const orderNumbers = require('../order_numbers');
 const { recordDispatch } = require('../cost_review');
 const { randomUUID } = require('node:crypto');
 const { query, transaction, orderTransaction } = require('../db');
@@ -538,7 +539,7 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
       if (businessOverride) reason = `经营特批 · ${chosen.reject} · 预计毛利 ¥${chosen.est_margin.toFixed(2)} · ${reason}`;
       const updated = await tx(
         `UPDATE delivery_order SET status='assigned', dispatch_hold=0, dispatch_mode=?,
-         extra=JSON_SET(COALESCE(extra, JSON_OBJECT()), '$.workloadKm', ?, '$.workloadModel', ?)
+         extra=JSON_SET(COALESCE(extra, JSON_OBJECT()), '$.workloadKm', ?, '$.workloadModel', ?, '$.assignedAt', UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000)
          WHERE id=? AND status='pending' AND confirm_status='confirmed'`,
         [mode, chosen.workloadKm, chosen.model || d.model || 'DJI T100S', order.id]
       );
@@ -558,13 +559,19 @@ async function assign(d, order, elapsed, mode = 'auto', { queueGroup = false, al
         'INSERT INTO dispatch_decision (ts,order_id,task_id,chosen_drone,candidates,elapsed_ms,reason) VALUES (?,?,?,?,?,?,?)',
         [new Date(), order.id, taskId, d.id, JSON.stringify(candidates), Math.max(elapsed, 1), reason]
       );
+      for (const member of flight) {
+        if (member.extra?.faultAt && member.extra.replacementFor !== d.id) {
+          await tx("UPDATE delivery_order SET extra=JSON_SET(extra,'$.replacementMs',?,'$.replacedAt',?) WHERE id=?",
+            [Math.max(0, now - Number(member.extra.faultAt)), now, member.id]);
+        }
+      }
       await recordDispatch(tx, taskId, flight, chosen);
       if (companions.length || order.extra?.mergedFlightId) {
         await tx("UPDATE delivery_order SET extra=JSON_SET(extra, '$.mergedFlightId', ?, '$.flightWeightKg', ?, '$.flightRevenue', ?) WHERE id=?",
           [taskId, scoredOrder.weight_kg, chosen.est_revenue, order.id]);
       }
       for (const [i, member] of companions.entries()) {
-        const update = await tx("UPDATE delivery_order SET status='assigned', confirm_status='confirmed', dispatch_hold=0, dispatch_mode=?,extra=JSON_SET(COALESCE(extra,JSON_OBJECT()), '$.mergedFlightId', ?, '$.flightWeightKg', ?, '$.flightRevenue', ?, '$.workloadKm', ?, '$.workloadModel', ?) WHERE id=? AND status='pending' AND weight_kg=? AND from_port=? AND to_port=?",
+        const update = await tx("UPDATE delivery_order SET status='assigned', confirm_status='confirmed', dispatch_hold=0, dispatch_mode=?,extra=JSON_SET(COALESCE(extra,JSON_OBJECT()), '$.mergedFlightId', ?, '$.flightWeightKg', ?, '$.flightRevenue', ?, '$.workloadKm', ?, '$.workloadModel', ?, '$.assignedAt', UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000) WHERE id=? AND status='pending' AND weight_kg=? AND from_port=? AND to_port=?",
           [mode,taskId, scoredOrder.weight_kg, chosen.est_revenue, chosen.workloadKm, chosen.model, member.id, member.weight_kg, member.from_port, member.to_port]);
         if (!update.affectedRows) throw dispatchConflict('拼单已被其他任务占用');
         await tx('INSERT INTO task (id,order_id,drone_id,status,planned_depart,planned_arrive) VALUES (?,?,?,?,?,?)',
@@ -1081,6 +1088,7 @@ async function autoSplitIfOverweight(order, { plan = null } = {}) {
         totalSorties: sorties,
         originalKg: totalKg,
         splitElapsedMs: opt.elapsedMs,
+        splitAt: Date.now(),
         splitLoadBalancePct: opt.loadBalancePct,
         bookingReference: baseExtra.bookingReference ?? order.created_at,
         groupQuote,
@@ -1257,7 +1265,9 @@ async function tryDispatch() {
 // ---- 供 C 岗与农户小程序下单 ----
 function addManualOrder({ from_port, to_port, weight_kg = 20, priority = 'normal', extra = null, hold, mode, confirmStatus }) {
   requireOrderPool();
-  const id = nextOrderId() + (extra?.splitIdx ? '-' + extra.splitIdx : '');
+  const systemId = nextOrderId() + (extra?.splitIdx ? '-' + extra.splitIdx : '');
+  const [id] = orderNumbers.issueNumbers();
+  extra = { ...extra, systemId };
   const effConfirm = confirmStatus || (state.autoConfirmOrders ? 'confirmed' : 'unconfirmed');
   const effHold = effConfirm === 'unconfirmed' ? true : (hold !== undefined ? hold : !state.autoConfirmOrders);
   const effMode = mode || state.defaultDispatchMode || 'auto';
@@ -1528,6 +1538,7 @@ async function maybeNewOrder() {
 }
 
 module.exports = {
+  checkAdmission,
   readDispatchCostModel,
   flagConfirmationTimeout,
   flagDeliveryTimeout,

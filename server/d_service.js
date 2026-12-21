@@ -1,3 +1,4 @@
+const { businessId, systemId, getArchive, exceptionTimes } = require('./order_archive');
 const { randomUUID } = require('node:crypto');
 const { calcCostModel } = require('./analytics');
 const { orderTransaction } = require('./db');
@@ -236,6 +237,7 @@ async function getD1Overview({ query, simState }) {
   }
 
   return {
+    exceptionTimes: exceptionTimes(allOrders),
     level1: {
       ordersToday: today.orders,
       deliveredToday: today.delivered,
@@ -305,6 +307,7 @@ async function getD2Workbench({ query, filter = 'all' }) {
     const isToday = dayKey(o.created_at) === todayStr;
     return {
       id: o.id,
+      displayId: businessId(o),
       priority: o.priority,
       fromPort: o.from_port,
       toPort: o.to_port,
@@ -371,7 +374,7 @@ async function getD2Workbench({ query, filter = 'all' }) {
       return {
         id: cashFlowId(r),
         ts: r.ts,
-        orderId: r.order_id,
+        orderId: businessId({id: r.order_id}),
         route: r.from_port ? `${pF?.name || r.from_port} → ${pT?.name || r.to_port}` : r.order_id,
         weightKg: Number(r.weight_kg ?? order?.kg ?? 0),
         km: Number(r.distance_km ?? order?.km ?? 0),
@@ -545,6 +548,7 @@ async function getD3Reconcile({ query, simState }) {
     ].map((item) => ({ ...item, count: anomalyCounts.get(item.key) ?? 0 })),
     trend7d: days,
     routeDaily,
+    archive: await getArchive(query),
     auditLogs,
     exportHistory,
   };
@@ -564,6 +568,13 @@ async function queryExportReport({ query, type = 'daily', from = '', to = '' }) 
   const where = [];
   const params = [];
 
+  if (type === 'archive') {
+    const { total, rows } = await getArchive(query, { from, to, limit: MAX_EXPORT });
+    return { type, totalRows: total, exportedRows: rows.length, capped: total > rows.length,
+      notice: `共 ${total} 行，导出 ${rows.length} 行`,
+      headers: ['订单号','系统单号','无人机编号','订单状态','更新时间'],
+      rows: rows.map(r => [r.orderId, r.systemId, r.droneId, r.status, r.updatedAt]) };
+  }
   if (type === 'settlement') {
     if (from) { where.push('s.ts >= ?'); params.push(new Date(from + 'T00:00:00+08:00')); }
     if (to) { where.push('s.ts < ?'); params.push(new Date(shiftDay(to, 1) + 'T00:00:00+08:00')); }
@@ -585,11 +596,12 @@ async function queryExportReport({ query, type = 'daily', from = '', to = '' }) 
       exportedRows: rows.length,
       capped,
       notice: capped ? `共 ${totalRows} 行，已导出前 ${MAX_EXPORT} 行` : `共 ${rows.length} 行全量数据`,
-      headers: ['流水号', '入账时间', '订单号', '起点', '终点', '重量(kg)', '距离(km)', '收支金额(元)', '状态', '操作人', '批次号', '资金类型'],
+      headers: ['流水号', '入账时间', '订单号', '系统单号', '起点', '终点', '重量(kg)', '距离(km)', '收支金额(元)', '状态', '操作人', '批次号', '资金类型'],
       rows: rows.map((r) => [
         cashFlowId(r),
         formatBusinessTime(r.ts),
-        r.order_id,
+        businessId({ id: r.order_id }),
+        systemId({ id: r.order_id, extra: ordersByMember.get(r.order_id)?.extra }),
         r.from_port || '',
         r.to_port || '',
         r.weight_kg ?? ordersByMember.get(r.order_id)?.kg ?? '',
@@ -617,9 +629,10 @@ async function queryExportReport({ query, type = 'daily', from = '', to = '' }) 
     exportedRows: rows.length,
     capped,
     notice: capped ? `共 ${totalRows} 行，已导出前 ${MAX_EXPORT} 行` : `共 ${rows.length} 行全量数据`,
-    headers: ['订单号', '下单时间', '起点', '终点', '重量(kg)', '订单状态', '距离(km)', '结算金额(元)', '结算时间', '执行架次', '已送达架次', '已取消架次', '预收待核对(元)', '整单实际送达时间', '准时情况'],
+    headers: ['订单号', '系统单号', '下单时间', '起点', '终点', '重量(kg)', '订单状态', '距离(km)', '结算金额(元)', '结算时间', '执行架次', '已送达架次', '已取消架次', '预收待核对(元)', '整单实际送达时间', '准时情况'],
     rows: rows.map((r) => [
-      r.id,
+      businessId(r),
+      systemId(r),
       formatBusinessTime(r.created_at),
       r.from_port,
       r.to_port,

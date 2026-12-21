@@ -42,13 +42,16 @@ export function CMergeReview({ item, busy, stale, toD, onClose, onConfirm }: Pro
         <div className="c-review-body">
           <div className="c-review-route">
             <strong>{item.sceneBadge} · {item.droneId} / {item.droneModel}</strong>
-            {orders.map(o => o && <div key={o.id}>{o.id}　{o.serviceLabel}　{o.fromName} → {o.toName}　{o.weightKg} kg</div>)}
+            {orders.map(o => o && <div key={o.id}>{o.displayId || o.id}　{o.serviceLabel}　{o.fromName} → {o.toName}　{o.weightKg} kg</div>)}
           </div>
           <div className="c-review-stats">
             <span>机型载荷 <b>{orders.map(o => o?.weightKg).filter(Boolean).join(' + ')} = {metrics.combinedWeightKg} / {metrics.maxPayloadKg} kg</b></span>
             <span>{item.mergeType === 'return_backhaul' ? '增量里程' : '载货航程'} <b>{item.mergeType === 'return_backhaul' ? corridor.incrementalKm : corridor.workloadKm} km</b></span>
             <span>预计余电 <b>{metrics.batteryReservePct}%</b></span>
           </div>
+          {item.admission && <div className={`c-review-row ${item.admission.ok ? 'pass' : 'block'}`}>
+            <b>{item.admission.ok ? '✓' : '×'}　合规闸门</b><span>{item.admission.detail}</span>
+          </div>}
           {Object.entries(checks).map(([key, check]) => (
             <div className={`c-review-row ${check.ok ? 'pass' : 'block'}`} key={key}>
               <b>{check.ok ? '✓' : '×'}　{check.label}</b>

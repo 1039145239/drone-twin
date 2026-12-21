@@ -105,7 +105,7 @@ function transitionAfterDelivery(d, destPort) {
     next.status='in_flight';
     setupLeg(d, {lon:d.lon,lat:d.lat}, target, 20);
     query("UPDATE task t JOIN drone d ON d.id=t.drone_id SET t.status='done',d.current_task_id=? WHERE t.id=? AND d.current_task_id=?", [stop.taskId,previous,previous]).catch(reportStateWriteFailure);
-    query("UPDATE delivery_order SET status='in_flight' WHERE id=? AND status='assigned'",[next.id]).catch(reportStateWriteFailure);
+    persistInFlight([next.id]);
     return;
   }
   d.mergeIds = [];
@@ -250,6 +250,14 @@ function beginTakeoff(d) {
   d.paused = false;
 }
 
+// 状态和归档时间一起写入。重复进入航段时保留首次起飞时间。
+function persistInFlight(ids) {
+  if (!ids.length) return;
+  query(`UPDATE delivery_order SET status='in_flight',
+    extra=JSON_SET(COALESCE(extra,JSON_OBJECT()),'$.inFlightAt',UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000)
+    WHERE status='assigned' AND id IN (${ids.map(() => '?').join(',')})`, ids).catch(reportStateWriteFailure);
+}
+
 function markLoadedStopsInFlight(d) {
   const stops = d.loadedStops || [];
   if (!stops.length) return;
@@ -257,8 +265,7 @@ function markLoadedStopsInFlight(d) {
   for (const member of state.orders) {
     if (ids.includes(member.id) && member.status === 'assigned') member.status = 'in_flight';
   }
-  query("UPDATE delivery_order SET status='in_flight' WHERE status='assigned' AND id IN (" +
-    ids.map(() => '?').join(',') + ")", ids).catch(reportStateWriteFailure);
+  persistInFlight(ids);
 }
 
 // Interrupted multi-stop flights release the remaining orders for manual review.
@@ -363,7 +370,7 @@ function step(d, dt) {
               d.dirty = true;
               if (activeOrder.status === 'assigned') {
                 activeOrder.status = 'in_flight';
-                query("UPDATE delivery_order SET status='in_flight' WHERE id=? AND status='assigned'", [activeOrder.id]).catch(reportStateWriteFailure);
+                persistInFlight([activeOrder.id]);
               }
               pushAlert(
                 'info',
@@ -497,7 +504,7 @@ function step(d, dt) {
         if (d.payloadLoaded && d.stage === 'to_dest') markLoadedStopsInFlight(d);
         if (plan.order && plan.order.status !== 'in_flight') {
           plan.order.status = 'in_flight';
-          query("UPDATE delivery_order SET status='in_flight' WHERE id=? AND status='assigned'", [plan.order.id]).catch(reportStateWriteFailure);
+          persistInFlight([plan.order.id]);
         }
       }
       break;
@@ -916,7 +923,7 @@ function manualControl(droneId, cmd) {
         d.phase = 'enroute';
         if (activeOrder.status !== 'in_flight') {
           activeOrder.status = 'in_flight';
-          query("UPDATE delivery_order SET status='in_flight' WHERE id=? AND status='assigned'", [activeOrder.id]).catch(reportStateWriteFailure);
+          persistInFlight([activeOrder.id]);
         }
         logEvent('takeoff', 1, d.id, { cmd: 'manual_release_resume', holder, order: activeOrder.id });
         return { ok: true, manual: false, resumedOrder: activeOrder.id };
@@ -1534,8 +1541,8 @@ async function handleFaultCAction(incidentId) {
         for (const o of affected) {
           const updated = await tx(
             `UPDATE delivery_order SET status='pending', dispatch_hold=1, confirm_status='confirmed',
-               extra=JSON_SET(COALESCE(extra,JSON_OBJECT()), '$.replacementFor', ?, '$.faultId', ?)
-             WHERE id=? AND status IN ('pending','assigned','in_flight')`, [d.id, inc.id, o.id]);
+               extra=JSON_SET(COALESCE(extra,JSON_OBJECT()), '$.replacementFor', ?, '$.faultId', ?, '$.faultAt', ?)
+             WHERE id=? AND status IN ('pending','assigned','in_flight')`, [d.id, inc.id, inc.createdAt, o.id]);
           if (!updated.affectedRows) throw dispatchConflict('订单状态已变化，请刷新');
         }
         for (const stop of stops) {
@@ -1546,7 +1553,7 @@ async function handleFaultCAction(incidentId) {
       for (const o of affected) {
         Object.assign(o, { status: 'pending', hold: true, assignedDrone: null, confirmStatus: 'confirmed',
           etaTargetAt: null, reason: '原机已冻结 · 待备选派单',
-          extra: { ...o.extra, replacementFor: d.id, faultId: inc.id } });
+          extra: { ...o.extra, replacementFor: d.id, faultId: inc.id, faultAt: inc.createdAt } });
         state.automaticMatchFailures.delete(o);
       }
       Object.assign(d, { orderId: null, taskId: null, persistedTaskId: null, mergeIds: [], loadedStops: [], extraPickups: [] });

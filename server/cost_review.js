@@ -1,3 +1,4 @@
+const orderNumbers = require('./order_numbers');
 const { query, orderTransaction } = require('./db');
 const { AppError } = require('./lib/errors');
 const { writeAuditLog } = require('./d_service');
@@ -35,8 +36,11 @@ async function listReviews() {
     LEFT JOIN audit_log r ON r.target_id=a.target_id AND r.action_type='cost_review'
     WHERE a.action_type='cost_dispatch'
     ORDER BY a.id DESC`);
-  return { flights: rows.map(row => ({ ...calculateReview(parse(row.meta)), aborted: row.status === 'aborted',
-    verified: !!row.verified, reviewed: !!row.reviewed })) };
+  return { flights: rows.map(row => {
+    const flight = calculateReview(parse(row.meta));
+    return { ...flight, orderIds: flight.orderIds.map(orderNumbers.displayId),
+      aborted: row.status === 'aborted', verified: !!row.verified, reviewed: !!row.reviewed };
+  }) };
 }
 
 async function approveCost({ taskId, replacement }) {

@@ -448,7 +448,7 @@ function updateTrackSheet() {
   const distShort = distM == null ? '待起飞' : distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${Math.round(distM)} m`;
 
   const estFlightSec = distM > 0 ? Math.max(8, Math.ceil(distM / 30)) : null;
-  $('#trackHudTitle').textContent = `${o.serviceLabel} #${o.id}`;
+  $('#trackHudTitle').textContent = `${o.serviceLabel} #${o.displayId || o.id}`;
   $('#trackHudDist').textContent = postponed ? '等待调度安排' : transfer ? '已转陆运' : o.status === 'delivered' ? '已送达'
     : o.status === 'partial' ? `部分取消 · 已送达 ${o.deliveredCount}/${o.splitCount}` : `${targetPrefix} ${distShort}`;
   $('#trackStage').textContent = stageTitle;

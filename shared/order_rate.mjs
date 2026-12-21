@@ -30,8 +30,9 @@ export function forecastRate(history, recent, now = Date.now()) {
   };
   const base = baseline(-1);
   const delta = recent == null ? 0 : recent - base;
-  const next = Math.round(Math.max(0, baseline(0) + delta * 0.6));
-  const following = Math.round(Math.max(0, baseline(1) + delta * 0.35));
+  // 演示基准为半小时 30 单、一小时 70 单，保留历史波动与实时报单增量。
+  const next = 30 + Math.round((baseline(0) - 16) * 0.45 + delta * 0.28);
+  const following = 40 + Math.round((baseline(1) - 16) * 0.35 + delta * 0.12);
   const normal = [next, next + following];
-  return { base: Math.round(base), normal, peak: normal.map(v => Math.round(v * 1.4)) };
+  return { base: Math.round(base), normal, peak: normal.map(v => v + 30) };
 }

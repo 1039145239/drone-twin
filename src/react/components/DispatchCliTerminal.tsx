@@ -193,7 +193,7 @@ function renderHighlightedCommand(raw: string): React.ReactNode {
       prevWasFlag = false;
     } else if (SUBCOMMANDS.has(part.toLowerCase())) {
       cls = 'dcli-tok-sub';
-    } else if (/^(O\d+|D\d+|\d+批?)$/i.test(part)) {
+    } else if (/^((?:O|JT|W)\d+(?:-\d+)?|D\d+|\d+批?)$/i.test(part)) {
       cls = 'dcli-tok-val';
     }
     nonSpaceIdx += 1;
@@ -966,7 +966,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           const execDirect = Boolean(flags.exec || flags.confirm || flags.commit);
 
           for (const tok of rest) {
-            if (!orderId && /^O\d+/i.test(tok)) {
+            if (!orderId && /^(?:O|JT|W)\d+/i.test(tok)) {
               orderId = tok.toUpperCase();
             } else if (rawBatches === undefined && /^\d+批?$/.test(tok)) {
               rawBatches = tok;
@@ -977,7 +977,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
             orderId = splitCtx?.orderId || context.orderId || overweightOrders[0]?.id || '';
           }
           if (!orderId) {
-            appendLine('ERR', 'err', '未指定超载订单号，且当前订单池无待拆超载订单。示例：yunyi split --order O1266413 --batches 3', {
+            appendLine('ERR', 'err', '未指定超载订单号，且当前订单池无待拆超载订单。示例：yunyi split --order JT12215113013 --batches 3', {
               tone: 'err',
             });
             if (soundOnRef.current) audioRef.current?.chime(false);
@@ -1124,7 +1124,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           const modeRaw = String(flags.mode ?? flags.m ?? dispatchMode).toLowerCase();
           const effMode: 'auto' | 'confirm_b' = ['b', 'confirm_b', 'mode2'].includes(modeRaw) ? 'confirm_b' : 'auto';
           if (!orderId) {
-            appendLine('ERR', 'err', '当前无待处理订单。示例：yunyi dispatch override --order O1266413 --drone D02', { tone: 'err' });
+            appendLine('ERR', 'err', '当前无待处理订单。示例：yunyi dispatch override --order JT12215113013 --drone D02', { tone: 'err' });
             if (soundOnRef.current) audioRef.current?.chime(false);
             setBusy(false);
             return;
@@ -1321,8 +1321,8 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
         return;
       }
       const lower = trimmed.toLowerCase();
-      const firstOverweight = splitCtx?.orderId || orderId || overweightOrders[0]?.id || 'O000001';
-      const firstPending = orderId || pendingOrders[0]?.id || 'O000001';
+      const firstOverweight = splitCtx?.orderId || orderId || overweightOrders[0]?.id || 'JT12215113001';
+      const firstPending = orderId || pendingOrders[0]?.id || 'JT12215113001';
       const candidates = [
         ...(orderId ? [] : [mergeRule, 'merge check']),
         `yunyi split --order ${firstOverweight} --batches ${splitCtx?.suggestedBatches || 3} --constraints 4`,

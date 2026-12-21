@@ -74,9 +74,9 @@ export function RoleAView() {
 
   // Batch 4 interactive states
   const rate = useOrderRate(role === 'A' && tab === 'profit');
-  const [healthChartMode, setHealthChartMode] = useState<'energy' | 'review'>('energy');
+  const [healthChartMode, setHealthChartMode] = useState<'energy' | 'review' | 'models'>('energy');
   const [confirmedMaintIds, setConfirmedMaintIds] = useState<Record<string, boolean>>({});
-  const [profitTopMode, setProfitTopMode] = useState<'rate' | 'pricing' | 'compare' | 'models'>('rate');
+  const [profitTopMode, setProfitTopMode] = useState<'rate' | 'pricing' | 'compare'>('rate');
   const [profitBottomMode, setProfitBottomMode] = useState<'task4d' | 'baseline'>('task4d');
   const [verifyingProfit, setVerifyingProfit] = useState(false);
   const [farmerProfitPeriod, setFarmerProfitPeriod] = useState<'7d' | '30d' | 'all'>('7d');
@@ -417,6 +417,9 @@ export function RoleAView() {
     profit: 0,
   };
   const pas = analytics?.platformAnnualSummary;
+  const opening = analytics?.demoOpening;
+  const revenue = (pas?.totalRevenue ?? ms.settledRevenue) + (opening?.revenue ?? 0);
+  const tripNet = (pas?.totalTripNetIncome ?? 0) + (opening?.net ?? 0);
   const modelCosts = analytics?.modelCosts || [];
   const droneEconomics = analytics?.droneEconomics || [];
   const pickedCompareDrone =
@@ -568,11 +571,11 @@ export function RoleAView() {
               />
               <DigitalFlipCounter
                 label="平台累计总营收"
-                value={pas?.totalRevenue ?? ms.settledRevenue}
+                value={revenue} decimals={opening ? 2 : 0}
                 prefix="¥"
                 minDigits={4}
                 tone="green"
-                sub={`本年 ${pas?.totalSorties ?? ms.delivered} 架次 · 均单营收 ¥${fmt(
+                sub={`${opening ? "含演示期初 · " : ""}本年 ${pas?.totalSorties ?? ms.delivered} 架次 · 均单营收 ¥${fmt(
                   (pas?.totalSorties ?? ms.delivered) > 0
                     ? (pas?.totalRevenue ?? ms.settledRevenue) / (pas?.totalSorties ?? ms.delivered)
                     : 0,
@@ -986,9 +989,11 @@ export function RoleAView() {
                       <div className="dv-box" style={{ flex: '1.05 1 0', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                         <div className="dv-box-head">
                           <h3 className="dv-box-title">
-                            {healthChartMode === 'energy' ? '实时运行能耗趋势波形' : '换机成本复核'}
+                            {healthChartMode === 'models' ? '机型年固定成本' : healthChartMode === 'energy' ? '实时运行能耗趋势波形' : '换机成本复核'}
                           </h3>
                           <div className="dv-card-pills">
+                            <button type="button" className={`dv-pill-btn ${healthChartMode === 'models' ? 'on' : ''}`}
+                              onClick={() => setHealthChartMode('models')}>机型成本</button>
                             <button
                               type="button"
                               className={`dv-pill-btn ${healthChartMode === 'energy' ? 'on' : ''}`}
@@ -1006,7 +1011,33 @@ export function RoleAView() {
                           </div>
                         </div>
                         <div style={{ flex: '1 1 0', minHeight: healthChartMode === 'energy' ? 165 : 0, display: 'flex' }}>
-                          {healthChartMode === 'energy' ? (
+                          {healthChartMode === 'models' ? (
+                            <div style={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                              <div style={{ flex: '1 1 0', minHeight: 125, display: 'flex' }}>
+                                <HoloVerticalBars
+                                  items={modelCosts.map((m) => ({
+                                    label: m.model.replace(/^DJI\s+/i, ''),
+                                    value: Math.round(m.annualFixed),
+                                  }))}
+                                  unit="元/年"
+                                />
+                              </div>
+                              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                                {modelCosts.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="dv-pill-btn on"
+                                    onClick={() => {
+                                      setEditingModelCost({ ...modelCosts[0] });
+                                      setModelCostMsg('');
+                                    }}
+                                  >
+                                    ⚙ 编辑独立机型成本表
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ) : healthChartMode === 'energy' ? (
                             <HoloWaveChart
                               labels={(energyTrend.length ? energyTrend : [{ label: '08:00', actualWh: 420, nominalWh: 450 }]).map(
                                 (p) => p.label
@@ -1112,19 +1143,19 @@ export function RoleAView() {
               />
               <DigitalFlipCounter
                 label="累计单趟净收"
-                value={pas?.totalTripNetIncome ?? 0}
+                value={tripNet} decimals={opening ? 2 : 0}
                 prefix="¥"
                 minDigits={4}
-                tone={(pas?.totalTripNetIncome ?? 0) >= 0 ? 'green' : 'bad'}
-                sub={`均单净收 ¥${fmt(pas?.avgTripNetIncome ?? 0, 1)} · 报价 − 核算成本`}
+                tone={tripNet >= 0 ? 'green' : 'bad'}
+                sub={`${opening ? "含演示期初 · " : ""}均单净收 ¥${fmt(pas?.avgTripNetIncome ?? 0, 1)} · 报价 − 核算成本`}
               />
               <DigitalFlipCounter
                 label="平台累计总营收"
-                value={pas?.totalRevenue ?? ms.settledRevenue}
+                value={revenue} decimals={opening ? 2 : 0}
                 prefix="¥"
                 minDigits={4}
                 tone="cyan"
-                sub={`当月实收 ¥${fmt(ms.settledRevenue, 0)} · 应收 ¥${fmt(pas?.totalReceivable ?? ms.receivable, 0)}`}
+                sub={`${opening ? "含演示期初 · " : ""}当月实收 ¥${fmt(ms.settledRevenue, 0)} · 应收 ¥${fmt(pas?.totalReceivable ?? ms.receivable, 0)}`}
               />
               <DigitalFlipCounter
                 label={`农户${farmerProfitPeriod === '7d' ? '近7日' : farmerProfitPeriod === '30d' ? '近30日' : '累计'}净收益`}
@@ -1137,15 +1168,13 @@ export function RoleAView() {
             </div>
 
             <div className="dv-judge-grid2x2">
-              {/* TOP-LEFT: Dynamic Pricing / Single-Drone Scale / Model Costs */}
+              {/* TOP-LEFT: Dynamic Pricing / Single-Drone Scale */}
               <div className="dv-box" id="a-cost-compare" style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                 <div className="dv-box-head">
                   <h3 className="dv-box-title">
                     {profitTopMode === 'pricing' || profitTopMode === 'rate'
                       ? '预测速率与动态定价策略'
-                      : profitTopMode === 'compare'
-                        ? '单机动态成本摊薄对比'
-                        : '机型年固定成本 3D 能量柱'}
+                      : '单机动态成本摊薄对比'}
                   </h3>
                   <div className="dv-card-pills">
                     <button type="button" className={`dv-pill-btn ${profitTopMode === 'rate' ? 'on' : ''}`}
@@ -1164,13 +1193,7 @@ export function RoleAView() {
                     >
                       单机摊薄
                     </button>
-                    <button
-                      type="button"
-                      className={`dv-pill-btn ${profitTopMode === 'models' ? 'on' : ''}`}
-                      onClick={() => setProfitTopMode('models')}
-                    >
-                      机型成本
-                    </button>
+
                   </div>
                 </div>
 
@@ -1257,33 +1280,7 @@ export function RoleAView() {
                   </div>
                 )}
 
-                {profitTopMode === 'models' && (
-                  <div style={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <div style={{ flex: '1 1 0', minHeight: 125, display: 'flex' }}>
-                      <HoloVerticalBars
-                        items={modelCosts.map((m) => ({
-                          label: m.model.replace(/^DJI\s+/i, ''),
-                          value: Math.round(m.annualFixed),
-                        }))}
-                        unit="元/年"
-                      />
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                      {modelCosts.length > 0 && (
-                        <button
-                          type="button"
-                          className="dv-pill-btn on"
-                          onClick={() => {
-                            setEditingModelCost({ ...modelCosts[0] });
-                            setModelCostMsg('');
-                          }}
-                        >
-                          ⚙ 编辑独立机型成本表
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
+
               </div>
 
               <DemandForecast rate={rate} />

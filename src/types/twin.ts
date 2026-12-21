@@ -130,6 +130,8 @@ export interface DroneSnapshot {
 }
 
 export interface OrderItem {
+  displayId?: string;
+  sourceNumbers?: string[];
   id: string;
   from_port: string;
   to_port: string;
@@ -152,6 +154,7 @@ export interface OrderItem {
 }
 
 export interface AwaitingBOrder {
+  displayId?: string;
   combinedIds?: string[];
   combinedKg?: number;
   id: string;
@@ -256,7 +259,7 @@ export interface LedgerDevice {
 }
 
 export interface FarmerRecord {
-  canCredit?:boolean; creditLimit?:number; purposeBlock?:string;
+  canCredit?:boolean; creditLimit?:number; purposeBlock?:string; demoPurpose?:string;
   id: string;
   name: string;
   maskedPhone: string;
@@ -398,6 +401,7 @@ export interface AnalyticsPayload {
     avgUnitCost?: number;
     profit: number | null;
   };
+  demoOpening?: { net: number; revenue: number } | null;
   platformAnnualSummary?: PlatformAnnualSummary;
   modelCosts?: ModelCostItem[];
   droneEconomics?: DroneEconomicsItem[];
@@ -536,6 +540,7 @@ export interface DHourlyItem {
 }
 
 export interface D1OverviewPayload {
+  exceptionTimes: { replacementSec: number | null; splitSec: number | null; landMinutes: number | null };
   level1: {
     ordersToday: number;
     deliveredToday: number;
@@ -567,6 +572,7 @@ export interface D1OverviewPayload {
 }
 
 export interface D2Item {
+  displayId?: string;
   id: string;
   source?: string;
   route: string;
@@ -612,6 +618,7 @@ export interface D2WorkbenchPayload {
 }
 
 export interface D3ReconcilePayload {
+  archive: { total: number; rows: { orderId: string; droneId: string; systemId: string; status: string; updatedAt: string }[] };
   reconcile: {
     orders: number;
     totalReceivable: number;
@@ -855,6 +862,7 @@ export interface MergeSuggestionCheck {
 }
 
 export interface MergeSuggestionOrderBrief {
+  displayId?: string;
   id: string;
   fromPort: string;
   toPort: string;
@@ -903,6 +911,7 @@ export interface MergeSuggestionItem {
     maxPayloadKg: number;
     loadFactorPct: number;
   };
+  admission?: MergeSuggestionCheck;
   checks: Record<string, MergeSuggestionCheck>;
   canMerge: boolean;
   rejectReason: string | null;

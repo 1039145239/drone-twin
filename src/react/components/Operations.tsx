@@ -17,6 +17,7 @@ const stamp = (v: string) =>
   });
 const initial = () => ({
   seed: Date.now(),
+  numbers: [] as string[],
   day: new Date(Date.now() + 28800000).toISOString().slice(0, 10),
   hour: Math.min(24, Math.max(18, new Date(Date.now() + 28800000).getUTCHours() + 2)),
   threshold: 10,
@@ -37,7 +38,7 @@ const initial = () => ({
 });
 type State = ReturnType<typeof initial>;
 type Batch = ReturnType<typeof planBatch>;
-const key = 'ops-demo-v3';
+const key = 'ops-demo-v4';
 function readState(ports: PortItem[]): State {
   try {
     const stored = JSON.parse(sessionStorage.getItem(key) || 'null');
@@ -168,7 +169,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
   useEffect(() => {
     if (models.length && !models.some(([cap]) => cap === s.cap) && !s.count) update({ cap: models[0][0] });
   }, [models.length]);
-  async function send(action: 'prepare' | 'write' | 'transfer' | 'late' | 'forecast', patch: Partial<State> = {}) {
+  async function send(action: 'receive' | 'prepare' | 'write' | 'transfer' | 'late' | 'forecast', patch: Partial<State> = {}) {
     if (busy) return;
     const config = { ...s, ...patch };
     wait(true);
@@ -180,6 +181,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw Error(data.error || data.message || '保存失败，请重试');
+      if (action === 'receive') update({ numbers: data.numbers, running: true, sourceCap: s.cap });
       if (action === 'prepare') {
         update(patch);
         select([]);
@@ -310,7 +312,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
               <button
                 className="dv-glow-btn ops-hero-btn"
                 disabled={busy || !models.length || s.running || s.count === 34}
-                onClick={() => update({ running: true, sourceCap: s.cap })}
+                onClick={() => send('receive', {sourceCap: s.cap})}
               >
                 <span className="ops-play-ico" aria-hidden="true">{s.running ? '◉' : s.count === 34 ? '✓' : '▶'}</span>
                 {s.running ? '正在接收实时订单…' : s.count === 34 ? '接收完成' : '开始接收订单'}
@@ -341,7 +343,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                           <span className="ops-ch-pill">{o.channel}</span>
                         </td>
                         <td>{o.kg != null ? `${o.kg} kg` : <span className="badge bad">缺失</span>}</td>
-                        <td>{o.dest}{o.extra.priorityBatch && <small> · {o.extra.cargoName}</small>}</td>
+                        <td>{o.dest}{o.extra.priorityBatch && <small> · {o.extra.cargoName}{o.extra.operationRadiusKm ? ' · 半径 10 km' : ''}{o.extra.purposeBlocked ? ' · 用途拦截' : ''}</small>}</td>
                         <td>
                           <span className={o.wave === 2 ? 'ops-tier-next' : 'ops-tier-today'}>
                             {o.wave === 2 ? '次日达' : '当日达'}
@@ -635,7 +637,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                               </td>
                               <td>{o.kg} kg</td>
                               <td className={!ff.length ? 'gold' : canMergePeer ? 'ops-can-merge' : ''}>
-                                {!ff.length ? '超重待拆' : canMergePeer ? '可合并' : '可执行'}
+                                {o.extra.purposeBlocked ? <span className="badge bad">用途拦截</span> : !ff.length ? '超重待拆' : canMergePeer ? '可合并' : '可执行'}
                               </td>
                             </tr>
                           );
@@ -873,7 +875,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                         <tr key={o.id}>
                           <td>{o.id}</td>
                           <td>{o.crop}</td>
-                          <td>{o.dest}{o.extra.priorityBatch && <small> · {o.extra.cargoName}</small>}</td>
+                          <td>{o.dest}{o.extra.priorityBatch && <small> · {o.extra.cargoName}{o.extra.operationRadiusKm ? ' · 半径 10 km' : ''}{o.extra.purposeBlocked ? ' · 用途拦截' : ''}</small>}</td>
                           <td>{stamp(o.promise_time)}</td>
                           <td>{actual(o)}</td>
                           <td className={late(o.id) ? 'red' : s.enabled ? 'green' : ''}>
@@ -890,7 +892,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                                     o.kg + ' kg',
                                     '承诺 ' + stamp(o.promise_time),
                                     '演示送达 ' + actual(o),
-                                    ...flights.filter((f) => f.ids.includes(o.id)).map((f) => f.task),
+                                    ...flights.filter((f) => f.ids.includes(o.id)).map((f) => f.id),
                                   ].join('\n'),
                                   { title: o.id },
                                 )
@@ -993,7 +995,7 @@ export function OpsQueue({ dispatch = false }: { dispatch?: boolean }) {
                     <br />
                     {batch.flights
                       .filter((f) => f.ids.includes(o.id))
-                      .map((f) => f.task + ' ' + f.kg + 'kg')
+                      .map((f) => f.id + ' ' + f.kg + 'kg')
                       .join(' / ')}
                   </p>
                 ))}

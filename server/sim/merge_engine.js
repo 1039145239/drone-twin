@@ -1,3 +1,4 @@
+const orderNumbers = require('../order_numbers');
 const { query } = require('../db');
 const { AppError } = require('../lib/errors');
 const { evaluateCargoPurpose } = require('../../shared/compliance.mjs');
@@ -15,7 +16,7 @@ const {
   dispatchConflict,
 } = require('./state');
 const { haversine, planSafePath } = require('./pathfinding');
-const { assign, getDispatchOrder, getMaxApprovedPayloadKg, scoreCandidates } = require('./dispatch_engine');
+const { checkAdmission, assign, getDispatchOrder, getMaxApprovedPayloadKg, scoreCandidates } = require('./dispatch_engine');
 
 function resolveOverrideFlag(order, droneId, mode) {
   const cands = scoreCandidates({...order,confirmStatus:'confirmed'}, { mode });
@@ -136,6 +137,7 @@ function formatOrderBrief(o) {
   const svc = String(o.extra?.serviceType || 'lift');
   return {
     id: o.id,
+    displayId: orderNumbers.displayId(o.id),
     fromPort: o.from_port,
     toPort: o.to_port,
     fromName: fp?.name || o.from_port,
@@ -153,7 +155,12 @@ function createMergeContext() {
   const now = Date.now();
   const paths = new Map();
   const slots = new Map();
+  const admissions = new Map();
   return {
+    eligible(order, id) {
+      if (!admissions.has(order)) admissions.set(order, checkAdmission(order).eligible);
+      return admissions.get(order).has(id);
+    },
     now,
     segment(from, to, first) {
       const key = [from.lat, from.lon, to.lat, to.lon, first].join(',');
@@ -316,6 +323,14 @@ function evaluateCandidateChain(context, {
     },
   };
   const rejectReasons = Object.values(checks).filter(check => !check.ok).map(check => check.label + '：' + check.detail);
+  const members = [primaryOrder, secondaryOrder, ...additional].filter(Boolean);
+  const rejected = members.filter(o => !context.eligible(o, drone.id));
+  const admission = {
+    ok: !rejected.length, label: '合规闸门',
+    detail: rejected.length ? rejected.map(o => o.id).join('、') + ' 未通过用途、空域或机体资质核验'
+      : members.length + ' 单用途合规 · 空域适飞 · UOM 实名及持证通过',
+  };
+  if (!admission.ok) rejectReasons.unshift(admission.detail);
   const canMerge = !rejectReasons.length;
   const pairKey = `${mergeType}:${primaryOrder ? primaryOrder.id : drone.id}:${secondaryOrder.id}:${drone.id}` + additional.map(o=>'+'+o.id).join('');
   return {
@@ -355,6 +370,7 @@ function evaluateCandidateChain(context, {
       maxPayloadKg,
       loadFactorPct,
     },
+    admission,
     checks,
     canMerge,
     rejectReason: rejectReasons.join('；') || null,
@@ -391,6 +407,13 @@ function computeMergeSuggestions(opts = {}) {
   const selected = opts.orderIds && new Set(opts.orderIds);
   if (selected && (selected.size !== opts.orderIds.length || selected.size > state.mergeMaxOrders))
     throw new AppError('拼单数量不符合当前规则', 409);
+  if (selected) {
+    for (const o of state.orders) {
+      if (!selected.has(o.id)) continue;
+      const purpose = evaluateCargoPurpose(o);
+      if (!purpose.ok) throw new AppError(o.id + ' 合规闸门 · ' + purpose.reason, 409);
+    }
+  }
   const pendingValid = state.orders.filter((o) =>
     (!selected || selected.has(o.id)) &&
     o.status === 'pending' &&

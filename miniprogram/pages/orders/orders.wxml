@@ -18,7 +18,7 @@
 
     <view class="card ocard" wx:for="{{list}}" wx:key="id">
       <view class="otop">
-        <text class="osvc">{{item.serviceLabel}} #{{item.id}}</text>
+        <text class="osvc">{{item.serviceLabel}} #{{item.displayId || item.id}}</text>
         <text class="obadge {{item.badgeCls}}">{{item.badgeTxt}}</text>
       </view>
       <view class="obody">
@@ -30,6 +30,10 @@
           <text wx:elif="{{item.serviceType==='patrol'}}">植保巡田 {{item.acreage || 15}} 亩</text>
           <text wx:else>{{item.acreage || 10}} 亩</text>
           <text wx:if="{{item.droneId}}"> · 派单机体 {{item.droneId}}</text>
+        </view>
+        <view wx:if="{{item.demoBatch}}" class="ometa">
+          <view wx:if="{{item.serviceType==='patrol'}}">{{item.weightKg}} kg {{item.operationRadiusKm ? ' · 作业半径 ' + item.operationRadiusKm + ' km' : ''}}</view>
+          <view class="{{item.purposeBlocked ? 'purpose-block' : ''}}">{{item.flightText}}</view>
         </view>
         <view class="ometa" wx:if="{{item.financeText}}">{{item.financeText}}</view>
         <view wx:if="{{item.status==='land_transfer' || item.isLandTransfer}}" style="margin-top:12rpx;padding:14rpx 16rpx;border-radius:14rpx;background:#fff4e6;border:1px solid #ff9c3b;color:#9a3c00;font-size:23rpx;line-height:1.5;">
@@ -44,7 +48,7 @@
           <text class="otrack-go">实时位置 ›</text>
         </view>
       </view>
-      <view class="ofoot">
+      <view class="ofoot" wx:if="{{!item.demoBatch}}">
         <text class="oprice">¥{{item.amount}}</text>
         <view class="obtns">
           <button wx:if="{{item.canCancel}}" class="sbtn" data-id="{{item.id}}" bindtap="onCancel">取消</button>

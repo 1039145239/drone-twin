@@ -12,7 +12,7 @@
     show-location="{{false}}"
   >
     <cover-view class="hud-pill" wx:if="{{order}}">
-      <cover-view class="hud-title">{{order.serviceLabel}} #{{order.id}}</cover-view>
+      <cover-view class="hud-title">{{order.serviceLabel}} #{{order.displayId || order.id}}</cover-view>
       <cover-view class="hud-dist">{{distBadge}}</cover-view>
     </cover-view>
   </map>

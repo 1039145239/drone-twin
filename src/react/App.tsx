@@ -93,6 +93,14 @@ function PresentationHotkeys() {
   const authUser = useTwinSelector((s) => s.authUser);
   const authGateOpen = useTwinSelector((s) => s.authGateOpen);
 
+  const presenting = !!authUser && !authGateOpen && role === 'C';
+  React.useLayoutEffect(() => {
+    if (!presenting) return;
+    document.body.classList.add(...DEMO_HIDE_CLASSES);
+    window.dispatchEvent(new CustomEvent('twin:demo-hide-ai'));
+    return () => document.body.classList.remove(...DEMO_HIDE_CLASSES);
+  }, [presenting]);
+
   useEffect(() => {
     if (typeof document === 'undefined') return;
     if (!authUser || authGateOpen) {

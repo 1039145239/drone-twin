@@ -1,3 +1,4 @@
+const orderNumbers = require('../order_numbers');
 const { query, transaction } = require('../db');
 const { randomUUID } = require('node:crypto');
 const sim = require('../sim');
@@ -42,7 +43,7 @@ async function handleExportRequest({ type: category, from = '', to = '', preview
     actor: 'B岗运营',
     actionType: 'export_report',
     targetId: type,
-    summary: `导出${type === 'settlement' ? '结算流水' : '运营日报'} CSV（${result.notice}）`,
+    summary: `导出${type === 'settlement' ? '结算流水' : type === 'archive' ? '订单留痕归档' : '运营日报'} CSV（${result.notice}）`,
     meta: { type, from, to, totalRows: result.totalRows, exportedRows: result.exportedRows, capped: result.capped },
   });
 
@@ -321,13 +322,13 @@ const postRoutes = {
     if (!from || !to) throw new AppError('演练站点未就绪', 409);
     // 两单同一取送站点，使用同一批次隔离其他演练，全部落库后才同时入池。
     const orders = ['lift', 'downlink'].map((serviceType, i) => ({
-      id: nextOrderId(),
+      id: orderNumbers.issueNumbers()[0],
       from_port: from.id, to_port: to.id, weight_kg: i ? 6 : 24,
       priority: 'normal', status: 'pending', confirmStatus: 'confirmed', hold: true,
       paymentStatus: 'unpaid', dispatchMode: sim.state.defaultDispatchMode,
       created_at: new Date().toISOString(),
       extra: {
-        source: 'c_demo', serviceType, batch, farmerPhone: '—', plotName: to.name,
+        systemId: nextOrderId(), source: 'c_demo', serviceType, batch, farmerPhone: '—', plotName: to.name,
         farmerName: i ? '顺路下行农户' : '彭城坝合作社', cargoName: i ? '种子' : '柑橘农产品',
         ...(i ? { isDownlinkParcel: true, parcelClass: '普通包裹' } : {}),
       },

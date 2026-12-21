@@ -46,7 +46,11 @@ Page({
         else if (o.status === 'cancelled') { badgeCls = 'st-d'; badgeTxt = '已取消'; }
         else if (o.status === 'partial') { badgeCls = 'st-c'; badgeTxt = '合运部分取消 · 待处理'; }
         else if (o.isCreditPending) { badgeCls = 'st-c'; badgeTxt = '挂账待结'; }
-        const isTrackable = o.isActive || o.status === 'partial';
+        if (o.demoBatch) {
+          badgeTxt = o.stageLabel;
+          if (o.purposeBlocked) badgeCls = 'purpose-block';
+        }
+        const isTrackable = !o.demoBatch && (o.isActive || o.status === 'partial');
         const distText = o.distToDestM != null
           ? (o.distToDestM >= 1000 ? `${(o.distToDestM / 1000).toFixed(2)}km` : `${Math.round(o.distToDestM)}m`)
           : '';

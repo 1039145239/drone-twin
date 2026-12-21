@@ -1055,3 +1055,23 @@ body[data-role='C'] .unit-card:hover {
   font-size: 12px;
   color: #e6fbff;
 }
+
+.ops-response-times {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: clamp(11px, .84vw, 14px);
+  color: #bad1e9;
+}
+.ops-response-times b, .ops-response-times strong { color: #71ebff; }
+.ops-order-archive { overflow: auto; min-height: 0; }
+.ops-order-archive .wb-table :is(th,td) {
+  white-space: nowrap;
+  padding: 5px 7px;
+  font-size: clamp(10px,.79vw,13px);
+  font-variant-numeric: tabular-nums;
+}
+.ops-order-archive td:first-child { color:#90e8fe; font-family: Consolas, monospace; }

@@ -87,10 +87,10 @@ function buildNaturalSsml(rawText) {
 
   // 在中文句号、分号、逗号处插入自然呼吸停顿，消除机械连读感
   const escaped = escapeXml(cleaned)
-    .replace(/([。！？])/g, '$1<break time="220ms"/>')
-    .replace(/([，；、])/g, '$1<break time="110ms"/>');
+    .replace(/([。！？])/g, '$1<break time="125ms"/>')
+    .replace(/([；：])/g, '$1<break time="75ms"/>');
 
-  return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN"><prosody rate="0.96" pitch="+1%">${escaped}</prosody></speak>`;
+  return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN"><prosody rate="1.01" pitch="+3%">${escaped}</prosody></speak>`;
 }
 
 function cacheSet(key, buf) {

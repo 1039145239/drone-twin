@@ -60,7 +60,7 @@ export function RoleDView() {
   const [noticeMsg, setNoticeMsg] = useState('');
 
   // D3 Export state
-  const [exportType, setExportType] = useState('daily');
+  const [exportType, setExportType] = useState('archive');
   const [exportFrom, setExportFrom] = useState('');
   const [exportTo, setExportTo] = useState('');
   const [exportPreview, setExportPreview] = useState<ExportPreview | null>(null);
@@ -479,6 +479,12 @@ export function RoleDView() {
                       )}
                     </div>
 
+                    <div className="dv-box ops-response-times">
+                      <strong>C 岗异常处理</strong>
+                      <span>爽约补派 <b>{d1.exceptionTimes?.replacementSec ?? '—'}</b> 秒</span>
+                      <span>超载拆单 <b>{d1.exceptionTimes?.splitSec ?? '—'}</b> 秒</span>
+                      <span>熔断转陆运 <b>{d1.exceptionTimes?.landMinutes ?? '—'}</b> 分钟</span>
+                    </div>
                     <div className="dv-box dv-status-strip">
                       <div className="dv-status-msg">
                         <span className="badge ok">系统总控结论</span>
@@ -739,7 +745,7 @@ export function RoleDView() {
                                       }
                                     }}
                                   />
-                                  <b style={{ color: '#7ef9ff', fontSize: 13.5 }}>{x.id}</b>
+                                  <b style={{ color: '#7ef9ff', fontSize: 13.5 }}>{x.displayId || x.id}</b>
                                   <span className={`badge ${x.source === 'd_live' ? 'info' : 'ok'}`}>
                                     {x.source === 'd_live' ? 'D直播' : '小程序'}
                                   </span>
@@ -765,7 +771,7 @@ export function RoleDView() {
                       <div className="dv-box" style={{ display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0 }}>
                         <div className="dv-box-head">
                           <h3 className="dv-box-title">02 结算单全息拆账仪</h3>
-                          <span className="dv-mini-pill cyan">{activeD2 ? `${activeD2.id} · ${activeD2.serviceType}` : '未选中订单'}</span>
+                          <span className="dv-mini-pill cyan">{activeD2 ? `${activeD2.displayId || activeD2.id} · ${activeD2.serviceType}` : '未选中订单'}</span>
                         </div>
                         {activeD2 ? (
                           <div className="dv-d2-inspect-grid" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
@@ -1031,16 +1037,17 @@ export function RoleDView() {
                       {/* BOTTOM-RIGHT: Export Center + Audit Log Stream */}
                       <div className="dv-box" style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                         <div className="dv-box-head">
-                          <h3 className="dv-box-title">04 报表导出与全局审计留痕</h3>
-                          <span className="badge info">最新 {(d3.auditLogs || []).length} 条</span>
+                          <h3 className="dv-box-title">04 报表导出与订单留痕归档</h3>
+                          <span className="badge info">共 {d3.archive?.total ?? 0} 条</span>
                         </div>
                         <div className="dv-export-controls">
                           <select
                             id="d-exp-type"
                             className="dv-cyber-input"
                             value={exportType}
-                            onChange={(e) => setExportType(e.target.value)}
+                            onChange={(e) => {setExportType(e.target.value); setExportPreview(null);}}
                           >
+                            <option value="archive">订单归档</option>
                             <option value="daily">运营日报</option>
                             <option value="settlement">资金流水</option>
                           </select>
@@ -1050,7 +1057,7 @@ export function RoleDView() {
                             className="dv-cyber-input"
                             value={exportFrom}
                             title="开始日期"
-                            onChange={(e) => setExportFrom(e.target.value)}
+                            onChange={(e) => {setExportFrom(e.target.value); setExportPreview(null);}}
                           />
                           <input
                             type="date"
@@ -1058,7 +1065,7 @@ export function RoleDView() {
                             className="dv-cyber-input"
                             value={exportTo}
                             title="结束日期"
-                            onChange={(e) => setExportTo(e.target.value)}
+                            onChange={(e) => {setExportTo(e.target.value); setExportPreview(null);}}
                           />
                           <button
                             type="button"
@@ -1123,24 +1130,20 @@ export function RoleDView() {
                             </div>
                           </div>
                         ) : (
-                          <div className="dv-scroll-list">
-                            {(d3.auditLogs || []).slice(0, 12).map((a, idx) => (
-                              <div key={`${a.ts}-${idx}`} className="dv-audit-row">
-                                <div className="dv-audit-row-top">
-                                  <span className="dv-audit-time">
-                                    {new Date(a.ts).toLocaleTimeString('zh-CN', { hour12: false })}
-                                  </span>
-                                  <b style={{ color: '#e6f8ff', fontSize: 12.5 }}>{a.actor}</b>
-                                  <span className="badge info" style={{ marginLeft: 'auto' }}>
-                                    {a.action_type}
-                                  </span>
-                                </div>
-                                <div className="dv-audit-row-desc">
-                                  {a.summary}
-                                  {a.batch_id ? ` · 批次 ${a.batch_id}` : ''}
-                                </div>
-                              </div>
-                            ))}
+                          <div className="dv-scroll-list ops-order-archive">
+                            <table className="wb-table wb-table-compact">
+                              <thead><tr><th>订单号</th><th>无人机编号</th><th>订单状态</th><th>更新时间</th></tr></thead>
+                              <tbody>
+                                {d3.archive?.rows.map(r => (
+                                  <tr key={r.systemId + r.orderId} title={'系统单号 ' + r.systemId}>
+                                    <td>{r.orderId}</td><td>{r.droneId}</td>
+                                    <td><span className={'badge ' + (r.status === '已送达' ? 'ok' : r.status === '用途拦截' ? 'bad' : r.status === '待接单' ? 'warn' : 'info')}>{r.status}</span></td>
+                                    <td>{r.updatedAt}</td>
+                                  </tr>
+                                ))}
+                                {!d3.archive?.rows.length && <tr><td colSpan={4}>暂无归档订单</td></tr>}
+                              </tbody>
+                            </table>
                           </div>
                         )}
                       </div>

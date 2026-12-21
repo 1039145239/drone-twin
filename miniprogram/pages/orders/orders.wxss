@@ -36,3 +36,5 @@
 .sbtn { font-size: 22rpx; padding: 0 22rpx; height: 54rpx; line-height: 54rpx; border-radius: 999rpx; background: #fff; border: 1rpx solid rgba(11,59,54,0.16); margin: 0; }
 .sbtn.pine { background: #0b3b36; color: #fff; border-color: #0b3b36; }
 .sbtn.amber { background: #e67e22; color: #fff; border-color: #e67e22; }
+
+.ocard .purpose-block{color:#ba1a29;background:#ffeded;border-radius:8rpx;padding:4rpx 10rpx;font-weight:700}

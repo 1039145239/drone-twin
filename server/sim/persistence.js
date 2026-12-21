@@ -1,3 +1,4 @@
+const orderNumbers = require('../order_numbers');
 const { query, transaction, orderTransaction } = require('../db');
 const { patrolTask } = require('../../shared/operations.mjs');
 const { checkProfileCompleteness } = require('../analytics');
@@ -457,6 +458,7 @@ async function refreshOpenOrders(recoverOrphans = false) {
       }
       state.orders.push({
         id: o.id,
+        displayId: orderNumbers.displayId(o.id),
         from_port: o.from_port,
         to_port: o.to_port,
         weight_kg: Number(o.weight_kg),
@@ -780,6 +782,8 @@ function snapshot() {
     }
     return {
       ...o,
+      displayId: orderNumbers.displayId(o.id),
+      sourceNumbers: orderNumbers.origins(o.extra),
       fromName: fp?.name || o.from_port,
       toName: tp?.name || o.to_port,
       needsSplitConfirm,
@@ -817,13 +821,14 @@ function snapshot() {
       const tp = state.ports.get(o.to_port);
       return {
         id: o.id,
+        displayId: orderNumbers.displayId(o.id),
         from_port: o.from_port,
         to_port: o.to_port,
         fromName: fp?.name || o.from_port,
         toName: tp?.name || o.to_port,
         weight_kg: o.weight_kg,
-        combinedIds: d?.mergeIds?.length > 1 ? d.mergeIds :
-          (o.extra?.originIds?.length > 1 ? o.extra.originIds : []),
+        combinedIds: d?.mergeIds?.length > 1 ? d.mergeIds.map(orderNumbers.displayId) :
+          (o.extra?.originIds?.length > 1 ? orderNumbers.origins(o.extra) : []),
         combinedKg: o.extra?.flightWeightKg || o.weight_kg,
         droneId: o.assignedDrone,
         taskId: d?.taskId,
@@ -1178,6 +1183,7 @@ function getLedger() {
 }
 
 async function start() {
+  await orderNumbers.restoreNumbers(query);
   await loadDispatchControl();
   await loadStatic({ recoverOrphans: true });
   log.info({ ports: state.ports.size, drones: state.drones.size }, 'simulation loaded');

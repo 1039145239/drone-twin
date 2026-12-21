@@ -56,7 +56,6 @@ export function AgentLinkDialog({ link, onConfirm, onClose, onHide }: Props) {
       <form onSubmit={e => { e.preventDefault(); confirm(); }}>
         <header>
           <h2 id="agent-link-title">置入 AI 智能体</h2>
-          <span className="ya-link-demo">演示</span>
           <button className="ya-link-close" type="button" aria-label="关闭窗口" onClick={onClose}>
             <svg width="18" height="18" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
               <path d="M4 4l12 12M4 16L16 4" />

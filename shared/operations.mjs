@@ -17,7 +17,7 @@ export function canConsolidate(order) {
   return !order.extra.priorityBatch || citrusIds.includes(order.n);
 }
 
-export function receive(seed, cap, ports) {
+export function receive(seed, cap, ports, numbers = []) {
   const [base, ...sites] = ports;
   if (!base || sites.length < 2) return [];
   // 保留原来的 3 组重复、2 单异常、超重拆单及 NY001–003 合单演练。
@@ -30,6 +30,7 @@ export function receive(seed, cap, ports) {
     (p.lat == null || town.lat == null || logicalRouteKm(town, p) <= 7.8));
   const medicine = destinations[seed % destinations.length] || wu;
   const rows = [];
+  let otherChannel = 0;
   for (let n = 1; n <= 34; n++) {
     const ref = { 7: 3, 17: 13, 28: 24 }[n];
     const group = n <= 3;
@@ -45,8 +46,8 @@ export function receive(seed, cap, ports) {
           : Math.min(cap, 20 + ((Math.imul((seed ^ (n * 2654435761)) >>> 0, 1597334677) >>> 0) % 11));
     const row = {
       n,
-      id: 'NY' + String(n).padStart(3, '0'),
-      channel: channels[(n - 1) % 4],
+      id: numbers[n - 1] || 'NY' + String(n).padStart(3, '0'),
+      channel: '',
       kg,
       crop,
       wave,
@@ -73,6 +74,20 @@ export function receive(seed, cap, ports) {
           : { cargoName, serviceType: parcel ? 'downlink' : 'lift', priorityBatch: true },
       });
     }
+    if (n === 25 || n === 26) {
+      const blocked = n === 25;
+      const target = blocked ? liu : wu;
+      const cargoName = blocked ? '商业建筑砂石' : '植保巡田';
+      Object.assign(row, {
+        from: town.id, to: target.id, dest: target.name,
+        plot: target.name + ' · ' + (blocked ? '合作社顺带交来的建材单' : '植保巡田 · 半径 10 km'),
+        wave: 0, kg: blocked ? 30 : 15, crop: cargoName,
+        extra: blocked
+          ? { priorityBatch: true, cargoName, serviceType: 'lift', purposeBlocked: true, farmerName: '合作社顺带交来的建材单' }
+          : { priorityBatch: true, cargoName, serviceType: 'patrol', acreage: 18, operationRadiusKm: 10 },
+      });
+    }
+    row.channel = row.extra.priorityBatch ? '小程序' : channels[[0, 2, 3][otherChannel++ % 3]];
     rows.push(ref ? { ...rows[ref - 1], id: row.id, n, minute: row.minute, channel: row.channel } : row);
   }
   return rows;
@@ -84,7 +99,9 @@ export function clean(rows) {
     const match = valid.find(
       (p) => p.phone === o.phone && p.plot === o.plot && Math.abs(o.minute - p.minute) <= 30,
     );
-    if (!o.kg || !evaluateCargoPurpose(o).ok)
+    // 违规演示件仅保留为待拦截的审核记录，禁止用于合单或派飞。
+    const inspectionOnly = o.n === 25 && o.extra?.purposeBlocked === true && o.extra.cargoName === '商业建筑砂石';
+    if (!o.kg || (!inspectionOnly && !evaluateCargoPurpose(o).ok))
       logs.push({ bad: true, text: '第' + o.n + '单 · ' + (!o.kg ? '重量为空' : '用途违规') + '，打回' });
     else if (match)
       logs.push({
@@ -98,7 +115,7 @@ export function clean(rows) {
 }
 export function planBatch(config, ports) {
   const { seed, cap, groups, split, hour, day } = config;
-  const rows = receive(seed, config.sourceCap || cap, ports);
+  const rows = receive(seed, config.sourceCap || cap, ports, config.numbers);
   const { valid, logs } = clean(rows);
   if (!rows.length) return { rows, orders: [], logs, flights: [] };
   // 与 delivery_order.weight_kg 的两位小数精度一致，避免浮点余数生成 0 kg 架次。

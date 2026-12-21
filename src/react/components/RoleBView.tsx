@@ -858,7 +858,7 @@ export function RoleBView() {
                           onClick={() => twinStore.pickDrone(bo.droneId)}
                           title="点击查看单机遥测与 3D 位置"
                         >
-                          📥 {bo.droneId} · {bo.id}
+                          📥 {bo.droneId} · {bo.displayId || bo.id}
                         </button>
                         <span className="badge info">七项翻牌核验</span>
                       </div>
@@ -1128,7 +1128,7 @@ export function RoleBView() {
                     <span className="badge info">七项翻牌核验</span>
                   </div>
                   <div className="muted small" style={{ marginBottom: 6 }}>
-                    {bo.id} · {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} ({bo.combinedKg ?? bo.weight_kg}kg · 耗电{bo.estBatteryPct || 0}%)
+                    {bo.displayId || bo.id} · {bo.fromName || bo.from_port} → {bo.toName || bo.to_port} ({bo.combinedKg ?? bo.weight_kg}kg · 耗电{bo.estBatteryPct || 0}%)
                   </div>
                   <div style={{ fontSize: 10, color: '#b8f0d0', marginBottom: 6 }}>
                     电量 {bo.batteryPct}%{bo.batteryOk ? '✓' : '✗'} · 健康 {bo.healthScore}

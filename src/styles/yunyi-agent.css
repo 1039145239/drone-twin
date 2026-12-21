@@ -36,7 +36,6 @@ body.nfz-drawing-overlay #yunyi-agent-drawer {
 }
 .ya-link header { padding: 18px 24px; border-bottom: 1px solid #92ccff26; }
 .ya-link h2 { font-size: 20px; letter-spacing: .04em; margin: 0; }
-.ya-link-demo { border: 1px solid #58caff52; background: #3597cc22; color: #84ddff; border-radius: 5px; padding: 1px 8px; font-size: 12px; }
 .ya-link section { padding: 24px 28px; }
 .ya-link-agent { gap: 18px; padding-left: 6px; margin-bottom: 26px; }
 .ya-link-agent .ya-orb-globe { transform: scale(1.22); }

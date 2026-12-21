@@ -989,7 +989,7 @@ export function RoleCView() {
                   <div key={key} className="b-confirm-card">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                       <b style={{ color: '#ffd18a', fontSize: 11.5 }}>
-                        {bo.id} · 待 {bo.droneId} D岗出库核验
+                        {bo.displayId || bo.id} · 待 {bo.droneId} D岗出库核验
                       </b>
                       <span className="badge info">七项翻牌核验中</span>
                     </div>
@@ -1078,10 +1078,10 @@ export function RoleCView() {
                 const isDemo = ex.source === DEMO_ORDER_SOURCE;
                 const src = ex.source === 'miniapp' ? '小程序' : ex.source === 'd_live' ? 'B岗直播' : '调度';
                 const srcCls = ex.source === 'miniapp' ? 'info' : ex.source === 'd_live' ? 'warn' : 'ok';
-                const receiver = isDemo && ex.purposeBlocked ? '合作社顺带交来的建材单' : String(ex.farmerName || ex.receiverName || '彭城坝农户');
+                const receiver = ex.purposeBlocked ? '合作社顺带交来的建材单' : String(ex.farmerName || ex.receiverName || '彭城坝农户');
                 const phone = String(ex.farmerPhone || '180****6521');
                 const cargo = String(ex.cargoName || ex.material || ex.crop || svc);
-                const sourceIds = Array.isArray(ex.originIds) ? ex.originIds : [];
+                const sourceIds = o.sourceNumbers ?? (Array.isArray(ex.originIds) ? ex.originIds : []);
                 const grouped = sourceIds.length > 1;
                 const scaleTxt = grouped ? `合计 ${o.weight_kg} kg` : ex.serviceType === 'patrol' && ex.priorityBatch ? `${o.weight_kg}kg · ${ex.acreage}亩` : ex.acreage ? `${ex.acreage}亩` : `${o.weight_kg}kg`;
                 const isPointToPoint = !ex.serviceType || ex.serviceType === 'lift' || ex.serviceType === 'downlink' || ex.priorityBatch === true;
@@ -1155,16 +1155,17 @@ export function RoleCView() {
                       <small style={{ color: '#54bcff', whiteSpace: 'nowrap' }}>优先派单</small></div>}
                     <div className="c-order-top">
                       {!isDemo && !medicine && <span className={`badge ${srcCls}`}>{ex.source === 'ops_demo' ? 'B岗' : src}</span>}
+                      {Boolean(ex.purposeBlocked) && <span className="badge bad">用途拦截</span>}
                       {isDownlinkOrder && <span className="badge ok" style={{ fontSize: 10 }}>顺路下行</span>}
                       {ex.serviceType === 'patrol' && <span className="badge info" style={{ fontSize: 10 }}>植保巡田{ex.operationRadiusKm === 10 && ' · 10 km'}</span>}
-                      <b className="c-order-id" title={o.id}>{o.id}</b>
+                      <b className="c-order-id" title={o.displayId || o.id}>{o.displayId || o.id}</b>
                       <span className={`badge ${stCls}`} style={{ marginLeft: 'auto' }}>
                         {matchFailure ? '撮合失败' : isUnconfirmed ? '待人工确认' : chainTxt}
                       </span>
                     </div>
                     {grouped && <span className="badge info">拼载单 · {sourceIds.length} 单</span>}{' '}
                     {Boolean(ex.promise_time) && <div className="badge info">
-                      {String(ex.wave)} · {!grouped && `${sourceIds.join(',')} · `}承诺 {new Date(String(ex.promise_time)).toLocaleString('zh-CN')}
+                      {String(ex.wave)} · 承诺 {new Date(String(ex.promise_time)).toLocaleString('zh-CN')}
                     </div>}
                     {grouped && <div className="c-order-origins">{sourceIds.join(' · ')}</div>}
                     <div className="c-order-route">

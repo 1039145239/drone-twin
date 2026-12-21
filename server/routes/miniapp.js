@@ -1,3 +1,4 @@
+const orderNumbers = require('../order_numbers');
 const { query } = require('../db');
 const sim = require('../sim');
 const { DISTANCE_SCALE } = require('../../shared/pricing.mjs');
@@ -192,7 +193,6 @@ const getRoutes = {
       : [];
     const billingById = new Map(billing.map((order) => [order.id, order]));
     const items = [];
-    let activeCount = 0;
     let creditCount = 0;
     let creditAmount = 0;
     let unpaidCount = 0;
@@ -226,7 +226,6 @@ const getRoutes = {
       const isActive = isLandTransfer || progress.inProgress;
 
       if (extra.source === 'miniapp' || items.length < 25) {
-        if (isActive) activeCount++;
         if (isCreditPending) {
           creditCount++;
           creditAmount += finance.outstandingAmount;
@@ -279,7 +278,7 @@ const getRoutes = {
       const deliveredCount = progress.deliveredCount;
 
       const item = {
-        id: r.id,
+        id: r.id, displayId: orderNumbers.displayId(r.id),
         serviceType,
         serviceLabel:
           serviceType === 'spray'
@@ -352,16 +351,18 @@ const getRoutes = {
       items.push(item);
     }
 
+    const demo = await require('../operations').miniappBatch(user.id);
+    const visible = [...items, ...demo].sort((a,b) => +new Date(b.createdAt) - +new Date(a.createdAt)).slice(0, limit);
     return {
-      orders: items,
+      orders: visible,
       weatherMeltdown: {
         active: Boolean(sim.state.weatherMeltdown?.active),
         reason: sim.state.weatherMeltdown?.reason || '',
         etaCommitText: sim.state.weatherMeltdown?.etaCommitText || '',
       },
       stats: {
-        total: items.length,
-        active: activeCount,
+        total: visible.length,
+        active: visible.filter(o => o.isActive).length,
         creditCount,
         creditAmount: Number(creditAmount.toFixed(2)),
         unpaidCount,
@@ -519,7 +520,7 @@ const getRoutes = {
     const totalWeightKg = Number(masterExtra.originalKg || masterExtra.totalKg || members.reduce((s, x) => s + Number(x.weight_kg || 0), 0));
     return {
       order: {
-        id: masterRow.id,
+        id: masterRow.id, displayId: orderNumbers.displayId(masterRow.id),
         serviceType,
         serviceLabel:
           serviceType === 'spray'
@@ -670,6 +671,8 @@ const postRoutes = {
       km: Number(km.toFixed(2)),
     };
 
+    const purpose = require('../../shared/compliance.mjs').evaluateCargoPurpose({ extra });
+    if (!purpose.ok) throw new AppError('用途拦截 · ' + purpose.reason, 400);
     const order = sim.addManualOrder({
       from_port: fromPort,
       to_port: toPort,

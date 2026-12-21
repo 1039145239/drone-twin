@@ -83,7 +83,8 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
   assert.equal(latest.batch.key, 'B' + cfg.seed);
   assert.equal(latest.batch.orders.length, 29);
   assert.equal(new Set(latest.batch.flights.map((f) => f.task)).size, 28);
-  assert.match(latest.alarm, /NY001/);
+  assert.match(latest.alarm, /JT\d{4}5113\d{3}/);
+  assert.ok(latest.batch.orders.every(o => /^JT\d{4}5113\d{3}$/.test(o.id)));
 
   const get = async (path, auth) => {
     const response = await fetch(new URL('/api/' + path, base), { headers: { cookie: auth } });
@@ -96,7 +97,7 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
   const snapshot = await get('snapshot', cCookie);
   const arrivals = snapshot.orders.filter(o => o.extra?.batch === latest.batch.key);
   assert.equal(arrivals[0].extra.cargoName, '急需药品');
-  assert.equal(arrivals.filter(o => o.extra.priorityBatch).length, 9);
+  assert.equal(arrivals.filter(o => o.extra.priorityBatch).length, 11);
   const pair = snapshot.mergeGroups.find(g => g.ids.length === 2 && g.ids.includes(arrivals[7].id) && g.ids.includes(arrivals[8].id));
   assert.ok(pair, 'expected the two P05 priority tasks to form a flight');
   const { item } = await get('orders/merge-suggestions?pairKey=' + encodeURIComponent(pair.pairKey), cCookie);
@@ -104,6 +105,7 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
   assert.equal(item.primaryOrder.cargoName, '植保巡田');
   assert.equal(item.mergeType, 'pre_work_piggyback');
   assert.equal(item.metrics.combinedWeightKg, 21);
+  assert.equal(item.admission.ok, true);
   const ids = [1, 2, 4, 6].map(i => arrivals[i].id);
   const subset = await get('orders/merge-suggestions?orderIds=' + ids.join(','), cCookie);
   assert.equal(subset.item.metrics.combinedWeightKg, 20);
@@ -141,10 +143,51 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
   assert.equal(Object.keys(item.checks).length, 5);
   await t.test('B hands off a single 30 kg citrus flight and D receives the six original IDs after C dispatch', async () => {
     const citrus = [14, 15, 16, 18, 19, 20];
-    const originIds = citrus.map(n => 'NY0' + n);
     const batch = { seed: cfg.seed + 5, groups: [[1, 2, 3], citrus] };
-    for (const action of ['prepare', 'write', 'transfer']) await post(action, batch);
+    const { numbers } = await post('receive', batch);
+    const originIds = citrus.map(n => numbers[n - 1]);
+    assert.equal(new Set(numbers).size, 34);
+    assert.deepEqual((await post('receive', batch)).numbers, numbers);
+    const loginMini = await fetch(new URL('/api/miniapp/auth/login', base), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '18000006521', password: '123456' }),
+    });
+    assert.equal(loginMini.status, 200);
+    const headers = { Authorization: 'Bearer ' + (await loginMini.json()).token };
+    t.after(() => fetch(new URL('/api/miniapp/auth/logout', base), { method: 'POST', headers }));
+    const synced = async () => {
+      const res = await fetch(new URL('/api/miniapp/orders', base), { headers });
+      assert.equal(res.status, 200);
+      return (await res.json()).orders.filter(o => o.demoBatch);
+    };
+    const refused = await fetch(new URL('/api/miniapp/order', base), {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({fromPort:'P04',toPort:'P05',serviceType:'lift',weightKg:30,material:'商业建筑砂石',payMode:'wechat'}),
+    });
+    assert.equal(refused.status, 400);
+    assert.match((await refused.json()).error, /用途拦截/);
+    const incoming = await synced();
+    assert.equal(incoming.length, 11);
+    assert.equal(incoming.find(o => o.id === numbers[24]).stageLabel, '用途拦截');
+    assert.equal(incoming.find(o => o.id === numbers[25]).operationRadiusKm, 10);
+    for (const action of ['transfer', 'late']) {
+      const rejected = await post(action, { seed: batch.seed + 1 }, 409);
+      assert.match(rejected.error, /请先写入/);
+      assert.deepEqual((await synced()).map(o => o.id), incoming.map(o => o.id));
+    }
+    await post('prepare', { ...batch, groups: [[1, 2, 3]] });
+    await post('write', batch);
+    const planned = (await synced()).filter(o => originIds.includes(o.id));
+    assert.equal(planned.length, 6);
+    assert.ok(planned.every(o => o.stageLabel === '拼载中'));
+    await post('transfer', batch);
     const c = await get('snapshot', cCookie);
+    const splitOrders = c.orders.filter(o => o.extra?.originIds?.includes(numbers[10]));
+    const original = (await get('operations', cookie)).batch.orders.find(o => o.id === numbers[10]);
+    assert.equal(splitOrders.reduce((sum, o) => sum + Number(o.weight_kg), 0), original.kg);
+    assert.ok(splitOrders.every(o => o.weight_kg > 0 && o.weight_kg <= cfg.cap));
+    assert.ok(splitOrders.every(o => o.displayId === numbers[10]));
+    assert.equal(new Set(splitOrders.map(o => o.extra.systemId)).size, 2);
     const citrusOrders = c.orders.filter(o => o.extra?.batch === 'B' + batch.seed &&
       o.extra.originIds.some(id => originIds.includes(id)));
     assert.equal(citrusOrders.length, 1);
@@ -168,6 +211,29 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
     assert.ok(receipt, 'expected a flight ready for D inspection');
     assert.deepEqual(receipt.combinedIds, originIds);
     assert.equal(Number(receipt.combinedKg), 30);
+    const linked = (await synced()).filter(o => originIds.includes(o.id));
+    assert.equal(linked.length, 6);
+    assert.ok(linked.every(o => o.stageLabel === '拼载中' && o.sorties[0].droneId === receipt.droneId));
+    const archive = await get('d/export?type=archive&preview=1', cookie);
+    assert.deepEqual(archive.headers.slice(0, 2), ['订单号', '系统单号']);
+    assert.ok(archive.rows.some(r => r[0] === order.id && r[1] === order.extra.systemId && r[2] === receipt.droneId));
+    const archivedSplit = archive.rows.filter(r => r[0] === numbers[10]);
+    assert.deepEqual(archivedSplit.map(r => r[1]).sort(), splitOrders.map(o => o.extra.systemId).sort());
+    const blocked = await fetch(new URL('/api/orders/confirm', base), {
+      method:'POST', headers:{'Content-Type':'application/json',cookie:cCookie},
+      body:JSON.stringify({orderId:numbers[24],action:'to_b'}),
+    });
+    assert.equal(blocked.status,409);
+    const gate = await fetch(new URL('/api/orders/merge-suggestions?orderIds=' + [numbers[24],numbers[25]].join(','),base), {headers:{cookie:cCookie}});
+    assert.equal(gate.status,409);
+    assert.match((await gate.json()).error,/合规闸门/);
+    for (const type of ['daily','settlement','archive']) {
+      const csv = await fetch(new URL('/api/d/export?type=' + type, base), { headers: { cookie } });
+      assert.equal(csv.status, 200);
+      const content = await csv.text();
+      assert.match(content.split('\n')[0], /订单号.*系统单号/);
+      if (type !== 'settlement') assert.ok(content.includes(order.extra.systemId) && content.includes(order.id));
+    }
   });
   const pilot = await get('pilot/my-devices?droneId=d02', cookie);
   assert.equal(pilot.devices[0].droneId, 'D02');

@@ -51,7 +51,7 @@ export function OrderRate({ rate }: Props) {
       ]} />
     </div>
     <div className="a-rate-line">{[30, 60].map((m, i) => <span key={m}>{m} 分钟新增　日常 <b>{normal[i]}</b> · 洪峰 <em>{peak[i]}</em> 单</span>)}</div>
-    <small>同期趋势叠加最新批次，直播按 1.4 倍估算</small>
+    <small>同期趋势叠加最新批次，直播洪峰按同期新增 30 单估算</small>
   </div>;
 }
 

@@ -719,6 +719,8 @@ async function getFullAnalytics({ query, simState, overrides = {} }) {
       avgUnitCost: platformAvgUnitCost,
       profit: month.undatedSorties ? null : monthProfit,
     },
+    demoOpening: process.env.NODE_ENV !== 'production' && process.env.DEMO_MINIAPP_ENABLED !== 'false'
+      ? { net: 100286.37, revenue: 180652.84 } : null,
     platformAnnualSummary,
     modelCosts,
     droneEconomics,

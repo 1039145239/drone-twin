@@ -57,7 +57,7 @@ const zoneCreate = z.object({
 const accountProfile = { name: id, villageName: optionalText };
 const exportDate = z.union([z.literal(''), z.iso.date()]).optional();
 const reportExport = z.object({
-  type: z.enum(['daily', 'settlement', '']).optional(), from: exportDate, to: exportDate,
+  type: z.enum(['daily', 'settlement', 'archive', '']).optional(), from: exportDate, to: exportDate,
   preview: z.enum(['', '0', '1']).optional(),
 });
 
@@ -86,7 +86,7 @@ const getSchemas = {
 
 const postSchemas = {
   '/api/a/cost-reviews': z.object({ taskId: id, replacement: z.boolean() }),
-  '/api/operations': z.object({action:z.enum(['prepare','write','transfer','late','forecast']),config:z.object({
+  '/api/operations': z.object({action:z.enum(['receive','prepare','write','transfer','late','forecast']),config:z.object({
     seed:z.int().positive(),sourceCap:z.number().min(5).max(1000).optional(),day:z.iso.date(),cap:z.number().min(5).max(1000),hour:z.int().min(0).max(24),threshold:z.int().min(0).max(1440),
     split:z.array(z.int()).max(34),groups:z.array(z.array(z.int()).max(34)).max(17)
   })}),

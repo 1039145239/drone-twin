@@ -498,11 +498,14 @@ async function listAdminFarmers(query) {
              COALESCE(cert_submitted_at, created_at) DESC
   `);
   const blocked=await blockedPurposes(query);
+  const demoBlocked = demoMiniappEnabled() && (await query("SELECT id FROM audit_log WHERE action_type='ops_receive' LIMIT 1")).length > 0;
   const credit=new Map((await query('SELECT user_id, credit_limit, credit_status FROM farmer_credit_profile')).map(p=>[p.user_id,p]));
   const farmers = rows.map(row=>{
     const profile=credit.get(row.id);
     const canCredit=row.cert_status==='approved'&&!blocked.has(row.id)&&(!profile||profile.credit_status==='active');
-    return {...userDto(row),canCredit,creditLimit:canCredit?Number(profile?.credit_limit??2000):0,purposeBlock:blocked.get(row.id)||null};
+    return {...userDto(row),canCredit,creditLimit:canCredit?Number(profile?.credit_limit??2000):0,
+      demoPurpose: demoBlocked && row.id === 'U-DEMO-ZHANG' ? '商业建筑砂石 · 用途拦截' : null,
+      purposeBlock:blocked.get(row.id)||null};
   });
   return {
     ok: true,

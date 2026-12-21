@@ -1,6 +1,6 @@
 // 小程序预约下单、实时统一计价、支付与订单列表渲染
 import { logicalRouteKm, estimateOrderPricing } from '../../shared/pricing.mjs';
-import { state, CROPS_BY_SVC, PRESETS, $, $$, toast, api, requireLogin, switchTab, hooks } from './state.js';
+import { escHtml, state, CROPS_BY_SVC, PRESETS, $, $$, toast, api, requireLogin, switchTab, hooks } from './state.js';
 import { isDroneStillEnroute, undeliveredSortieSet, openTrackView } from './trackMap.js';
 import { syncCreditCapability, loadMe, openCertModal } from './auth.js';
 
@@ -244,6 +244,15 @@ function renderOrders() {
 
   box.innerHTML = list
     .map((o) => {
+      if (o.demoBatch) {
+        const scale = [o.weightKg + ' kg', o.acreage ? o.acreage + ' 亩' : '', o.operationRadiusKm ? '作业半径 ' + o.operationRadiusKm + ' km' : ''].filter(Boolean).join(' · ');
+        return `<div class="order-card"><div class="oc-top">
+          <span class="oc-svc">${escHtml(o.serviceLabel)} #${escHtml(o.id)}</span>
+          <span class="oc-badge st-pending" ${o.purposeBlocked ? 'style="color:#b91c1c;background:#fee2e2"' : ''}>${escHtml(o.stageLabel)}</span></div>
+          <div class="oc-body">${escHtml(o.fromName)} → ${escHtml(o.toName)}
+          <div class="oc-meta">${escHtml(scale)}</div>
+          <div>${escHtml(o.flightText)}</div>${escHtml(o.landTransfer?.etaCommitText || '')}</div></div>`;
+      }
       let badgeCls = 'st-done';
       let badgeTxt = '已完成';
       let stepLevel = 4;
@@ -307,7 +316,7 @@ function renderOrders() {
       return `
         <div class="order-card">
           <div class="oc-top">
-            <span class="oc-svc">${o.serviceLabel} <span style="font-weight:400;color:var(--muted);font-size:11.5px">#${o.id}</span></span>
+            <span class="oc-svc">${o.serviceLabel} <span style="font-weight:400;color:var(--muted);font-size:11.5px">#${o.displayId || o.id}</span></span>
             <span class="oc-badge ${badgeCls}">${badgeTxt}</span>
           </div>
           <div class="oc-body">
@@ -435,7 +444,7 @@ export async function loadOrders() {
     state.orders = data.orders;
     state.stats = data.stats;
 
-    const active = data.orders.filter((o) => o.isActive);
+    const active = data.orders.filter((o) => o.isActive && !o.demoBatch);
     const badge = $('#tabOrderBadge');
     badge.textContent = active.length;
     badge.classList.toggle('show', active.length > 0);
@@ -457,7 +466,7 @@ export async function loadOrders() {
         : (top.droneId ? `${top.droneId} 飞行中` : '正在派单');
       $('#liveBanner').style.display = 'flex';
       $('#liveBanner').dataset.orderId = top.id;
-      $('#liveBannerTitle').textContent = `${top.serviceLabel}（#${top.id}）· ${fleetTxt}`;
+      $('#liveBannerTitle').textContent = `${top.serviceLabel}（#${top.displayId || top.id}）· ${fleetTxt}`;
       $('#liveBannerSub').textContent = postponed ? '等待调度安排' : isLandTop
         ? (top.landTransfer?.etaCommitText || '机器停飞，订单持续有效 · 村道接驳车送达中')
         : dM != null

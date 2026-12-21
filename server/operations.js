@@ -4,6 +4,8 @@ const { state, pushAlert, requireOrderPool, addPoolOrders } = require('./sim/sta
 const { planBatch, waves, upgradePatrolPromise } = require('../shared/operations.mjs');
 const { writeAuditLog } = require('./d_service');
 const { invalidateReports } = require('./lib/report_cache');
+const { currentTaskJoinSql } = require('./order_fulfillment');
+const { issueNumbers, registerOrigin } = require('./order_numbers');
 const { AppError } = require('./lib/errors');
 async function latest() {
   const [row] = await query(
@@ -72,11 +74,29 @@ async function save(request) {
   }
 }
 
+const unpack = value => typeof value === 'string' ? JSON.parse(value) : value;
+function activePorts() {
+  return [...state.ports.values()].filter(p => p.role !== 'standby').sort((a, b) => a.id.localeCompare(b.id));
+}
+
+async function receiveNumbers(config, action) {
+  const key = 'B' + config.seed;
+  const [prior] = await query("SELECT meta FROM audit_log WHERE batch_id=? AND action_type='ops_receive' LIMIT 1", [key]);
+  if (prior) {
+    const receipt = unpack(prior.meta);
+    if (receipt.config.day !== config.day) throw new AppError('接单日期与批次不一致', 409);
+    return receipt.numbers;
+  }
+  if (action === 'transfer' || action === 'late') throw new AppError('请先写入本批次的时效承诺', 409);
+  const numbers = issueNumbers(34, config.day);
+  await writeAuditLog({ query, actor: 'B岗平台运营', actionType: 'ops_receive', batchId: key, targetId: key,
+    summary: '多源接入 34 单', required: true, meta: { config, numbers } });
+  return numbers;
+}
+
 async function saveBatch({ action, config }) {
   if (action === 'transfer') requireOrderPool();
-  const ports = [...state.ports.values()]
-    .filter((p) => p.role !== 'standby')
-    .sort((a, b) => a.id.localeCompare(b.id));
+  const ports = activePorts();
   if (
     ![...state.profiles.values()].some(
       (p) => p.reviewStatus === 'approved' && Number(p.maxPayloadKg) === config.cap,
@@ -89,12 +109,18 @@ async function saveBatch({ action, config }) {
   } catch (e) {
     throw new AppError(e.message, 400);
   }
-  const { orders, flights } = batch;
-  if (!orders.length) throw new AppError('请检查起降点与订单池', 409);
-  if (action === 'forecast') return publishRate(config, orders);
-  if (action !== 'prepare' && orders.some((o) => !flights.some((f) => f.ids.includes(o.id)))) {
+  if (!batch.orders.length) throw new AppError('请检查起降点与订单池', 409);
+  if (action === 'forecast') {
+    const [receipt] = await query("SELECT meta FROM audit_log WHERE batch_id=? AND action_type='ops_receive' LIMIT 1", ['B' + config.seed]);
+    const numbers = unpack(receipt?.meta)?.numbers;
+    return publishRate(config, numbers ? planBatch({ ...config, numbers }, ports).orders : batch.orders);
+  }
+  if (action !== 'prepare' && action !== 'receive' && batch.orders.some(o => !batch.flights.some(f => f.ids.includes(o.id)))) {
     throw new AppError('还有超重订单未拆分', 400);
   }
+  const numbers = await receiveNumbers(config, action);
+  if (action === 'receive') return { ok: true, numbers, summary: '正在接收 34 单' };
+  const { orders, flights } = planBatch({ ...config, numbers }, ports);
   const key = 'B' + config.seed;
   const summary =
     action === 'late'
@@ -128,11 +154,12 @@ async function saveBatch({ action, config }) {
     targetId: key,
     required: true,
   };
+  const seen = new Set();
   const tasks =
     action !== 'transfer'
       ? []
       : flights.map((f) => ({
-          id: f.task,
+          id: f.id,
           from_port: f.from,
           to_port: f.to,
           weight_kg: f.kg,
@@ -145,6 +172,7 @@ async function saveBatch({ action, config }) {
           created_at: new Date().toISOString(),
           extra: {
             source: 'ops_demo',
+            systemId: f.task,
             batch: key,
             serviceType: 'lift',
             ...f.extra,
@@ -203,12 +231,15 @@ async function saveBatch({ action, config }) {
         }
         return;
       }
-      for (const o of tasks)
+      for (const o of tasks) {
+        if (seen.has(o.id)) [o.id] = issueNumbers(1, config.day);
+        seen.add(o.id);
         await tx(
           "INSERT INTO delivery_order (id,from_port,to_port,weight_kg,deadline,priority,status,extra,confirm_status,dispatch_hold,dispatch_mode) VALUES (?,?,?,?,?,?,'pending',?,'unconfirmed',1,?)",
           [o.id, o.from_port, o.to_port, o.weight_kg, o.deadline, o.priority, JSON.stringify(o.extra), o.dispatchMode],
         );
-      await writeAuditLog({ ...audit, query: tx, meta: { key, orders, flights } });
+      }
+      await writeAuditLog({ ...audit, query: tx, meta: { key, config, orders, flights } });
     });
     if (replay) return { ok: true, summary: replay.summary, duplicate: true };
   } catch (e) {
@@ -217,6 +248,7 @@ async function saveBatch({ action, config }) {
   }
   if (action === 'late') pushAlert('warn', 'OPS_LATE', '时效承诺告警', summary, null, orders[0].id, false);
   if (action === 'transfer') {
+    for (const task of tasks) registerOrigin(task.id, task.extra);
     // 定时刷新可能已在事务提交后读到同一批订单。
     const existing = new Set(state.orders.map(order => order.id));
     addPoolOrders(...tasks.filter(task => !existing.has(task.id)));
@@ -237,4 +269,52 @@ async function orderRate() {
   const meta = typeof row.meta === 'string' ? JSON.parse(row.meta) : row.meta;
   return { connection: row.batch_id, batch: { id: row.batch_id, at: row.ts, count: meta.count, minutes: meta.minutes } };
 }
-module.exports = { save, latest, orderRate };
+// 演示来源只向指定农户提供只读投影。按原单逐条显示，不重复创建应收或支付记录。
+async function miniappBatch(userId) {
+  if (userId !== 'U-DEMO-ZHANG' || process.env.NODE_ENV === 'production' || process.env.DEMO_MINIAPP_ENABLED === 'false') return [];
+  const [receipt] = await query("SELECT batch_id,meta,ts FROM audit_log WHERE action_type='ops_receive' ORDER BY id DESC LIMIT 1");
+  if (!receipt) return [];
+  const [draft] = await query(
+    "SELECT action_type,meta FROM audit_log WHERE batch_id=? AND action_type IN ('ops_prepare','ops_write','ops_transfer') ORDER BY id DESC LIMIT 1",
+    [receipt.batch_id],
+  );
+  const { config: initial, numbers } = unpack(receipt.meta);
+  const saved = unpack(draft?.meta);
+  const config = draft?.action_type === 'ops_prepare' ? saved : saved?.config || { ...initial, groups: [], split: [] };
+  // 已交接的航次按交接记录展示，后续起降点调整不应改变原计划。
+  const { orders, flights } = draft?.action_type === 'ops_transfer' ? saved : planBatch({ ...config, numbers }, activePorts());
+  const tasks = await query(`SELECT o.id, o.extra, o.status, t.drone_id FROM delivery_order o
+    ${currentTaskJoinSql}
+    WHERE o.extra->>'$.source'='ops_demo' AND o.extra->>'$.batch'=?`, [receipt.batch_id]);
+  const legs = tasks.map(t => ({ ...t, extra: unpack(t.extra) })).filter(t => Array.isArray(t.extra.originIds));
+  const model = [...state.profiles.values()].find(p => p.reviewStatus === 'approved' && Number(p.maxPayloadKg) === config.cap)?.model;
+  return orders.filter(o => o.channel === '小程序').map(o => {
+    const planned = flights.filter(f => f.ids.includes(o.id));
+    const actual = legs.filter(t => t.extra.originIds.includes(o.id));
+    const blocked = !!o.extra.purposeBlocked;
+    const merged = planned.some(f => f.ids.length > 1) || actual.some(t => t.extra.mergedFlightId);
+    const sorties = actual.length ? actual.map(t => {
+      const droneId = state.orders.find(m => m.id === t.id)?.assignedDrone || t.drone_id;
+      return { droneId, model: state.profiles.get(droneId)?.model || model };
+    }) : planned.map(() => ({ model }));
+    const land = actual.find(t => t.extra.landTransfer?.active && t.extra.landTransfer?.etaCommitText)?.extra.landTransfer;
+    const status = blocked ? 'blocked' : land ? 'land_transfer' :
+      actual.length && actual.every(t => t.status === 'delivered') ? 'delivered' :
+      actual.length && actual.every(t => t.status === 'cancelled') ? 'cancelled' :
+      actual.some(t => ['in_flight','assigned'].includes(t.status)) ? 'in_flight' : 'pending';
+    const label = blocked ? '用途拦截' : status === 'delivered' ? '已送达' : status === 'cancelled' ? '已取消' :
+      land ? '转陆运' : merged ? '拼载中' : sorties.length > 1 ? '已拆单' :
+      status === 'in_flight' ? '进行中' : actual.length ? '待派单' : draft ? '已清洗' : '已接收';
+    return {
+      id: o.id, demoBatch: true, createdAt: receipt.ts, serviceType: o.extra.serviceType, serviceLabel: o.extra.cargoName,
+      fromName: state.ports.get(o.from)?.name, toName: o.dest, plotName: o.plot, weightKg: o.kg,
+      acreage: o.extra.acreage || 0, operationRadiusKm: o.extra.operationRadiusKm, crop: o.crop,
+      purposeBlocked: blocked, status, stageLabel: label, isActive: !['blocked','delivered','cancelled'].includes(status),
+      isLandTransfer: !!land, landTransfer: land, sorties: blocked ? [] : sorties,
+      flightText: blocked ? '合作社顺带交来的建材单 · 禁止派飞' :
+        (sorties.length > 1 ? '拆成 ' + sorties.length + ' 个架次 · ' : merged ? '同机拼载 · ' : '') +
+        sorties.map(s => [s.droneId, s.model || '待选机'].filter(Boolean).join(' ')).join('、'),
+    };
+  });
+}
+module.exports = { save, latest, orderRate, miniappBatch };

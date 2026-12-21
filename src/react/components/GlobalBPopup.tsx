@@ -278,8 +278,8 @@ export function GlobalBPopup() {
                   {bo.combinedIds?.length ? <>
                     <span className="badge info">拼载单</span> {bo.combinedIds.length} 单{' '}
                     <button className="dv-pill-btn on" aria-expanded={expanded === key}
-                      onClick={() => setExpanded(expanded === key ? '' : key)}>单号 {bo.id} {expanded === key ? '▴' : '▾'}</button>
-                  </> : <>单号 <b>{bo.id}</b></>} · {bo.receiverName} · {bo.cargoName} <b>{bo.combinedIds?.length ? '合计 ' : ''}{bo.combinedKg ?? bo.weight_kg} kg</b>
+                      onClick={() => setExpanded(expanded === key ? '' : key)}>单号 {bo.displayId || bo.id} {expanded === key ? '▴' : '▾'}</button>
+                  </> : <>单号 <b>{bo.displayId || bo.id}</b></>} · {bo.receiverName} · {bo.cargoName} <b>{bo.combinedIds?.length ? '合计 ' : ''}{bo.combinedKg ?? bo.weight_kg} kg</b>
                 </span>
                 <span className="b-fb-route">
                   {bo.fromName || bo.from_port} → {bo.toName || bo.to_port}（{routeKmTxt} · 预计耗电 {bo.estBatteryPct || 0}%）

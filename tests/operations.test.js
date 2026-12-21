@@ -138,16 +138,20 @@ test('priority arrivals stay separate by default and B cannot pre-merge the parc
   const { rows, orders, flights } = planBatch(config, ports);
   assert.ok(Math.max(...rows.map(o => o.minute)) < 30);
   const priority = orders.filter(o => o.extra.priorityBatch);
-  assert.equal(priority.length, 9);
+  assert.equal(priority.length, 11);
+  assert.equal(rows.filter(o => o.channel === '小程序').length, 11);
+  assert.deepEqual(orders.filter(o => o.channel === '小程序').map(o => o.n), [14,15,16,18,19,20,21,22,23,25,26]);
+  assert.equal(priority.find(o => o.n === 25).extra.purposeBlocked, true);
+  assert.equal(priority.find(o => o.n === 26).extra.operationRadiusKm, 10);
   assert.ok(priority.every(o => o.from === 'P04' && o.wave !== 2));
   assert.equal(priority.filter(o => o.kg === 5 && o.to === 'P08' && o.extra.cargoName === '柑橘农产品').length, 6);
-  assert.deepEqual(priority.filter(o => o.to === 'P05').map(o => [o.kg, o.extra.serviceType]), [[6, 'downlink'], [15, 'patrol']]);
+  assert.deepEqual(priority.filter(o => o.to === 'P05' && !o.extra.operationRadiusKm).map(o => [o.kg, o.extra.serviceType]), [[6, 'downlink'], [15, 'patrol']]);
   const patrol = priority.find(o => o.extra.serviceType === 'patrol');
   assert.equal(patrol.extra.cargoName, '植保巡田');
   assert.equal(patrol.extra.acreage, 16);
   assert.equal(flights[0].extra.cargoName, '急需药品');
   assert.ok(flights[0].kg > 0 && flights[0].kg <= 10);
-  assert.ok(flights.slice(0, 9).every(f => f.extra.priorityBatch && f.ids.length === 1));
+  assert.ok(flights.slice(0, 11).every(f => f.extra.priorityBatch && f.ids.length === 1));
   for (const ids of [[14, 21], [14, 22], [14, 23], [21, 22]]) {
     assert.throws(() => planBatch({ ...config, groups: [ids] }, ports), /同地块/);
   }
@@ -191,6 +195,10 @@ test('60-day demo history is stable, additive and responds to the cleaned batch'
   const predicted = forecastRate(history, 29, time);
   assert.ok(predicted.normal.every((v, i) => v > base.normal[i] && v < predicted.peak[i]));
   assert.ok(predicted.normal[1] > predicted.normal[0]);
+  for (const result of [base, predicted]) {
+    assert.deepEqual(result.peak.map((v,i) => v - result.normal[i]), [30,30]);
+    assert.ok(Math.abs(result.peak[0] - 60) < 10 && Math.abs(result.peak[1] - 100) < 10);
+  }
 });
 
 test('A uses the dispatch workload and labels any shortfall as a service loss', () => {
@@ -277,4 +285,52 @@ test('C checks all eligible aircraft for patrol and the full manually selected c
   assert.ok(group.canMerge);
   state.profiles.set('D02', { ...profile, maxPayloadKg: 19 });
   assert.equal(selected().canMerge, false);
+});
+
+test('JT numbers reserve draft and historical numbers without changing system identifiers', async () => {
+  const { displayId, restoreNumbers, issueNumbers, origins } = require('../server/order_numbers');
+  const batch = 'B1760000000000';
+  const fixture = [
+    { id:'O100', created_at:'2026-12-15T17:01:00Z' },
+    { id:'W100-01', created_at:'2026-12-16T09:01:00Z', extra:{ batch, originIds:['NY014','NY015'] } },
+    { id:'JT12165113024' },
+    { id:'JT12165113025', extra:JSON.stringify({ source:'ops_demo', originIds:['JT12165113024'] }) },
+  ];
+  await restoreNumbers(async sql => sql.includes('audit_log') ? [{meta:{ numbers:['JT12165113236'] }}] : fixture);
+  const labels = origins(fixture[1].extra);
+  assert.equal(labels[0], displayId('W100-01'));
+  const ids = [displayId('O100'), ...labels, 'JT12165113024', 'JT12165113025', 'JT12165113236', ...issueNumbers(120,'2026-12-16')];
+  assert.equal(ids.length, new Set(ids).size);
+  assert.ok(ids.every(id => /^JT12165113\d{3}$/.test(id)));
+  assert.equal(displayId('JT12165113024-2'), 'JT12165113024');
+  assert.equal(displayId('JT12165113025'), 'JT12165113024');
+});
+
+test('C split retains one business number and distinct system numbers in exports', () => {
+  const { businessId, systemId } = require('../server/order_archive');
+  const extra = { systemId: 'O12345678', splitGroupId: 'SP1', splitIdx: 1 };
+  const first = { id: 'JT12165113100', extra };
+  const second = { id: first.id + '-2', extra: JSON.stringify({ ...extra, splitIdx: 2 }) };
+  assert.equal(businessId(first), businessId(second));
+  assert.equal(systemId(first), 'O12345678');
+  assert.equal(systemId(second), 'O12345678-2');
+  assert.equal(systemId({id: 'JT12165113101', extra: { ...extra, splitIdx: 2, systemId: 'O99999999-2' }}), 'O99999999-2');
+});
+
+test('archive timestamps reflect assignment, launch and delivery and exception units stay distinct', () => {
+  const { archiveEntry, exceptionTimes } = require('../server/order_archive');
+  const assignedAt = Date.parse('2026-12-21T02:10:21Z');
+  const order = { id:'JT12215113258', drone_id:'D05', status:'assigned', extra:{ assignedAt, systemId:'W100-01' } };
+  assert.deepEqual(archiveEntry(order), { orderId:order.id,systemId:'W100-01',droneId:'D05',status:'已接单',updatedAt:'2026-12-21 10:10:21' });
+  order.status = 'in_flight';
+  order.extra.inFlightAt = assignedAt + 65000;
+  assert.equal(archiveEntry(order).updatedAt, '2026-12-21 10:11:26');
+  assert.equal(archiveEntry(order).status, '进行中');
+  order.status = 'delivered';
+  order.actual_arrive = new Date(assignedAt + 192000);
+  assert.equal(archiveEntry(order).updatedAt, '2026-12-21 10:13:33');
+  assert.equal(archiveEntry(order).status, '已送达');
+  assert.deepEqual(exceptionTimes([{members:[{extra:{replacementMs:8310,splitElapsedMs:236,
+    landTransfer:{ etaCommitText:'班线已确认', etaMinutes:25 }}}]}]),
+    {replacementSec:8.31,splitSec:0.236,landMinutes:25});
 });

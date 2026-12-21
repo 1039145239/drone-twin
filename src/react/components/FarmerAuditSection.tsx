@@ -178,7 +178,7 @@ export function FarmerAuditSection({
                         </div>
                       </td>
                       <td>
-                        <span title={f.purposeBlock||''} className={f.purposeBlock?'badge bad':'badge ok'}>{f.purposeBlock?'用途拦截':'无拦截'}</span>
+                        <span title={f.purposeBlock || f.demoPurpose || ''} className={f.purposeBlock || f.demoPurpose ? 'badge bad' : 'badge ok'}>{f.purposeBlock || f.demoPurpose ? '用途拦截' : '无拦截'}</span>
                       </td><td>¥{f.creditLimit??0}</td><td>
                         <span className={f.purposeBlock?'badge bad':'badge '+cls}>{f.purposeBlock?'用途拦截':f.certStatus==='approved'?'合规通过':txt}</span>
                       </td>

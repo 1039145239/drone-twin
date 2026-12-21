@@ -274,10 +274,11 @@ export function YunyiAgentDock() {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(content);
       utter.lang = 'zh-CN';
-      utter.rate = 0.96;
-      utter.pitch = 1.0;
+      utter.rate = 1.01;
+      utter.pitch = 1.04;
       const voices = window.speechSynthesis.getVoices();
       const zhVoice =
+        voices.find(v => v.localService && /zh[-_]?CN/i.test(v.lang) && /Xiaoxiao|Xiaoyi|Natural/i.test(v.name)) ||
         voices.find((v) => /zh[-_]?CN/i.test(v.lang) && /Yaoyao|Natural|Xiaoxiao|Xiaoyi|Yunxi/i.test(v.name) && !/Huihui/i.test(v.name)) ||
         voices.find((v) => /zh[-_]?CN/i.test(v.lang) && !/Huihui/i.test(v.name)) ||
         voices.find((v) => /zh/i.test(v.lang));
@@ -580,6 +581,15 @@ export function YunyiAgentDock() {
       const awaitingB = liveSnap?.awaitingBOrders || [];
       const meltdownOn = Boolean(liveSnap?.weatherMeltdown?.active);
       const msgId = 'a-' + Date.now();
+
+      if (/介绍(一下|下)?(你自己|自己|你)|自我介绍|你是谁/.test(q.replace(/[，。！？、,!?\s]/g, ''))) {
+        const introduction = '您好，我是翼联新农，低空数字孪生系统的智能中枢。我具有思考过程、调用参数、执行结果实时可见，调度撮合用 Dijkstra 六四算法挑机派单，气象应急负责大风熔断和陆运兜底，装备巡检盯 D 岗核验和机载遥测，经营分析看全局态势和收益。您不用记指令，直接说要干什么，我来调度、推演、导览。';
+        await streamReply(msgId, {
+          activeAgent: 'dispatch', thinking: '翼联新农 · 系统介绍', tools: [], fullText: introduction,
+          speechText: introduction.replace('Dijkstra', '迪杰斯特拉').replace(/，(气象应急|装备巡检|经营分析)/g, '。$1'),
+        });
+        return;
+      }
 
       // 1) 识别特定机号查询（D01–D12）
       const droneMatch = q.toUpperCase().match(/\bD(\d{1,2})\b/);
