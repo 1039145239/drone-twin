@@ -93,13 +93,15 @@ function PresentationHotkeys() {
   const authUser = useTwinSelector((s) => s.authUser);
   const authGateOpen = useTwinSelector((s) => s.authGateOpen);
 
-  const presenting = !!authUser && !authGateOpen && role === 'C';
+  const presenting = !!authUser && !authGateOpen;
+  const hiddenOnEntry = role === 'C' ? DEMO_HIDE_CLASSES : ['demo-hide-ai'];
   React.useLayoutEffect(() => {
     if (!presenting) return;
-    document.body.classList.add(...DEMO_HIDE_CLASSES);
+    document.body.classList.add(...hiddenOnEntry);
+    setLinkOpen(false);
     window.dispatchEvent(new CustomEvent('twin:demo-hide-ai'));
     return () => document.body.classList.remove(...DEMO_HIDE_CLASSES);
-  }, [presenting]);
+  }, [presenting, role]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -125,7 +127,7 @@ function PresentationHotkeys() {
       const target = e.target as HTMLElement | null;
       if (
         !linkOpen && target &&
-        (target.tagName === 'INPUT' ||
+        (target.matches('input:not([type=checkbox])') ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable)
@@ -136,11 +138,11 @@ function PresentationHotkeys() {
       const cls = document.body.classList;
       if (e.code === 'KeyH') {
         e.preventDefault();
-        const allHidden = DEMO_HIDE_CLASSES.every((c) => cls.contains(c));
+        const allHidden = hiddenOnEntry.every((c) => cls.contains(c));
         if (allHidden) {
-          cls.remove(...DEMO_HIDE_CLASSES);
+          cls.remove(...hiddenOnEntry);
         } else {
-          cls.add(...DEMO_HIDE_CLASSES);
+          cls.add(...hiddenOnEntry);
           notifyHideAi();
         }
         return;

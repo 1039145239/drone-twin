@@ -2759,16 +2759,10 @@ export function SciFiViewportHud({
     return undefined;
   }, [activeCount]);
 
-  // 60fps GPU 合成层驱动 360° 电子罗盘带连续平滑滑动 + 实时联动 3D 相机方位角 + 中央航向数字跳动
+  // 罗盘只跟随沙盘相机的实际方位，在静止时保持刻度不变。
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const win = window as Window & { __twinCamHeadingDeg?: number };
-    const initialCam = Number.isFinite(win.__twinCamHeadingDeg) ? Number(win.__twinCamHeadingDeg) : 30;
-
-    let displayDeg = initialCam;
-    let driftDeg = 0;
-    let lastTs = performance.now();
+    let displayDeg: number | undefined;
     let lastIntDeg = -1;
     let lastCenterIdx = -1;
     let rafId = 0;
@@ -2801,26 +2795,15 @@ export function SciFiViewportHud({
       }
     };
 
-    applyHeading(displayDeg);
-    if (reduced) return undefined;
-
-    const step = (now: number) => {
-      const dt = Math.min(0.06, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
-      // 柔和的航天巡航扫频（3.6°/s），同时叠加真实 3D 相机旋转方位角
-      driftDeg = (driftDeg + dt * 3.6) % 360;
-      const camHeading = Number.isFinite(win.__twinCamHeadingDeg) ? Number(win.__twinCamHeadingDeg) : 30;
-      const targetDeg = (camHeading + driftDeg) % 360;
-
-      // 最短圆弧角度平滑插值，避免跨越 359° -> 0° 时跳变
-      let delta = ((targetDeg - displayDeg + 540) % 360) - 180;
-      displayDeg = (displayDeg + delta * Math.min(1, dt * 8.5) + 360) % 360;
-      applyHeading(displayDeg);
-
+    const step = () => {
+      const heading = win.__twinCamHeadingDeg ?? 30;
+      if (Number.isFinite(heading) && heading !== displayDeg) {
+        displayDeg = heading;
+        applyHeading(heading);
+      }
       rafId = window.requestAnimationFrame(step);
     };
-
-    rafId = window.requestAnimationFrame(step);
+    step();
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };

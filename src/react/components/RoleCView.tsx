@@ -10,11 +10,10 @@ import { DroneCard } from './DroneCard';
 import { ConsoleBottomBar } from './ConsoleBottomBar';
 import { SciFiViewportHud } from './HoloVisuals';
 import { DispatchCliTerminal, type DispatchCliHandle } from './DispatchCliTerminal';
-import { CImportLedgerModal } from './CImportLedgerModal';
-import { CMergeReview } from './CMergeReview';
-import { cPoolStore, useCPoolState } from '../store/cPoolStage';
+import { CMergeReview, MergeCard, PickSummary, groupFlights } from './CMergeReview';
+import { cPoolStore } from '../store/cPoolStage';
 import { MATCH_FAILED_PREFIX } from '../../../shared/dispatch_stages.mjs';
-import type { LedgerDevice, MergeSuggestionItem, OrderItem, OrderMatchPending, SplitOptimizationPlan } from '../../types/twin';
+import type { MergeSuggestionItem, OrderItem, OrderMatchPending, SplitOptimizationPlan } from '../../types/twin';
 
 const GATE_DEFS: Array<[string, string]> = [
   ['radius', '① 作业半径'],
@@ -164,13 +163,15 @@ export function RoleCView() {
   const [pendingPreflightIds, setPendingPreflightIds] = useState<string[]>([]);
   const [splitPreview, setSplitPreview] = useState<SplitOptimizationPlan | null>(null);
   const [splitConfirming, setSplitConfirming] = useState(false);
-  const [importModalOpen, setImportModalOpen] = useState(false);
-  const [importDevices, setImportDevices] = useState<LedgerDevice[]>([]);
-  const cPool = useCPoolState();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [backup, setBackup] = useState<OrderMatchPending | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [review, setReview] = useState<MergeSuggestionItem | null>(null);
+  const [joined, setJoined] = useState(false);
+  const [panel, setPanel] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState('');
+  const checkSeq = useRef(0);
   const [merging, setMerging] = useState(false);
   const mergeRule = `merge rule ${snap?.mergeProximityM ?? 500} ${snap?.mergeMinBatteryPct ?? 20} ${snap?.mergeMaxOrders ?? 8}`;
   const groups = snap?.mergeGroups ?? [];
@@ -265,12 +266,33 @@ export function RoleCView() {
     await refreshOrdersAndSnap();
   }
 
+  function closeBundle() {
+    checkSeq.current++;
+    setPanel(null);
+    setCheckError('');
+    setChecking(false);
+    setReview(null);
+  }
+
   function openMergeCheck() {
-    if (!selection) return;
-    cliRef.current?.openInteractive({
-      contextPairKey: selection.pairKey,
-      contextNote: `已选 ${selection.ids.join(' + ')} · 输入 merge check 执行五项校验`,
-    });
+    if (!selection || snap?.weatherMeltdown?.active || merging) return;
+    setJoined(true);
+    setPanel('draft');
+  }
+
+  async function runBundleCheck() {
+    if (checking || !selection) return;
+    const seq = ++checkSeq.current;
+    setCheckError('');
+    setChecking(true);
+    try {
+      const item = await checkMerge(selection.pairKey);
+      if (seq === checkSeq.current) setReview(item);
+    } catch (error) {
+      if (seq === checkSeq.current) setCheckError(error instanceof Error ? error.message : '撮合失败，请重试');
+    } finally {
+      if (seq === checkSeq.current) setChecking(false);
+    }
   }
 
   async function checkMerge(pairKey?: string) {
@@ -311,7 +333,7 @@ export function RoleCView() {
     } catch (err) {
       await showAlert(err instanceof Error ? err.message : '合并派单失败', { title: '拼单受限', tone: 'warn' });
     } finally {
-      setReview(null);
+      closeBundle();
       setMerging(false);
       await refreshOrdersAndSnap();
     }
@@ -465,17 +487,18 @@ export function RoleCView() {
 
   // C 岗全局快捷键：` 或 Ctrl/Cmd+K 随时呼出云翼内核终端（自动过滤输入框打字）
   useEffect(() => {
-    if (role !== 'C' || !authenticated || review) return;
+    if (role !== 'C' || !authenticated || panel) return;
     const onShortcut = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isTyping =
         Boolean(target) &&
-        (target!.tagName === 'INPUT' ||
+        (target!.matches('input:not([type=checkbox])') ||
           target!.tagName === 'TEXTAREA' ||
           target!.tagName === 'SELECT' ||
           target!.isContentEditable);
       if (isTyping || cliRef.current?.isOpen()) return;
-      if (e.key === '0' && selection && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key === '0' && selection && activeTab === 'dispatch' && !document.body.classList.contains('demo-hide-orders')
+        && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         openMergeCheck();
         return;
@@ -487,19 +510,21 @@ export function RoleCView() {
     };
     window.addEventListener('keydown', onShortcut);
     return () => window.removeEventListener('keydown', onShortcut);
-  }, [role, authenticated, selection, review]);
+  }, [role, authenticated, activeTab, selection, panel, merging, snap?.weatherMeltdown?.active]);
 
   useEffect(() => {
     if (role !== 'C' || !authenticated) {
       setSelectedIds([]);
-      setReview(null);
+      setJoined(false);
+      closeBundle();
       return;
     }
-    if (selectedIds.length && !compatible.length && !review && !merging) {
+    if (!selectedIds.length) setJoined(false);
+    if (selectedIds.length && !compatible.length && !panel && !merging) {
       setSelectedIds([]);
       setCDispatchNotice('拼单组合已变化，请重新勾选订单。');
     }
-  }, [role, authenticated, selectedIds.length, compatible.length, review, merging]);
+  }, [role, authenticated, selectedIds.length, compatible.length, panel, merging]);
 
   // Close override confirmation modal (or match modal) on Escape
   useEffect(() => {
@@ -823,6 +848,10 @@ export function RoleCView() {
   const rank = (o: OrderItem) => o.status !== 'pending' ? 4 :
     String(o.extra?.cargoName || '').includes('急需药品') ? 0 : o.extra?.replacementFor ? 1 : o.extra?.priorityBatch ? 2 : 3;
   merged.sort((a, b) => rank(a) - rank(b));
+  const bundles = groupFlights(merged, joined ? selectedIds : []);
+  const visibleBundle = panel ? bundles.get(panel) : undefined;
+  const byOrder = new Map<string, string>();
+  for (const [key, members] of bundles) for (const member of members) byOrder.set(member.id, key);
   const isMelt = Boolean(snap?.weatherMeltdown?.active);
   const aborted = memOrders.filter((o) => (o as OrderItem & { aborted?: boolean }).aborted && !cancelledIds.has(o.id)) as Array<OrderItem & { reason?: string }>;
   const conflicts = snap?.conflicts || [];
@@ -871,7 +900,7 @@ export function RoleCView() {
           onTriggerImport={() =>
             cliRef.current?.openInteractive({
               autoFocus: true,
-              contextNote: '已激活设备建档导入 · 请输入指令（如 fleet import 或 yunyi fleet import）导入 A 岗设备建档与绑定',
+              contextNote: '输入 fleet import 或点击「导入A岗建档」，每次按机号顺序导入一架',
             })
           }
           onTriggerRuleBase={() =>
@@ -1037,13 +1066,9 @@ export function RoleCView() {
                 </span>
               </div>
 
-              {selectedIds.length > 0 && (
-                <div className="c-pick-summary">
-                  <span>已选 {selectedIds.length} 单{!selection ? ' · 请继续勾选' : selection.ids.length === 1 ? ' · 回程捎带' : ''}</span>
-                  <button type="button" className="cmd tiny" onClick={() => setSelectedIds([])}>清空</button>
-                  <button type="button" className="cmd tiny" disabled={!selection || isMelt || merging}
-                    onClick={openMergeCheck}>五约束撮合</button>
-                </div>
+              {!joined && selectedIds.length > 0 && (
+                <PickSummary count={selectedIds.length} disabled={!selection || isMelt || merging}
+                  anchor={selectedIds[selectedIds.length - 1]} onClear={() => setSelectedIds([])} onJoin={openMergeCheck} />
               )}
 
               {!merged.length && (
@@ -1054,6 +1079,12 @@ export function RoleCView() {
               )}
 
               {merged.map((o) => {
+                const key = byOrder.get(o.id);
+                if (key) {
+                  const members = bundles.get(key)!;
+                  if (members[0] !== o) return null;
+                  return <MergeCard key={key} orders={members} draft={key === 'draft'} onOpen={() => setPanel(key)} />;
+                }
                 const mem = memOrders.find((x) => x.id === o.id) || o;
                 const st = mem.status || o.status;
                 let ex: Record<string, unknown> = {};
@@ -1140,9 +1171,9 @@ export function RoleCView() {
                     }}
                   >
                     {st === 'pending' && candidates.has(o.id) && !isMelt && (
-                      <label className="c-pick-order" onClick={e => e.stopPropagation()}>
+                      <label data-pick-id={o.id} className="c-pick-order" onClick={e => e.stopPropagation()}>
                         <input type="checkbox" checked={selectedIds.includes(o.id)}
-                          disabled={!selectable.has(o.id) || merging}
+                          disabled={joined || !selectable.has(o.id) || merging}
                           onChange={e => {
                             const checked = e.currentTarget.checked;
                             setSelectedIds(ids => checked ? [...ids, o.id] : ids.filter(id => id !== o.id));
@@ -2229,9 +2260,12 @@ export function RoleCView() {
         </div>,
         document.body
       )}
-      {review && <CMergeReview item={review} busy={merging} toD={cDispatchMode === 'confirm_b'}
-        stale={isMelt || !matchesSelection(review)}
-        onClose={() => setReview(null)} onConfirm={() => void confirmMerge(review)} />}
+      {panel && <CMergeReview item={panel === 'draft' ? review : null} orders={visibleBundle ?? []}
+        draft={panel === 'draft'} busy={merging} checking={checking} error={checkError}
+        toD={cDispatchMode === 'confirm_b'} onCheck={() => void runBundleCheck()}
+        stale={!visibleBundle || isMelt || !selection || (review ? !matchesSelection(review) : false)}
+        onClose={closeBundle} onSeparate={() => { closeBundle(); setJoined(false); setSelectedIds([]); }}
+        onConfirm={() => { if (review) void confirmMerge(review); }} />}
       <DispatchCliTerminal
         ref={cliRef}
         autoConfirm={autoConfirm}
@@ -2245,7 +2279,7 @@ export function RoleCView() {
         mergeRule={mergeRule}
         onMergeRule={changeMergeRule}
         onCheckMerge={checkMerge}
-        onReviewMerge={setReview}
+        onReviewMerge={item => { openMergeCheck(); setReview(item); }}
         onOpenPool={async () => {
           const res = await fetch('/api/orders/open-pool', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command: 'pool open' }),
@@ -2283,14 +2317,12 @@ export function RoleCView() {
           setActiveTab('dispatch');
         }}
         onImportALedger={async () => {
-          const res = await fetch('/api/c/import-ledger', { cache: 'no-store' });
-          const data = (await res.json()) as { ok?: boolean; devices?: LedgerDevice[]; error?: string };
-          if (!res.ok || !Array.isArray(data.devices)) {
-            throw new Error(data.error || '拉取 A 岗设备建档失败');
-          }
-          setImportDevices(data.devices);
-          setImportModalOpen(true);
-          return data.devices.length;
+          const id = await cPoolStore.updateImport('next');
+          document.body.classList.remove('demo-hide-fleet');
+          const message = id ? id + ' 已入池 · 当前 ' + cPoolStore.getState().importedIds.length + ' 架'
+            : '没有待导入的已审核设备';
+          setCDispatchNotice(message);
+          return message;
         }}
         onRunRuleBase={async () => {
           const cur = cPoolStore.getState();
@@ -2303,22 +2335,6 @@ export function RoleCView() {
           const count = approvedInPool.length || cur.importedIds.length;
           cPoolStore.startRuleBaseReveal(count);
           return count;
-        }}
-      />
-      <CImportLedgerModal
-        open={importModalOpen}
-        devices={importDevices}
-        alreadyImportedIds={cPool.importedIds}
-        onClose={() => setImportModalOpen(false)}
-        onConfirmImport={async (ids) => {
-          try {
-            await cPoolStore.updateImport(ids);
-          } catch (error) {
-            await showAlert(error instanceof Error ? error.message : '请重试', { title: '设备建档导入失败', tone: 'bad' });
-            return;
-          }
-          setImportModalOpen(false);
-          setCDispatchNotice(`✓ 已置入 ${ids.length} 架 A 岗建档无人机，请点击运力池「规则底座」完成五道闸五色分级`);
         }}
       />
     </>

@@ -482,18 +482,6 @@ body[data-role='B']:has(#d-tab-content > .ops) .ya-orb:not([style]) {
   }
 }
 
-#c-import-ledger-modal {
-  grid-template-columns: minmax(0, 1fr);
-  padding-inline: 14px;
-  z-index: 200 !important;
-  overflow: auto;
-}
-#c-import-ledger-modal .c-import-modal-box {
-  max-width: min(1140px, 100%) !important;
-  max-height: calc(100dvh - 88px) !important;
-  min-height: 0;
-  overflow: auto;
-}
 body[data-role='C'] .unit-card {
   transition:
     transform 0.22s ease,

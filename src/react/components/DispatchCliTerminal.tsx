@@ -85,7 +85,7 @@ interface DispatchCliProps {
   onPreviewSplit: (orderId: string, batches?: number) => Promise<SplitOptimizationPlan>;
   onConfirmSplit: (orderId: string, batches?: number) => Promise<{ sorties?: number; plan?: SplitOptimizationPlan }>;
   onOpenSplitPlan: (plan: SplitOptimizationPlan) => void;
-  onImportALedger?: () => Promise<number | void> | number | void;
+  onImportALedger: () => Promise<string>;
   onRunRuleBase?: () => Promise<number | void> | number | void;
 }
 
@@ -835,7 +835,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
 
       // --- Scene 5 (第 7 项): 导入 A 岗设备建档与绑定 ---
       const subCmd = (args[1] || '').toLowerCase();
-      if (cmd === 'import' || (cmd === 'fleet' && subCmd === 'import')) {
+      if (cmd === 'import' || (cmd === 'fleet' && subCmd === 'import') || /^导入a岗(?:设备)?建档(?:与绑定)?$/i.test(trimmed.replace(/\s/g, ''))) {
         setBusy(true);
         try {
           appendLine('KERNEL', 'kernel', 'Connecting to A-Role MySQL device ledger & pilot binding registry...');
@@ -844,20 +844,11 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
           appendLine('GATE-00', 'gate', 'Syncing UOM registration, CAAC pilot license, insurance, maintenance & battery cycles...');
           await waitOrSkip(180, runId);
           if (runId !== runTokenRef.current) return;
-          const cnt = await onImportALedger?.();
+          const message = await onImportALedger();
           if (runId !== runTokenRef.current) return;
-          appendLine(
-            'OK',
-            'ok',
-            `A-Role ledger synced${typeof cnt === 'number' ? ` (${cnt} UAV profiles)` : ''} → opening holographic selection deck.`,
-            { tone: 'ok' }
-          );
+          appendLine('OK', 'ok', message, { tone: 'ok' });
           if (soundOnRef.current) audioRef.current?.chime(true);
-          const pauseMs = 460;
-          setDrainMs(pauseMs);
-          await waitOrSkip(pauseMs, runId);
-          if (runId !== runTokenRef.current) return;
-          closeAnimated();
+          if (autoCloseRef.current) closeAnimated();
         } catch (err) {
           if (runId !== runTokenRef.current) return;
           appendLine('ERR', 'err', err instanceof Error ? err.message : '导入 A 岗设备建档失败', { tone: 'err' });
@@ -1725,7 +1716,7 @@ export const DispatchCliTerminal = forwardRef<DispatchCliHandle, DispatchCliProp
                   })
                 }
               >
-                <em>建池</em> 导入A岗设备建档与绑定
+                <em>建池</em> 导入A岗建档
               </button>
               <button
                 type="button"

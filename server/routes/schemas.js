@@ -117,7 +117,7 @@ const postSchemas = {
   }),
   '/api/settle': z.object({ ...orderId, ...settlement }),
   '/api/d/settle-batch': z.object({ orderIds: z.array(id).min(1), ...settlement }),
-  '/api/c/import-pool': z.object({ ids: z.array(id) }),
+  '/api/c/import-pool': z.union([z.object({ next: z.literal(true) }).strict(), z.object({ ids: z.array(id) }).strict()]),
   '/api/orders/confirm-mode': z.object({ autoConfirm: z.boolean().optional(), defaultDispatchMode: mode }),
   '/api/orders/confirm': z.object({ ...dispatch, phase: z.enum(['compliance', 'match']).optional(), action: z.enum(['match', 'to_b', 'auto_dispatch']).optional() }),
   '/api/orders/open-pool': z.object({ command: z.literal('pool open') }),

@@ -91,6 +91,37 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
     assert.equal(response.status, 200, path);
     return response.json();
   };
+  await t.test('C imports one approved drone per command in numeric order, including concurrent imports', async () => {
+    const original = (await get('snapshot', cCookie)).importedDroneIds;
+    const pool = async (payload, auth = cCookie, status = 200) => {
+      const res = await fetch(new URL('/api/c/import-pool', base), {
+        method: 'POST', headers: { cookie: auth, 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      assert.equal(res.status, status);
+      return res.json();
+    };
+    const drones = (await get('snapshot', cCookie)).drones.filter(d => d.reviewStatus === 'approved')
+      .map(d => d.id).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    assert.deepEqual(drones.slice(0, 2), ['D01', 'D02']);
+    try {
+      await pool({ ids: [] });
+      await pool({ next: true }, cookie, 403);
+      await pool({ next: true, ids: [] }, cCookie, 400);
+      const responses = await Promise.all([pool({ next: true }), pool({ next: true })]);
+      assert.deepEqual(responses.map(r => r.addedId).sort(), ['D01', 'D02']);
+      assert.deepEqual(responses.map(r => r.importedDroneIds.length).sort(), [1, 2]);
+      assert.deepEqual((await get('snapshot', cCookie)).importedDroneIds, ['D01', 'D02']);
+      for (const id of drones.slice(2)) assert.equal((await pool({ next: true })).addedId, id);
+      const full = await pool({ next: true });
+      assert.equal(full.addedId, null);
+      assert.deepEqual(full.importedDroneIds, drones);
+      await pool({ ids: [] });
+      assert.equal((await pool({ next: true })).addedId, 'D01');
+    } finally {
+      await pool({ ids: [] });
+      if (original.length) await pool({ ids: original });
+    }
+  });
   const rate = await get('a/order-rate', aCookie);
   assert.equal(rate.batch.count, 29);
   assert.equal(rate.batch.id, latest.batch.key);

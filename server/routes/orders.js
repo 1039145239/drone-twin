@@ -290,7 +290,7 @@ const postRoutes = {
   }),
 
   // C 岗订单确认模式切换：{ autoConfirm: boolean, defaultDispatchMode?: 'auto'|'confirm_b' }
-  '/api/c/import-pool': async (body) => sim.importPoolDrones(body.ids),
+  '/api/c/import-pool': async (body) => sim.importPoolDrones(body.ids, body.next),
   '/api/orders/confirm-mode': async (body) =>
     sim.setConfirmMode(body?.autoConfirm, body?.defaultDispatchMode),
 

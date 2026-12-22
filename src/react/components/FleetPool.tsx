@@ -65,6 +65,13 @@ export function FleetPool({
   const isMeltdown = useTwinSelector((s) => Boolean(s.snapshot?.weatherMeltdown?.active));
   const selectedDroneId = useTwinSelector((s) => s.selectedDroneId);
   const cPool = useCPoolState();
+  const rawCard = React.useRef<HTMLDivElement>(null);
+  const latest = cPool.importedIds.at(-1);
+  React.useEffect(() => {
+    if (stagedForC && cPool.stage === 'raw' && latest) {
+      rawCard.current?.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+    }
+  }, [latest, stagedForC, cPool.stage]);
   const handlePick = onPick ?? ((id: string) => twinStore.pickDrone(id));
 
   const approvedList = rawList.filter((d) => !d.reviewStatus || d.reviewStatus === 'approved');
@@ -86,7 +93,8 @@ export function FleetPool({
   }
   if (stagedForC) {
     const importedSet = new Set(cPool.importedIds);
-    const importedDrones = approvedList.filter((d) => importedSet.has(d.id));
+    const importedDrones = approvedList.filter((d) => importedSet.has(d.id))
+      .sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
     const newlyApprovedCount = approvedList.filter((d) => !importedSet.has(d.id)).length;
     const showImportBtn = cPool.stage === 'empty' || newlyApprovedCount > 0;
 
@@ -102,7 +110,7 @@ export function FleetPool({
               <b>STEP 01 · 运力档案源</b>
             </div>
             <p className="c-pool-stage-desc">
-              当前运力池尚未加载 A 岗建档机队。点击下方按钮调用内核终端导入 A 岗设备建档与飞手绑定档案。
+              点击下方按钮打开终端，执行「导入A岗建档」。每次按机号顺序导入一架已审核设备。
             </p>
             <button
               type="button"
@@ -131,7 +139,7 @@ export function FleetPool({
                 id="c-pool-import-btn"
                 onClick={onTriggerImport}
               >
-                ⬇ 导入 A 岗新入网设备 (+{newlyApprovedCount})
+                ⬇ 导入下一架 · 还有 {newlyApprovedCount} 架
               </button>
             )}
             <button
@@ -150,7 +158,8 @@ export function FleetPool({
           {importedDrones.map((d) => (
             <div
               key={d.id}
-              className={`unit-card c-unit-raw${selectedDroneId === d.id ? ' picked' : ''}`}
+              ref={d.id === latest ? rawCard : undefined}
+              className={`unit-card c-unit-raw${d.id === latest ? ' c-unit-enter' : ''}${selectedDroneId === d.id ? ' picked' : ''}`}
               onClick={() => handlePick(d.id)}
             >
               <div className="unit-top">
@@ -205,7 +214,7 @@ export function FleetPool({
             style={{ marginBottom: 8 }}
             onClick={onTriggerImport}
           >
-            ⬇ 导入 A 岗设备建档与绑定 (+{newlyApprovedCount}新机)
+            ⬇ 导入下一架 · 还有 {newlyApprovedCount} 架
           </button>
         )}
 

@@ -42,17 +42,18 @@ export const cPoolStore = {
   getState() {
     return state;
   },
-  async updateImport(ids: string[]) {
+  async updateImport(ids: string[] | 'next') {
     const response = await fetch('/api/c/import-pool', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids }),
+      body: JSON.stringify(ids === 'next' ? { next: true } : { ids }),
     });
     const data = await response.json();
     if (!response.ok || !data.ok || !Array.isArray(data.importedDroneIds)) {
       throw new Error(data.error || '运力池同步失败，请重试');
     }
     cPoolStore.syncImportedDrones(data.importedDroneIds);
+    return data.addedId as string | null | undefined;
   },
   syncImportedDrones(ids: string[]) {
     if (ids.length === state.importedIds.length && ids.every((id, i) => id === state.importedIds[i])) return;

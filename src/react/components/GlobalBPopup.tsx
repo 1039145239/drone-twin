@@ -8,8 +8,8 @@ const EMPTY_LIST: AwaitingBOrder[] = [];
 const OUTBOUND_CHECKS: Array<{ code: string; title: string; sub: string }> = [
   { code: '01', title: '桨叶无裂纹', sub: '碳纤桨叶与根部锁紧核验' },
   { code: '02', title: '机臂无松动', sub: '折叠卡箍与电机座紧固' },
-  { code: '03', title: '电池卡扣到位', sub: '双电池插槽与压降锁止' },
-  { code: '04', title: '载荷二次锁紧', sub: '货舱/吊钩承重保险复核' },
+  { code: '03', title: '桨叶螺丝无松动', sub: '逐片核对桨叶固定螺丝' },
+  { code: '04', title: '电池卡扣到位', sub: '双电池插槽与压降锁止' },
   { code: '05', title: '天线朝向正确', sub: 'RTK 双天线与数传链路' },
   { code: '06', title: '气象窗口确认', sub: '风速与阵风阈值达标' },
   { code: '07', title: '禁飞区确认', sub: '空域净空与绕飞航线核实' },

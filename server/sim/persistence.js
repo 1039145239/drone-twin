@@ -112,14 +112,23 @@ async function setMergeRules({ proximityM, minBatteryPct, maxOrders }) {
   return { ok: true, ...computeMergeSuggestions() };
 }
 
-async function importPoolDrones(ids) {
+async function importPoolDrones(ids, next = false) {
   const write = dispatchControlWrite.then(async () => {
+    // 在同一写入队列中选机和入池，避免两端同时执行时重复选中一架。
+    if (next) {
+      const available = [...state.profiles.values()]
+        .filter(p => p.reviewStatus === 'approved' && state.drones.has(p.droneId) && !state.importedDroneIds.includes(p.droneId))
+        .map(p => p.droneId)
+        .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+      if (!available.length) return { ok: true, importedDroneIds: state.importedDroneIds, addedId: null };
+      ids = [available[0]];
+    }
     if (ids.some(id => state.profiles.get(id)?.reviewStatus !== 'approved')) {
       throw new AppError('所选设备未通过审核，请刷新档案后重试');
     }
     const importedDroneIds = ids.length ? [...new Set([...state.importedDroneIds, ...ids])] : [];
     await saveDispatchControl({ importedDroneIds });
-    return { ok: true, importedDroneIds };
+    return { ok: true, importedDroneIds, ...(next ? { addedId: ids[0] } : {}) };
   });
   dispatchControlWrite = write.catch(() => {});
   return write;
