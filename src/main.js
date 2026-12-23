@@ -17,7 +17,8 @@ import { createScenery } from './scene/scenery.js';
 import { createGlbBuildings } from './scene/glbBuildings.js';
 import { detectRoofs } from './geo/roofs.js';
 import { mountPanels } from './ui/panels.js';
-import { ensureAdminAuthenticated, bindUserBarEvents } from './ui/authAdmin.js';
+import { showAlert } from './react/utils/dialog.ts';
+import { canControlSpeed, ensureAdminAuthenticated, bindUserBarEvents } from './ui/authAdmin.js';
 import { createNfzController } from './ui/nfzController.js';
 import { createCameraController } from './ui/cameraController.js';
 import { mountReactOverlay, twinStore } from './react/mountReact.tsx';
@@ -210,12 +211,7 @@ function connectSnapshotStream() {
       }
       panels?.setSnapshot(snap);
       twinStore.setSnapshot(snap);
-      const spdScale = snap.timeScale || 1;
-      if (Date.now() - lastSpeedClickAt > 400) {
-        document.querySelectorAll('#sim-speed-bar button[data-scale]').forEach((btn) => {
-          btn.classList.toggle('on', Number(btn.dataset.scale) === spdScale);
-        });
-      }
+      if (!speedPending) displaySpeed(snap.timeScale || 1);
     } catch (e) {
       console.warn('snapshot parse fail', e);
     }
@@ -640,23 +636,37 @@ window.addEventListener('resize', () => {
 });
 
 const clock = new THREE.Clock();
-let lastSpeedClickAt = 0;
+const speedButtons = document.querySelectorAll('#sim-speed-bar button[data-scale]');
+let speedPending = false;
+function displaySpeed(scale) {
+  for (const btn of speedButtons) {
+    const active = Number(btn.dataset.scale) === scale;
+    btn.classList.toggle('on', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+}
 
-document.querySelectorAll('#sim-speed-bar button[data-scale]').forEach((btn) => {
+speedButtons.forEach((btn) => {
   btn.addEventListener('click', async () => {
-    if (!window.__adminUser?.isSuper) return;
-    const scale = Number(btn.dataset.scale);
-    lastSpeedClickAt = Date.now();
-    document.querySelectorAll('#sim-speed-bar button[data-scale]').forEach((b) => {
-      b.classList.toggle('on', Number(b.dataset.scale) === scale);
-    });
+    if (speedPending || !canControlSpeed(window.__adminUser)) return;
+    speedPending = true;
+    speedButtons.forEach(button => { button.disabled = true; });
     try {
-      await fetch('/api/sim/speed', {
+      const res = await fetch('/api/sim/speed', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scale }),
+        body: JSON.stringify({ scale: Number(btn.dataset.scale) }),
       });
-    } catch {}
+      const result = await res.json();
+      if (!res.ok || !result.ok) throw new Error(result.error || '请重试');
+      displaySpeed(result.timeScale);
+    } catch (error) {
+      displaySpeed(twinStore.getState().snapshot?.timeScale || 1);
+      void showAlert(error.message || '请检查网络后重试', { title: '倍速切换失败', tone: 'warn' });
+    } finally {
+      speedPending = false;
+      speedButtons.forEach(button => { button.disabled = false; });
+    }
   });
 });
 

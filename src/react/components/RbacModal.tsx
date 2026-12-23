@@ -170,7 +170,7 @@ export function RbacModal() {
               <div>
                 <h3 style={{ margin: 0, fontSize: 15 }}>后台账号与模块权限管理（超级管理员专属）</h3>
                 <div className="muted small" style={{ marginTop: 2 }}>
-                  模块级 RBAC 控制 A/B/C/D 岗位可见范围；仅超管可使用倍速与实时数据抽屉
+                  模块级 RBAC 控制 A/B/C/D 岗位可见范围；C 岗和超管可切换倍速，实时数据抽屉仅超管可用
                 </div>
               </div>
               <button type="button" className="cmd tiny" id="rbac-close" onClick={() => twinStore.closeRbacModal()}>

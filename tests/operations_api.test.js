@@ -69,14 +69,23 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
   await post('forecast', { sourceCap: 30 }, 409);
   await post('transfer', {}, 409);
   await post('late', {}, 409);
-  await post('write');
+  await t.test('writing promises publishes the batch once even on concurrent retries', async () => {
+    const writes = await Promise.all([post('write'), post('write'), post('write')]);
+    assert.equal(writes.filter(v => v.duplicate).length, 2);
+    const response = await fetch(new URL('/api/snapshot', base), { headers: { cookie: cCookie } });
+    assert.equal(response.status, 200);
+    const received = (await response.json()).orders.filter(o => o.extra?.batch === 'B' + cfg.seed);
+    assert.equal(received.length, 28);
+    assert.equal(new Set(received.map(o => o.id)).size, received.length);
+    assert.ok(received.every(o => o.extra.promise_time));
+    assert.equal((await post('transfer')).duplicate, true);
+  });
   await post('transfer', { hour: 12 }, 409);
   await post('late', { groups: [] }, 409);
-  for (const action of ['late', 'transfer']) {
-    const replies = await Promise.all([post(action), post(action), post(action)]);
-    assert.equal(replies.filter((a) => a.duplicate).length, 2, action);
-    assert.ok(replies.every((a) => a.ok));
-  }
+  const replies = await Promise.all([post('late'), post('late'), post('late')]);
+  assert.equal(replies.filter((a) => a.duplicate).length, 2);
+  assert.ok(replies.every((a) => a.ok));
+  assert.equal((await post('write')).duplicate, true);
   await post('write', { hour: 22 }, 409);
   await post('prepare', { seed: cfg.seed + 1 });
   const latest = await (await fetch(operations, { headers: { cookie } })).json();
@@ -211,7 +220,6 @@ test('operations enforce promises, preserve alerts and deduplicate retries', { s
     const planned = (await synced()).filter(o => originIds.includes(o.id));
     assert.equal(planned.length, 6);
     assert.ok(planned.every(o => o.stageLabel === '拼载中'));
-    await post('transfer', batch);
     const c = await get('snapshot', cCookie);
     const splitOrders = c.orders.filter(o => o.extra?.originIds?.includes(numbers[10]));
     const original = (await get('operations', cookie)).batch.orders.find(o => o.id === numbers[10]);

@@ -95,7 +95,9 @@ async function receiveNumbers(config, action) {
 }
 
 async function saveBatch({ action, config }) {
-  if (action === 'transfer') requireOrderPool();
+  // 新版写入承诺时直接交接。保留旧版 transfer 请求以便补交历史批次。
+  const handoff = action === 'write' || action === 'transfer';
+  if (handoff) requireOrderPool();
   const ports = activePorts();
   if (
     ![...state.profiles.values()].some(
@@ -125,30 +127,12 @@ async function saveBatch({ action, config }) {
   const summary =
     action === 'late'
       ? '模拟超时 · ' + orders[0].id + ' ' + orders[0].dest + ' 超时 ' + (config.threshold + 5) + ' 分钟 · 分拣延误'
-      : action === 'write'
-        ? '写入 ' + orders.length + ' 条时效承诺'
-        : action === 'transfer'
-          ? '交接 C 岗 · ' +
-            orders.length +
-            ' 单 / ' +
-            flights.length +
-            ' 架次 / ' +
-            new Set(orders.map((o) => o.wave)).size +
-            ' 波次 / ' +
-            orders.length +
-            ' 条承诺'
-          : '清洗 ' +
-            batch.rows.length +
-            ' → ' +
-            orders.length +
-            ' 单 · 拆分 ' +
-            config.split.length +
-            ' 单 · 拼载 ' +
-            config.groups.length +
-            ' 组';
+      : handoff
+        ? `已写入 ${orders.length} 条时效承诺并交接 C 岗 · ${orders.length} 单 / ${flights.length} 架次 / ${new Set(orders.map(o => o.wave)).size} 波次`
+        : `清洗 ${batch.rows.length} → ${orders.length} 单 · 拆分 ${config.split.length} 单 · 拼载 ${config.groups.length} 组`;
   const audit = {
     actor: 'B岗平台运营',
-    actionType: 'ops_' + action,
+    actionType: handoff ? 'ops_transfer' : 'ops_' + action,
     summary,
     batchId: key,
     targetId: key,
@@ -156,7 +140,7 @@ async function saveBatch({ action, config }) {
   };
   const seen = new Set();
   const tasks =
-    action !== 'transfer'
+    !handoff
       ? []
       : flights.map((f) => ({
           id: f.id,
@@ -204,7 +188,15 @@ async function saveBatch({ action, config }) {
         written &&
         isDeepStrictEqual(plan(written.config), plan(config)) &&
         isDeepStrictEqual(written.orders.map(upgradePatrolPromise), orders);
-      if (action === 'transfer' || action === 'late') {
+      if (action === 'write') {
+        if ((transfer || late) && !samePlan) throw new AppError('已交接或已启用监控的批次不可修改，请开启新批次', 409);
+        if (transfer) return transfer;
+        // 承诺、派送订单和交接记录同事务提交。旧版已写入但未交接的批次只需补交。
+        if (!samePlan || events[0]?.action_type === 'ops_prepare') {
+          await writeAuditLog({ ...audit, query: tx, actionType: 'ops_write',
+            summary: `写入 ${orders.length} 条时效承诺`, meta: { config, orders } });
+        }
+      } else if (action === 'transfer' || action === 'late') {
         if (!written || events[0]?.action_type === 'ops_prepare')
           throw new AppError('请先写入本批次的时效承诺', 409);
         if (!samePlan) throw new AppError('本批次与已写入承诺不一致，请重新确认', 409);
@@ -214,7 +206,6 @@ async function saveBatch({ action, config }) {
           return late;
         }
       } else {
-        if (action === 'write' && samePlan && events[0]?.action_type !== 'ops_prepare') return event('write');
         if (transfer || late) throw new AppError('已交接或已启用监控的批次不可修改，请开启新批次', 409);
         if (
           action === 'prepare' &&
@@ -223,8 +214,8 @@ async function saveBatch({ action, config }) {
         )
           return events[0];
       }
-      if (action !== 'transfer') {
-        await writeAuditLog({ ...audit, query: tx, meta: action === 'write' ? { config, orders } : config });
+      if (!handoff) {
+        await writeAuditLog({ ...audit, query: tx, meta: config });
         if (action === 'prepare') {
           const [opened] = await tx("SELECT id FROM audit_log WHERE batch_id=? AND action_type='ops_rate_open' LIMIT 1", [key]);
           if (opened) await sendCleanRate(tx, key, orders);
@@ -247,7 +238,7 @@ async function saveBatch({ action, config }) {
     throw e;
   }
   if (action === 'late') pushAlert('warn', 'OPS_LATE', '时效承诺告警', summary, null, orders[0].id, false);
-  if (action === 'transfer') {
+  if (handoff) {
     for (const task of tasks) registerOrigin(task.id, task.extra);
     // 定时刷新可能已在事务提交后读到同一批订单。
     const existing = new Set(state.orders.map(order => order.id));

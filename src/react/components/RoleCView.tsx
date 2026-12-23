@@ -159,6 +159,7 @@ export function RoleCView() {
   const [approvedKey, setApprovedKey] = useState<string | null>(null);
   const [purposeOpen, setPurposeOpen] = useState(false);
   const [creatingDemoOrder, setCreatingDemoOrder] = useState(false);
+  const [injectingFault, setInjectingFault] = useState(false);
   const [drillNotice, setDrillNotice] = useState<{ text: string; targetTab?: RoleCTab } | null>(null);
   const [pendingPreflightIds, setPendingPreflightIds] = useState<string[]>([]);
   const [splitPreview, setSplitPreview] = useState<SplitOptimizationPlan | null>(null);
@@ -1643,28 +1644,36 @@ export function RoleCView() {
                   <button
                     type="button"
                     className="c-drill-btn warn"
+                    disabled={injectingFault}
                     onClick={async () => {
-                      const res = await fetch('/api/demo/fault', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: '{}',
-                      });
-                      const j = (await res.json().catch(() => ({}))) as { error?: string; faultDrone?: string };
-                      if (!res.ok || j.error) {
-                        setDrillNotice({ text: j.error || '当前无可用机体触发故障补派', targetTab: 'alerts' });
-                      } else {
+                      const droneId = twinStore.getState().selectedDroneId;
+                      setInjectingFault(true);
+                      try {
+                        const res = await fetch('/api/demo/fault', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify(droneId ? { droneId } : {}),
+                        });
+                        const j = await res.json();
+                        if (!res.ok || !j.ok) throw new Error(j.error || '当前无可用机体触发故障补派');
                         setDrillNotice({
-                          text: `已触发 ${j.faultDrone || '在飞无人机'} 离港电池温压异常报警，请前往「实时告警」手动冻结并通知 D 岗返航。`,
+                          text: j.alreadyFaulted ? `${j.faultDrone} 已有未处置故障，请前往「实时告警」查看。`
+                            : `已触发 ${j.faultDrone} 离港电池温压异常报警，请前往「实时告警」手动冻结并通知 D 岗返航。`,
                           targetTab: 'alerts',
                         });
+                        await refreshOrdersAndSnap();
+                      } catch (error) {
+                        setDrillNotice({ text: (droneId ? droneId + ' · ' : '') +
+                          (error instanceof Error ? error.message : '故障注入失败，请重试') });
+                      } finally {
+                        setInjectingFault(false);
                       }
-                      await refreshOrdersAndSnap();
                     }}
                   >
                     <span className="c-drill-ico"><DrillIcon kind="fault" /></span>
                     <span className="c-drill-copy">
                       <b>故障补派</b>
-                      <small>离港电池温压报警 · C/D 协同返航检修补派</small>
+                      <small>{selectedDroneId ? '锁定 ' + selectedDroneId : '自动选机'} · 离港电池温压报警 · C/D 协同返航检修补派</small>
                     </span>
                   </button>
                 </div>

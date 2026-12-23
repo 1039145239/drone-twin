@@ -169,7 +169,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
   useEffect(() => {
     if (models.length && !models.some(([cap]) => cap === s.cap) && !s.count) update({ cap: models[0][0] });
   }, [models.length]);
-  async function send(action: 'receive' | 'prepare' | 'write' | 'transfer' | 'late' | 'forecast', patch: Partial<State> = {}) {
+  async function send(action: 'receive' | 'prepare' | 'write' | 'late' | 'forecast', patch: Partial<State> = {}) {
     if (busy) return;
     const config = { ...s, ...patch };
     wait(true);
@@ -188,8 +188,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
       }
       msg(data.summary);
       if (action === 'forecast') update({ forecastSent: true });
-      if (action === 'write') update({ written: true });
-      if (action === 'transfer') update({ sent: true });
+      if (action === 'write') update({ written: true, sent: true });
       if (action === 'late') update({ enabled: true });
     } catch (e) {
       msg(e instanceof Error ? e.message : '操作失败，请重试', true);
@@ -226,15 +225,6 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
   const batch = String(s.seed).slice(-6);
   const selectedModelName = (models.find(([cap]) => cap === s.cap)?.[1] || 'DJI T100S').replace(/^DJI\s+/i, '');
   const groupedSet = new Set(s.groups.flat());
-  const transfer = (
-    <button
-      className="dv-glow-btn"
-      disabled={busy || !s.generated || !s.written || s.sent}
-      onClick={() => send('transfer')}
-    >
-      {s.sent ? '已传输至 C 岗' : '一键传输到 C 岗订单池'}
-    </button>
-  );
   const urgent = orders.filter((o) => late(o.id)).length;
   let cumulativeLate = 0;
   const lateRates = orders.map((order, i) => {
@@ -799,7 +789,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
           </section>
           <div className="dv-judge-col">
             <section className="dv-box ops-pane">
-              <BoxTitle tools={transfer}>时效承诺</BoxTitle>
+              <BoxTitle>时效承诺</BoxTitle>
               <div className="ops-tools">
                 <select
                   aria-label="承诺时间模板"
@@ -826,14 +816,15 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                 分钟
                 <button
                   className="dv-glow-btn ok"
-                  disabled={!s.generated || s.sent || s.written || busy}
+                  disabled={!s.generated || s.sent || busy}
+                  title="写入时效承诺并同步至 C 岗订单池"
                   onClick={() => send('write')}
                 >
                   写入
                 </button>
                 <button
                   className="dv-glow-btn"
-                  disabled={!s.written || s.enabled || busy}
+                  disabled={!s.sent || s.enabled || busy}
                   onClick={() => send('late')}
                 >
                   启用
@@ -905,7 +896,7 @@ function OperationsBatch({ stage, notify: msg, ports }: OperationsProps & { port
                       ))}
                   </tbody>
                 </table>
-                {!s.written && <Empty>生成全部波次后，写入承诺送达时间</Empty>}
+                {!s.written && <Empty>生成全部波次后，点击「写入」同步至 C 岗订单池</Empty>}
               </div>
 
               <small className="ops-foot">实际送达时间为模拟数据，告警记录可在「经营日报与审计」查看。</small>

@@ -133,6 +133,23 @@ describe('RBAC & Session Isolation', () => {
     assert.equal((await apiFetch('/api/settle', { method: 'POST', headers: { Cookie: c.cookie }, body: { orderId: 'O0' } })).status, 403);
     assert.equal((await apiFetch('/api/a/analytics', { headers: { Cookie: c.cookie } })).status, 403);
 
+    const speed = (user, scale) => apiFetch('/api/sim/speed', {
+      method: 'POST', headers: { Cookie: user.cookie }, body: { scale },
+    });
+    for (const user of [a, b, d]) assert.equal((await speed(user, 2)).status, 403);
+    const original = (await apiFetch('/api/snapshot', { headers: { Cookie: c.cookie } })).data.timeScale;
+    try {
+      for (const scale of [1, 2, 3]) {
+        const result = await speed(c, scale);
+        assert.equal(result.status, 200);
+        assert.equal(result.data.timeScale, scale);
+      }
+      assert.equal((await speed(c, 4)).status, 400);
+      assert.equal((await apiFetch('/api/admin/users', { headers: { Cookie: c.cookie } })).status, 403);
+    } finally {
+      await speed(c, original);
+    }
+
     // role_b: allowed on /api/d/d1-overview & /api/settle/pending, 403 on /api/cost/param & /api/orders/new
     assert.equal((await apiFetch('/api/d/d1-overview', { headers: { Cookie: d.cookie } })).status, 200);
     assert.equal((await apiFetch('/api/settle/pending', { headers: { Cookie: d.cookie } })).status, 200);

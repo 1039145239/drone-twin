@@ -1,10 +1,14 @@
 import { twinStore } from '../react/mountReact.tsx';
 
+export function canControlSpeed(user) {
+  return Boolean(user?.isSuper || user?.permissions?.includes('C'));
+}
+
 export function applyUserChrome(user) {
   const isSuper = Boolean(user?.isSuper);
   const speedBar = document.getElementById('sim-speed-bar');
   const drawerBtn = document.getElementById('drawer-btn');
-  if (speedBar) speedBar.style.display = isSuper ? 'inline-flex' : 'none';
+  if (speedBar) speedBar.style.display = canControlSpeed(user) ? 'inline-flex' : 'none';
   if (drawerBtn) drawerBtn.style.display = isSuper ? 'inline-flex' : 'none';
 }
 

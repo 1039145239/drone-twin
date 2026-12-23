@@ -44,7 +44,7 @@ const POST_ADMIN_PERMS = {
   '/api/admin/users/create': 'SUPER',
   '/api/admin/users/update': 'SUPER',
   '/api/admin/users/reset-password': 'SUPER',
-  '/api/sim/speed': 'SUPER',
+  '/api/sim/speed': ['C'],
   '/api/cost/param': ['A'],
   '/api/cost/reset': ['A'],
   '/api/a/model-costs': ['A'],
